@@ -24,7 +24,7 @@ Debian 12 supplies libass, freetype, harfbuzz, fribidi, fontconfig, dav1d, libva
 - Executable: `usr/bin/filepad`, RUNPATH `$ORIGIN/../lib/filepad`.
 - Media libraries and their dependency closure: `usr/lib/filepad`, each with RUNPATH `$ORIGIN`.
 - Licence texts, Debian copyright files and version/source notices: `usr/share/doc/filepad-media`. Every Rust crate statically linked into `filepad` (334 today) has its licence files in `licenses/rust/<crate>-<version>/` and a line in `NOTICE`, generated from `Cargo.lock` by `scripts/rust-notices.py`; a crate that ships no licence file gets its declared licence, authors and source with the MIT and Apache-2.0 texts.
-- Matching source archives, Debian source patches and build instructions: `Filepad-media-sources-<arch>.tar.xz`, attached to every release alongside the AppImage zip.
+- Matching source archives, Debian source patches and build instructions: `Filepad-media-sources-<arch>.tar.xz`, attached to every release alongside the AppImage.
 
 `check-bundle.py` runs `ldd` on every library and the executable. Unresolved dependencies, absolute build RUNPATHs and dependencies outside the bundle fail the build. The allowed host set is glibc and its loader, plus the GL/EGL/GBM/DRM graphics stack. VAAPI drivers remain on the host; libva itself is bundled. An incompatible or missing hardware decoder falls back to software through `hwdec=auto-safe`.
 
