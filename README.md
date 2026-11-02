@@ -37,7 +37,7 @@ Typing uses a physical keyboard or Steam's on-screen keyboard (Steam + X). With 
 
 ## Install
 
-1. Download `Filepad-<version>-x86_64.zip` (or `-aarch64.zip`) from [Releases](../../releases) and unzip it.
+1. Download `Filepad-x86_64.AppImage` from [Releases](../../releases).
 2. Make it executable: `chmod +x Filepad-x86_64.AppImage`.
 3. On a Steam Deck, add it to Steam with **Add a Non-Steam Game** and launch it from Gaming Mode. On a desktop, just run it.
 
