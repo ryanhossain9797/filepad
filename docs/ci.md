@@ -38,7 +38,7 @@ The command stops on any failure and runs the former Linux CI steps:
 7. A smoke start of the production AppImage (it must still be running after
    8 seconds under headless Weston, with no panic) and a glibc floor check
    (nothing may need newer than GLIBC 2.36) in the bundle audit.
-8. Only from a clean tree: a versioned AppImage zip, its corresponding native
+8. Only from a clean tree: the AppImage, its corresponding native
    source archive and a `COMMIT` file with the commit they were built from, in
    `target/dist/<version>/<arch>/`. With uncommitted changes the checks still
    run, but no release assets are written.
@@ -78,7 +78,7 @@ checks container, on the host or by the shipped AppImage.
    ```sh
    gh release create "v$version" --verify-tag --draft \
      --title "Filepad v$version" --generate-notes \
-     "target/dist/$version/x86_64/Filepad-$version-x86_64.zip" \
+     "target/dist/$version/x86_64/Filepad-x86_64.AppImage" \
      "target/dist/$version/x86_64/Filepad-media-sources-x86_64.tar.xz"
    ```
 
@@ -101,5 +101,5 @@ checks container, on the host or by the shipped AppImage.
    gh release edit "v$version" --draft=false --latest
    ```
 
-Every AppImage zip must be accompanied by its matching native source archive.
+Every AppImage must be accompanied by its matching native source archive.
 No local check command creates a tag, pushes commits or publishes a release.

@@ -13,7 +13,7 @@ docker info >/dev/null
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
 dist=$root/target/dist/$version/$arch
 mkdir -p "$dist" "$root/target/appimage/cargo-home" "$root/target/checks"
-rm -f "$dist/Filepad-$version-$arch.zip" "$dist/Filepad-media-sources-$arch.tar.xz" "$dist/COMMIT"
+rm -f "$dist/Filepad-$arch.AppImage" "$dist/Filepad-media-sources-$arch.tar.xz" "$dist/COMMIT"
 commit=$(git rev-parse HEAD)
 dirty=$(git status --porcelain)
 "$root/scripts/build-mpv.sh" "$arch"
@@ -41,19 +41,6 @@ if [[ -n $dirty ]]; then
     echo "Linux checks passed ($arch). The tree has uncommitted changes, so no release assets were written."
     exit 0
 fi
-python3 - "$version" "$arch" "$dist" <<'PY'
-import pathlib
-import shutil
-import sys
-import zipfile
-
-version, arch, dist = sys.argv[1:]
-dist = pathlib.Path(dist)
-appimage = pathlib.Path("target") / f"Filepad-{arch}.AppImage"
-with zipfile.ZipFile(dist / f"Filepad-{version}-{arch}.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-    archive.write(appimage, appimage.name)
-sources = f"Filepad-media-sources-{arch}.tar.xz"
-shutil.copy2(pathlib.Path("target") / sources, dist / sources)
-PY
+cp -p "target/Filepad-$arch.AppImage" "target/Filepad-media-sources-$arch.tar.xz" "$dist/"
 printf '%s\n' "$commit" > "$dist/COMMIT"
 echo "Linux checks passed ($arch). Manual release assets for $commit: $dist"
