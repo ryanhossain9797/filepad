@@ -1,0 +1,64 @@
+use std::fs;
+use std::time::{Duration, Instant};
+
+use super::Lister;
+
+fn wait(lister: &Lister) -> super::Listed {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(listed) = lister.poll() {
+            return listed;
+        }
+        assert!(Instant::now() < deadline, "the listing never arrived");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_folder_is_listed_in_the_background_with_its_resolved_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("real")).unwrap();
+    fs::write(tmp.path().join("real/a.txt"), "x").unwrap();
+    std::os::unix::fs::symlink(tmp.path().join("real"), tmp.path().join("link")).unwrap();
+    let lister = Lister::spawn(egui::Context::default());
+    lister.request(7, tmp.path().join("link"));
+    let listed = wait(&lister);
+    assert_eq!(listed.id, 7);
+    let folder = listed.result.unwrap();
+    assert!(folder.entries.iter().any(|e| e.name == "a.txt"));
+    assert_eq!(
+        folder.resolved,
+        fs::canonicalize(tmp.path().join("real")).unwrap()
+    );
+}
+
+#[test]
+fn an_unreadable_folder_reports_its_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lister = Lister::spawn(egui::Context::default());
+    lister.request(1, tmp.path().join("missing"));
+    assert!(wait(&lister).result.is_err());
+}
+
+#[test]
+fn requests_superseded_while_queued_are_skipped() {
+    fn slow(dir: &std::path::Path) -> std::io::Result<Vec<crate::files::entries::Entry>> {
+        std::thread::sleep(Duration::from_millis(200));
+        crate::files::entries::load_dir(dir)
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let lister = Lister::spawn_with(egui::Context::default(), slow);
+    for id in 1..=4 {
+        lister.request(id, tmp.path().to_path_buf());
+    }
+    let mut ids = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ids.last() != Some(&4) {
+        assert!(Instant::now() < deadline);
+        if let Some(listed) = lister.poll() {
+            ids.push(listed.id);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!ids.contains(&2) && !ids.contains(&3), "{ids:?}");
+}

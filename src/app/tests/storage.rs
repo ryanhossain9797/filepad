@@ -1,0 +1,536 @@
+use super::*;
+use crate::app::view::SidebarRow;
+use crate::platform::storage::{Event, Storage, Volume};
+
+fn volume(id: &str, label: &str, mount: Option<PathBuf>) -> Volume {
+    Volume {
+        id: id.into(),
+        label: label.into(),
+        mount,
+    }
+}
+
+fn update(pad: &mut Pad, volumes: Vec<Volume>) {
+    pad.harness
+        .state_mut()
+        .storage
+        .inject(Event::Changed(volumes));
+    pad.harness.run_steps(3);
+    pad.settle();
+}
+
+#[test]
+fn sidebar_lists_and_opens_mounted_usb_and_sd_volumes() {
+    let mut pad = Pad::new(folders);
+    let usb = volume("usb", "USB Games", Some(pad.path("alpha")));
+    let sd = volume("sd", "SD Card", Some(pad.path("beta")));
+    update(&mut pad, vec![usb.clone(), sd]);
+    assert!(pad.harness.query_by_label("USB Games").is_some());
+    assert!(pad.harness.query_by_label("SD Card").is_some());
+    pad.press(Left);
+    for _ in 0..pad.app().places.len() {
+        pad.press(Down);
+    }
+    assert_eq!(
+        pad.app().sidebar_row(pad.app().sidebar_sel),
+        SidebarRow::Volume(0)
+    );
+    pad.press(A);
+    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    pad.press(Left);
+    pad.press(Down);
+    pad.press(A);
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+    update(&mut pad, vec![usb]);
+    assert_eq!(pad.app().cwd, pad.home.path());
+    assert!(pad.notice().unwrap().contains("removed or unmounted"));
+    assert!(pad.harness.query_by_label("SD Card").is_none());
+    assert!(pad.harness.query_by_label("USB Games").is_some());
+}
+
+#[test]
+fn hotplug_preserves_selected_settings_and_volume_identity() {
+    let mut pad = Pad::new(folders);
+    pad.go_to_sidebar_row_from_root(2);
+    let usb = volume("usb", "USB Games", Some(pad.path("alpha")));
+    update(&mut pad, vec![usb.clone()]);
+    assert_eq!(
+        pad.app().sidebar_row(pad.app().sidebar_sel),
+        SidebarRow::Zoom
+    );
+    pad.presses(&[Up, Up, Up]);
+    assert_eq!(
+        pad.app().sidebar_row(pad.app().sidebar_sel),
+        SidebarRow::Volume(0)
+    );
+    let sd = volume("sd", "A Card", Some(pad.path("beta")));
+    update(&mut pad, vec![sd.clone(), usb]);
+    assert_eq!(
+        pad.app().sidebar_row(pad.app().sidebar_sel),
+        SidebarRow::Volume(1)
+    );
+    update(&mut pad, vec![sd]);
+    assert!(pad.app().sidebar_sel < pad.app().sidebar_rows());
+    pad.press(A);
+    assert!(pad.app().select_mode);
+}
+
+#[test]
+fn selecting_an_unmounted_volume_mounts_once_then_opens_it() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    update(&mut pad, vec![volume("usb", "USB Games", None)]);
+    pad.press(Left);
+    for _ in 0..pad.app().places.len() {
+        pad.press(Down);
+    }
+    pad.presses(&[A, A]);
+    let request = requests.try_recv().unwrap();
+    assert_eq!(request.id, "usb");
+    assert!(requests.try_recv().is_err());
+    assert_eq!(pad.app().cwd, pad.home.path());
+    let path = pad.path("alpha");
+    events
+        .send(Event::Mounted(request, Ok(path.clone())))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, path);
+    assert!(pad.app().volume_open.is_none());
+}
+
+#[test]
+fn mount_failure_is_visible_and_late_mount_doesnt_override_navigation() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    update(&mut pad, vec![volume("usb", "USB Games", None)]);
+    pad.harness.state_mut().open_volume(0);
+    let request = requests.try_recv().unwrap();
+    events
+        .send(Event::Mounted(request, Err("Access denied".into())))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert!(pad.notice().unwrap().contains("Access denied"));
+    assert!(pad.app().volume_open.is_none());
+    pad.harness.state_mut().open_volume(0);
+    let request = requests.try_recv().unwrap();
+    let target = pad.path("beta");
+    pad.harness.state_mut().open(target.clone(), None);
+    events
+        .send(Event::Mounted(request, Ok(pad.path("alpha"))))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, target);
+}
+
+#[test]
+fn unplugging_a_volume_cancels_pending_open_and_doesnt_close_the_editor() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    update(&mut pad, vec![volume("usb", "USB Games", None)]);
+    pad.harness.state_mut().open_volume(0);
+    let request = requests.try_recv().unwrap();
+    update(&mut pad, vec![]);
+    events
+        .send(Event::Mounted(request, Ok(pad.path("beta"))))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.home.path());
+    let mount = pad.path("alpha");
+    update(&mut pad, vec![volume("usb", "USB Games", Some(mount))]);
+    pad.presses(&[A, Start, Down, A]);
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(_))));
+    pad.harness.event(egui::Event::Text("unsaved".into()));
+    pad.harness.run_steps(3);
+    pad.settle();
+    update(&mut pad, vec![]);
+    assert_eq!(pad.app().cwd, pad.home.path());
+    let Some(EmbeddedApp::Editor(editor)) = pad.app().app() else {
+        panic!("removing the drive closed the editor");
+    };
+    assert!(editor.is_dirty());
+    assert_eq!(editor.path, pad.path("alpha/note.txt"));
+}
+
+#[test]
+fn removal_closes_paste_before_a_queued_confirm_can_overwrite_home() {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        fs::write(home.join("note.txt"), "valuable home file").unwrap();
+    });
+    let (storage, _, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    pad.presses(&[A, Start, Right, A]);
+    let usb = volume("usb", "USB", Some(pad.path("beta")));
+    update(&mut pad, vec![usb]);
+    pad.harness.state_mut().open_volume(0);
+    pad.harness.state_mut().open_stage_popup();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert!(pad.stage_popup_open());
+    events.send(Event::Changed(vec![])).unwrap();
+    pad.press(A);
+    assert!(!pad.stage_popup_open());
+    assert!(pad.app().staged.is_some());
+    assert!(!pad.app().jobs.is_busy());
+    assert_eq!(
+        fs::read_to_string(pad.path("note.txt")).unwrap(),
+        "valuable home file"
+    );
+    assert!(!pad.path("beta/note.txt").exists());
+}
+
+#[test]
+fn a_mount_reply_closes_the_old_folders_item_and_paste_popups() {
+    for paste in [false, true] {
+        let mut pad = Pad::new(folders);
+        let (storage, requests, events) = Storage::recording();
+        pad.harness.state_mut().storage = storage;
+        pad.presses(&[A, Start, Right, A]);
+        update(&mut pad, vec![volume("usb", "USB", None)]);
+        pad.harness.state_mut().open_volume(0);
+        let request = requests.try_recv().unwrap();
+        if paste {
+            pad.harness.state_mut().open_stage_popup();
+        } else {
+            pad.press(Start);
+        }
+        assert!(pad.stage_popup_open() || pad.item_popup().is_some());
+        events
+            .send(Event::Mounted(request, Ok(pad.path("beta"))))
+            .unwrap();
+        pad.harness.run_steps(3);
+        pad.settle();
+        assert_eq!(pad.app().cwd, pad.path("beta"));
+        assert!(!pad.stage_popup_open());
+        assert!(pad.item_popup().is_none());
+        assert!(pad.app().staged.is_some());
+    }
+}
+
+#[test]
+fn refresh_and_completed_jobs_preserve_pending_mount_navigation() {
+    use crate::files::jobs::Job;
+    use crate::files::ops::Conflict;
+
+    let mut pad = Pad::new(folders);
+    let (storage, requests, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    update(&mut pad, vec![volume("usb", "USB", None)]);
+    pad.harness.state_mut().open_volume(0);
+    let request = requests.try_recv().unwrap();
+    assert_eq!(request.id, "usb");
+    pad.harness.state_mut().reload();
+    pad.harness.state_mut().toggle_hidden();
+    assert_eq!(pad.app().volume_open.as_ref(), Some(&request));
+    let pairs = vec![(pad.path("alpha/note.txt"), pad.path("copy.txt"))];
+    pad.harness.state_mut().jobs.submit(Job::Copy {
+        pairs,
+        conflict: Conflict::Fail,
+    });
+    pad.until("copy and its directory refresh", |app| !app.jobs.is_busy());
+    assert_eq!(fs::read_to_string(pad.path("copy.txt")).unwrap(), "hello\n");
+    assert_eq!(pad.app().volume_open.as_ref(), Some(&request));
+    events
+        .send(Event::Mounted(request, Ok(pad.path("beta"))))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert!(pad.app().volume_open.is_none());
+}
+
+#[test]
+fn explicit_navigation_to_the_same_folder_cancels_pending_mount_navigation() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    update(&mut pad, vec![volume("usb", "USB", None)]);
+    pad.harness.state_mut().open_volume(0);
+    let request = requests.try_recv().unwrap();
+    let home = pad.home.path().to_owned();
+    pad.harness.state_mut().open(home, None);
+    events
+        .send(Event::Mounted(request, Ok(pad.path("beta"))))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.home.path());
+    assert!(pad.app().volume_open.is_none());
+}
+
+#[test]
+fn opening_and_canceling_an_embedded_app_cancels_pending_mount_navigation() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    update(&mut pad, vec![volume("usb", "USB", None)]);
+    pad.harness.state_mut().open_volume(0);
+    let request = requests.try_recv().unwrap();
+    let name = crate::embedded::NameApp::create(pad.home.path().to_owned(), false);
+    pad.harness.state_mut().open_app(EmbeddedApp::Name(name));
+    pad.presses(&[B, B]);
+    assert!(pad.app().app().is_none());
+    events
+        .send(Event::Mounted(request, Ok(pad.path("beta"))))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.home.path());
+}
+
+#[test]
+fn removal_returns_home_through_symlinks_even_after_the_target_disappears() {
+    for remove_target in [false, true] {
+        let mut pad = Pad::new(|home| {
+            folders(home);
+            fs::create_dir(home.join("alpha/nested")).unwrap();
+            std::os::unix::fs::symlink(home.join("alpha/nested"), home.join("sd-link")).unwrap();
+        });
+        let mount = pad.path("alpha");
+        update(&mut pad, vec![volume("usb", "USB", Some(mount.clone()))]);
+        pad.presses(&[Right, Right, A]);
+        assert_eq!(pad.app().cwd, pad.path("sd-link"));
+        if remove_target {
+            fs::remove_dir_all(mount).unwrap();
+        }
+        update(&mut pad, vec![]);
+        assert_eq!(pad.app().cwd, pad.home.path());
+        assert!(pad.notice().unwrap().contains("removed or unmounted"));
+    }
+}
+
+#[test]
+fn revisiting_a_mounting_drive_reuses_the_operation_and_current_open_intent() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    update(&mut pad, vec![volume("usb", "USB", None)]);
+    pad.harness.state_mut().open_volume(0);
+    let first = requests.try_recv().unwrap();
+    let home = pad.home.path().to_owned();
+    pad.harness.state_mut().open(home, None);
+    assert!(pad.app().volume_open.is_none());
+    assert!(pad.app().storage.is_mounting("usb"));
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert!(pad.harness.query_by_label("USB · Mounting…").is_some());
+    pad.harness.state_mut().open_volume(0);
+    assert_eq!(pad.app().volume_open.as_ref(), Some(&first));
+    assert!(requests.try_recv().is_err());
+    let target = pad.path("beta");
+    events
+        .send(Event::Mounted(first, Ok(target.clone())))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, target);
+    assert_eq!(pad.app().storage.volumes()[0].mount, Some(target));
+    assert!(!pad.app().storage.is_mounting("usb"));
+    assert!(pad.app().volume_open.is_none());
+}
+
+#[test]
+fn mount_completion_clears_status_and_preserves_directory_errors() {
+    for accessible in [true, false] {
+        let mut pad = Pad::new(folders);
+        let (storage, requests, events) = Storage::recording();
+        pad.harness.state_mut().storage = storage;
+        update(&mut pad, vec![volume("usb", "USB", None)]);
+        pad.harness.state_mut().open_volume(0);
+        pad.harness.run_steps(3);
+        pad.settle();
+        assert!(pad.harness.query_by_label("USB · Mounting…").is_some());
+        assert!(pad.notice().is_none());
+        let request = requests.try_recv().unwrap();
+        let path = pad.path(if accessible { "beta" } else { "missing" });
+        events
+            .send(Event::Mounted(request, Ok(path.clone())))
+            .unwrap();
+        events
+            .send(Event::Changed(vec![volume(
+                "usb",
+                "USB",
+                Some(path.clone()),
+            )]))
+            .unwrap();
+        pad.harness.run_steps(30);
+        pad.settle();
+        assert!(pad.app().volume_open.is_none());
+        if accessible {
+            assert_eq!(pad.app().cwd, path);
+            assert!(pad.app().notice.is_none());
+        } else {
+            assert_eq!(pad.app().cwd, pad.home.path());
+            let notice = pad.app().notice.as_ref().unwrap();
+            assert!(notice.is_error);
+            assert!(notice.text.starts_with("Can't open "));
+            assert!(notice.text.contains("missing"));
+        }
+    }
+}
+
+#[test]
+fn removal_after_mount_before_discovery_returns_home() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    update(&mut pad, vec![volume("usb", "USB", None)]);
+    pad.harness.state_mut().open_volume(0);
+    let request = requests.try_recv().unwrap();
+    let mount = pad.path("beta");
+    events
+        .send(Event::Mounted(request, Ok(mount.clone())))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, mount);
+    fs::remove_dir(&mount).unwrap();
+    events.send(Event::Changed(vec![])).unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.home.path());
+}
+
+#[test]
+fn selecting_another_unmounted_drive_replaces_open_intent() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    update(
+        &mut pad,
+        vec![volume("usb", "USB", None), volume("sd", "SD", None)],
+    );
+    pad.harness.state_mut().open_volume(0);
+    let first = requests.try_recv().unwrap();
+    pad.harness.state_mut().open_volume(1);
+    events
+        .send(Event::Mounted(first, Ok(pad.path("alpha"))))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(
+        pad.app().cwd,
+        pad.home.path(),
+        "the superseded USB open stole navigation from SD"
+    );
+    let second = requests.try_recv().unwrap();
+    assert_eq!(second.id, "sd");
+    assert_eq!(
+        pad.app().storage.volumes()[0].mount,
+        Some(pad.path("alpha"))
+    );
+    assert!(pad.app().storage.is_mounting("sd"));
+    events
+        .send(Event::Mounted(second, Ok(pad.path("beta"))))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert!(pad.app().volume_open.is_none());
+}
+
+#[test]
+fn discovering_an_already_mounted_drive_finishes_the_latest_open() {
+    let mut pad = Pad::new(folders);
+    let (storage, _requests, _events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    update(
+        &mut pad,
+        vec![volume("usb", "USB", None), volume("sd", "SD", None)],
+    );
+    pad.harness.state_mut().open_volume(0);
+    pad.harness.state_mut().open_volume(1);
+    let target = pad.path("beta");
+    update(
+        &mut pad,
+        vec![
+            volume("usb", "USB", None),
+            volume("sd", "SD", Some(target.clone())),
+        ],
+    );
+    assert_eq!(pad.app().cwd, target);
+    assert!(pad.app().volume_open.is_none());
+    assert!(pad.app().storage.is_mounting("usb"));
+}
+
+#[test]
+fn recovering_from_one_drive_preserves_another_drives_pending_open() {
+    for removed in [false, true] {
+        for simultaneous in [false, true] {
+            let mut pad = Pad::new(folders);
+            let (storage, requests, events) = Storage::recording();
+            pad.harness.state_mut().storage = storage;
+            let usb = volume("usb", "USB", Some(pad.path("alpha")));
+            update(&mut pad, vec![usb, volume("sd", "SD", None)]);
+            pad.harness.state_mut().open_volume(0);
+            pad.harness.state_mut().open_volume(1);
+            let request = requests.try_recv().unwrap();
+            let target = pad.path("beta");
+            let mut volumes = vec![volume("sd", "SD", simultaneous.then(|| target.clone()))];
+            if !removed {
+                volumes.push(volume("usb", "USB", None));
+            }
+            update(&mut pad, volumes);
+            if !simultaneous {
+                assert_eq!(pad.app().cwd, pad.home.path());
+                assert_eq!(pad.app().volume_open.as_ref(), Some(&request));
+                events
+                    .send(Event::Mounted(request, Ok(target.clone())))
+                    .unwrap();
+                pad.harness.run_steps(3);
+                pad.settle();
+            }
+            assert_eq!(pad.app().cwd, target);
+            assert!(pad.app().volume_open.is_none());
+        }
+    }
+}
+
+#[test]
+fn storage_runtime_failures_are_visible_without_interrupting_the_editor() {
+    let mut pad = Pad::new(folders);
+    let (storage, _, events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    pad.presses(&[A, Start, Down, A]);
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(_))));
+    pad.harness.event(egui::Event::Text("unsaved".into()));
+    pad.harness.run_steps(3);
+    pad.settle();
+    events
+        .send(Event::Unavailable("Drive service stopped; retrying".into()))
+        .unwrap();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert!(pad.notice().unwrap().contains("Drive service stopped"));
+    let Some(EmbeddedApp::Editor(editor)) = pad.app().app() else {
+        panic!("a storage failure closed the editor");
+    };
+    assert!(editor.is_dirty());
+}
+
+#[test]
+fn a_drive_pulled_while_opening_it_returns_home_instead_of_landing_inside() {
+    let mut pad = Pad::new(folders);
+    let (storage, _requests, _events) = Storage::recording();
+    pad.harness.state_mut().storage = storage;
+    let ctx = pad.harness.ctx.clone();
+    let usb = volume("usb", "USB", Some(pad.path("alpha")));
+    update(&mut pad, vec![usb]);
+    pad.harness.state_mut().lister =
+        crate::files::listing::Lister::spawn_with(ctx, super::slow_listing);
+    pad.harness.state_mut().open_volume(0);
+    pad.harness
+        .state_mut()
+        .storage
+        .inject(Event::Changed(Vec::new()));
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.home.path());
+}

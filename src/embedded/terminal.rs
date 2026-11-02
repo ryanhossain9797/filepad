@@ -1,0 +1,168 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use egui::Ui;
+use egui_term::{
+    BackendCommand, BackendSettings, PtyEvent, TerminalBackend, TerminalMode, TerminalView,
+};
+
+use crate::platform::shell;
+
+#[derive(Debug, thiserror::Error)]
+#[error("The shell couldn't start: {0}")]
+pub struct StartError(#[from] std::io::Error);
+
+pub struct Terminal {
+    session: Option<TerminalBackend>,
+    next_id: u64,
+    events_tx: Sender<(u64, PtyEvent)>,
+    events: Receiver<(u64, PtyEvent)>,
+}
+
+fn alt_bytes(text: &str) -> Vec<u8> {
+    format!("\x1b{text}").into_bytes()
+}
+
+fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+    if bracketed {
+        format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', "")).into_bytes()
+    } else {
+        text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+    }
+}
+
+impl Terminal {
+    pub fn new() -> Self {
+        let (events_tx, events) = mpsc::channel();
+        Self {
+            session: None,
+            next_id: 0,
+            events_tx,
+            events,
+        }
+    }
+
+    pub fn open(&mut self, ctx: &egui::Context, dir: &Path) -> Result<(), StartError> {
+        if self.session.is_some() {
+            return Ok(());
+        }
+        self.next_id += 1;
+        let command = shell::command();
+        let settings = BackendSettings {
+            shell: command.program,
+            args: command.args,
+            working_directory: Some(dir.to_path_buf()),
+            env: command.env.into_iter().collect(),
+        };
+        let backend =
+            TerminalBackend::new(self.next_id, ctx.clone(), self.events_tx.clone(), settings)?;
+        self.session = Some(backend);
+        Ok(())
+    }
+
+    pub fn exit(&mut self) {
+        self.session = None;
+    }
+
+    pub fn cwd(&self) -> Option<PathBuf> {
+        let pid = self.session.as_ref()?.pty_id();
+        shell::cwd(pid)
+    }
+
+    pub fn moved_from(&self, dir: &Path) -> Option<PathBuf> {
+        let cwd = self.cwd()?;
+        (!same_dir(&cwd, dir) && cwd.is_dir()).then_some(cwd)
+    }
+
+    pub fn cd(&mut self, dir: &Path) -> bool {
+        if self.cwd().is_none_or(|cwd| same_dir(&cwd, dir)) {
+            return true;
+        }
+        let Some(session) = &mut self.session else {
+            return true;
+        };
+        if !shell::at_prompt(session.pty_id()) {
+            return false;
+        }
+        session.process_command(BackendCommand::Write(shell::cd_keys(dir)));
+        true
+    }
+
+    pub fn poll(&mut self) -> Option<String> {
+        let mut ended = None;
+        for (id, event) in self.events.try_iter() {
+            if id != self.next_id || self.session.is_none() {
+                continue;
+            }
+            match event {
+                PtyEvent::ChildExit(status) => {
+                    ended = Some(match status.code() {
+                        Some(0) => "The shell exited".to_owned(),
+                        Some(code) => format!("The shell exited with code {code}"),
+                        None => "The shell was stopped".to_owned(),
+                    });
+                }
+                PtyEvent::Exit if ended.is_none() => {
+                    ended = Some("The shell exited".to_owned());
+                }
+                _ => {}
+            }
+        }
+        if ended.is_some() {
+            self.session = None;
+        }
+        ended
+    }
+
+    pub fn scroll(&mut self, lines: i32) {
+        if let Some(session) = &mut self.session {
+            session.process_command(BackendCommand::Scroll(lines));
+        }
+    }
+
+    pub fn send_alt(&mut self, text: &str) {
+        if let Some(session) = &mut self.session {
+            session.process_command(BackendCommand::Write(alt_bytes(text)));
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if let Some(session) = &mut self.session {
+            let bracketed = session
+                .last_content()
+                .terminal_mode
+                .contains(TerminalMode::BRACKETED_PASTE);
+            session.process_command(BackendCommand::Write(paste_bytes(text, bracketed)));
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, focused: bool) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let size = ui.available_size();
+        let view = TerminalView::new(ui, session)
+            .set_focus(focused)
+            .set_size(size);
+        let response = ui.add(view);
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    tab: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
+                },
+            );
+        });
+    }
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b || fs::canonicalize(a).ok() == fs::canonicalize(b).ok()
+}
+
+#[cfg(test)]
+mod tests;

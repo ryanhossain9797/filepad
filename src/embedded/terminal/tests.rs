@@ -1,0 +1,201 @@
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use egui_term::BackendCommand;
+
+use super::{Terminal, alt_bytes, paste_bytes, same_dir};
+use crate::platform::shell::at_prompt;
+
+fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn pid(terminal: &Terminal) -> u32 {
+    terminal.session.as_ref().unwrap().pty_id()
+}
+
+fn ended(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, rest)| rest.starts_with('Z'))
+    })
+}
+
+fn type_keys(terminal: &mut Terminal, keys: &str) {
+    let session = terminal.session.as_mut().unwrap();
+    session.process_command(BackendCommand::Write(keys.as_bytes().to_vec()));
+}
+
+fn started_in(dir: &Path) -> Terminal {
+    let mut terminal = Terminal::new();
+    terminal.open(&egui::Context::default(), dir).unwrap();
+    let pid = pid(&terminal);
+    eventually("the shell to start", || {
+        at_prompt(pid) && terminal.cwd().is_some_and(|cwd| same_dir(&cwd, dir))
+    });
+    terminal
+}
+
+#[test]
+fn symlinked_folders_count_as_the_same() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("real");
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, tmp.path().join("link")).unwrap();
+    assert!(same_dir(&real, &tmp.path().join("link")));
+    assert!(!same_dir(&real, tmp.path()));
+}
+
+#[test]
+fn the_shell_follows_cd_and_exit_ends_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let other = tmp.path().join("it's here");
+    fs::create_dir(&other).unwrap();
+    let mut terminal = started_in(tmp.path());
+    assert!(terminal.moved_from(tmp.path()).is_none());
+
+    assert!(terminal.cd(&other));
+    eventually("the cd", || {
+        terminal.cwd().is_some_and(|cwd| same_dir(&cwd, &other))
+    });
+    assert!(
+        terminal
+            .moved_from(tmp.path())
+            .is_some_and(|dir| same_dir(&dir, &other))
+    );
+
+    let pid = pid(&terminal);
+    terminal.exit();
+    assert!(terminal.cwd().is_none());
+    eventually("the shell to end", || ended(pid));
+}
+
+#[test]
+fn typing_exit_reports_how_the_shell_ended() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut terminal = started_in(tmp.path());
+    type_keys(&mut terminal, "exit 3\r");
+    let mut ended = None;
+    eventually("the shell to report its exit", || {
+        ended = ended.take().or_else(|| terminal.poll());
+        ended.is_some()
+    });
+    assert_eq!(ended.as_deref(), Some("The shell exited with code 3"));
+    assert!(terminal.cwd().is_none());
+}
+
+#[test]
+fn cd_waits_while_a_program_is_running() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut terminal = started_in(tmp.path());
+    let pid = pid(&terminal);
+    type_keys(&mut terminal, "sleep 30\r");
+    eventually("sleep to start", || !at_prompt(pid));
+    let other = tempfile::tempdir().unwrap();
+    assert!(!terminal.cd(other.path()));
+    assert!(terminal.cwd().is_some_and(|cwd| same_dir(&cwd, tmp.path())));
+    terminal.exit();
+}
+
+#[test]
+fn the_shell_gets_the_terminal_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut terminal = started_in(tmp.path());
+    type_keys(&mut terminal, "echo \"$TERM $COLORTERM\" > seen\r");
+    let seen = tmp.path().join("seen");
+    eventually("the shell to write its settings", || {
+        fs::read_to_string(&seen).is_ok_and(|text| text.ends_with('\n'))
+    });
+    assert_eq!(
+        fs::read_to_string(&seen).unwrap(),
+        "xterm-256color truecolor\n"
+    );
+}
+
+#[test]
+fn overlay_is_removed_before_the_first_terminal_executable_starts() {
+    const CHILD: &str = "FILEPAD_TEST_OVERLAY_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let inherited = std::env::var("LD_PRELOAD").unwrap();
+        crate::platform::prepare();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut terminal = started_in(tmp.path());
+        type_keys(
+            &mut terminal,
+            "/bin/true; env > child-env; printf 'terminal-ready\\n'\r",
+        );
+        eventually("the terminal's startup and command output", || {
+            let content = terminal.session.as_mut().unwrap().sync();
+            content
+                .grid
+                .display_iter()
+                .map(|cell| cell.c)
+                .collect::<String>()
+                .contains("terminal-ready")
+                && fs::read_to_string(tmp.path().join("child-env"))
+                    .is_ok_and(|text| text.contains("LD_PRELOAD="))
+        });
+        let text: String = terminal
+            .session
+            .as_mut()
+            .unwrap()
+            .sync()
+            .grid
+            .display_iter()
+            .map(|cell| cell.c)
+            .collect();
+        assert!(!text.contains("gameoverlayrenderer.so"), "{text}");
+        assert!(!text.contains("ERROR: ld.so"), "{text}");
+        let environment = fs::read_to_string(tmp.path().join("child-env")).unwrap();
+        assert!(
+            environment
+                .lines()
+                .any(|line| line == "LD_PRELOAD=libm.so.6")
+        );
+        assert_eq!(std::env::var("LD_PRELOAD").unwrap(), inherited);
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let overlay = tmp.path().join("gameoverlayrenderer.so");
+    let mut header = [0; 64];
+    header[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
+    fs::write(&overlay, header).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "embedded::terminal::tests::overlay_is_removed_before_the_first_terminal_executable_starts",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, "1")
+        .env("LD_PRELOAD", format!("{}:libm.so.6", overlay.display()))
+        .env("SHELL", "/bin/sh")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+#[test]
+fn paste_is_bracketed_when_the_program_asks_for_it() {
+    assert_eq!(
+        paste_bytes("echo hi\nrm -rf /\x1b[201~", true),
+        b"\x1b[200~echo hi\nrm -rf /[201~\x1b[201~".to_vec()
+    );
+    assert_eq!(paste_bytes("one\r\ntwo\n", false), b"one\rtwo\r".to_vec());
+}
+
+#[test]
+fn alt_sends_escape_then_the_character() {
+    assert_eq!(alt_bytes("b"), b"\x1bb".to_vec());
+    assert_eq!(alt_bytes("."), b"\x1b.".to_vec());
+}

@@ -1,0 +1,78 @@
+# Filepad
+
+A file browser you drive with a game controller, made for the Steam Deck's Gaming Mode and couch PCs. It also works with a mouse on the desktop.
+
+![The file browser](docs/screenshots/browser.png)
+
+## Features
+
+- **Browse with the D-pad.** A opens folders and shows the menu for files. B goes back, and Start opens the menu for the highlighted item.
+- **File actions:** cut, copy and paste (overwrite, stop or rename when a name is taken), rename, trash, delete, and select mode for groups.
+- **Zip archives:** extract and compress, in the background with progress.
+- **Text editor** for config files and notes, with safe saves that never leave a file half-written.
+- **Media player** for video and audio, with seeking, volume, audio and subtitle selection, a fullscreen toggle, and playback sleep inhibition. See [player controls](docs/player.md).
+- **Built-in terminal** that follows the folder you're browsing.
+- **USB drives and SD cards** in the sidebar, updated when connected or removed. Select a drive to mount it if needed and browse its files.
+- **Folder actions in their own grid rows:** Back, New file, New folder, Terminal and Paste stay above the files and folders.
+- **Icons by file type**, hidden files on or off, and the setting remembered.
+- **Zoom from 50% to 200%**, remembered for each display, with native-resolution fullscreen rendering in Gaming Mode.
+- **Steam Input aware:** it follows Steam's controller ignore lists, so presses don't double up.
+- **One self-contained AppImage** per architecture (x86_64 and aarch64), with nothing else to install.
+
+| Item menu | Text editor | Terminal |
+|---|---|---|
+| ![Item menu](docs/screenshots/menu.png) | ![Text editor](docs/screenshots/editor.png) | ![Terminal](docs/screenshots/terminal.png) |
+
+## Controls
+
+| Button | Action |
+|---|---|
+| D-pad / left stick | Move |
+| A | Open, or activate |
+| B | Back (up a folder, close a popup or app) |
+| Start | Item menu |
+| Right stick | Scroll the terminal, move the editor's cursor |
+
+Typing uses a physical keyboard or Steam's on-screen keyboard (Steam + X). With a mouse, a click opens a folder and a right-click opens the item menu.
+
+## Install
+
+1. Download `Filepad-<version>-x86_64.zip` (or `-aarch64.zip`) from [Releases](../../releases) and unzip it.
+2. Make it executable: `chmod +x Filepad-x86_64.AppImage`.
+3. On a Steam Deck, add it to Steam with **Add a Non-Steam Game** and launch it from Gaming Mode. On a desktop, just run it.
+
+**When docked to a TV,** set the shortcut's **Properties → Game Resolution** to **Native** for a sharp picture.
+
+Requires Linux with glibc 2.36 or newer: SteamOS, Bazzite, ChimeraOS, Fedora, Arch, Ubuntu 24.04+, Debian 12+. Settings live in `~/.config/filepad/settings.toml`. Use **Zoom** above Exit to adjust the UI for each display; see [display scaling](docs/scaling.md).
+
+Removable-drive discovery and mounting talk to the system's UDisks2 service over D-Bus directly. Mounting follows your desktop's authorization policy; encrypted drives must be unlocked using the desktop first. See [storage](docs/storage.md) for runtime details.
+
+## Building
+
+```sh
+scripts/build-mpv.sh x86_64            # build the LGPL media libraries (needs Docker)
+cargo run                              # run it
+cargo test --all-features              # unit, integration and whole-app tests
+scripts/e2e.sh                         # end-to-end scenarios in headless Weston
+scripts/build-appimage.sh x86_64       # AppImage, built in a Debian 12 container (needs Docker)
+scripts/build-appimage.sh aarch64
+```
+
+The Rust toolchain is pinned in `rust-toolchain.toml`. The UI and file operations are Rust; video uses the `rsmpv` wrapper and bundled LGPL media libraries. Build those first with `scripts/build-mpv.sh` on a matching x86_64 or aarch64 machine, or install your distribution’s `libmpv-dev` for development. GL, Wayland, X11 and fontconfig are loaded at runtime. See [the media runtime](docs/media-runtime.md) for source versions, packaging and validation.
+
+GitHub CI/CD is disabled for now. Run `scripts/check-linux.sh` for the full local
+x86_64 Linux checks and release packages; ARM checks and new ARM releases are paused.
+See [local checks and manual releases](docs/ci.md)
+for prerequisites, architecture coverage and publishing instructions.
+
+## License
+
+Filepad is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+
+Releases up to and including 0.1.42 were licensed MIT OR Apache-2.0, and stay available under those terms.
+
+Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in Filepad is licensed under the same terms, without any additional terms or conditions.
+
+### Bundled libraries
+
+The AppImage bundles LGPL-2.1-or-later builds of mpv, FFmpeg and libplacebo, plus their Debian 12 dependencies, as separate shared libraries in `usr/lib/filepad`. Their licences and notices, and those of every Rust crate built into Filepad, are inside the AppImage in `usr/share/doc/filepad-media/`. Each release attaches `Filepad-media-sources-<arch>.tar.xz` with their exact sources and build instructions. To use your own build of one of them, run the AppImage with `--appimage-extract`, replace the library in `squashfs-root/usr/lib/filepad/`, and start `squashfs-root/AppRun`.

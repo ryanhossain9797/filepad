@@ -1,0 +1,641 @@
+mod actions;
+mod apps;
+mod input;
+mod keyboard;
+mod popups;
+pub mod staging;
+mod storage;
+mod view;
+mod zoom;
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use egui::{Ui, ViewportCommand};
+
+use self::actions::Tile;
+use self::staging::Staged;
+use crate::dev::Tools;
+use crate::embedded::EmbeddedApp;
+use crate::embedded::player::{Video, engine::Event};
+use crate::embedded::terminal::Terminal;
+use crate::files::entries::{Entry, Kind};
+use crate::files::jobs::{self, Jobs};
+use crate::files::listing::{Listed, Lister};
+use crate::files::watch::Watch;
+use crate::input::Mapper;
+use crate::input::gamepad::Gamepads;
+use crate::platform::clipboard::Clipboard;
+use crate::platform::steam_client::{self, Steam};
+use crate::platform::storage::{MountRequest, Storage};
+use crate::settings::Settings;
+use crate::ui::keyboard::{Keyboard, Press};
+use crate::ui::layout::Layout;
+use crate::ui::popup::{ItemPopup, StagePopup, ZoomPopup};
+use crate::ui::scale::Scale;
+
+pub const VERSION: &str = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
+const GAP: f32 = 12.0;
+const SIDEBAR_WIDTH: f32 = 240.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Focus {
+    Sidebar,
+    Grid,
+    Jobs,
+}
+
+const SPINNER_AFTER: Duration = Duration::from_millis(150);
+
+struct Listing {
+    id: u64,
+    dir: PathBuf,
+    select: Option<PathBuf>,
+    keep: Option<Keep>,
+    since: Instant,
+    focus: Focus,
+}
+
+#[derive(Clone, Copy)]
+struct Keep {
+    sel: usize,
+    focus: Focus,
+    scroll: bool,
+}
+
+struct Place {
+    label: &'static str,
+    path: PathBuf,
+}
+
+enum Screen {
+    Browser(Overlay),
+    App(Box<Session>),
+}
+
+enum Overlay {
+    None,
+    Item(ItemPopup),
+    Stage(StagePopup),
+    Zoom(ZoomPopup),
+}
+
+struct Session {
+    app: EmbeddedApp,
+    control: usize,
+    keys_focused: bool,
+    pending_press: Option<Press>,
+    quit_after_close: bool,
+}
+
+pub struct Filepad {
+    gamepads: Gamepads,
+    cwd: PathBuf,
+    resolved_cwd: PathBuf,
+    entries: Vec<Entry>,
+    notice: Option<Notice>,
+    places: Vec<Place>,
+    storage: Storage,
+    volume_open: Option<MountRequest>,
+    focus: Focus,
+    grid_sel: usize,
+    sidebar_sel: usize,
+    select_mode: bool,
+    selected: HashSet<PathBuf>,
+    input: Mapper,
+    cols: usize,
+    scroll_to_sel: bool,
+    landing: bool,
+    job_sel: usize,
+    viewport_height: f32,
+    scale: Scale,
+    dev: Tools,
+    screen: Screen,
+    staged: Option<Staged>,
+    jobs: Jobs,
+    watch: Watch,
+    lister: Lister,
+    steam: Option<Steam>,
+    listing: Option<Listing>,
+    listings: u64,
+    refresh_again: bool,
+    shown: bool,
+    keyboard: Keyboard,
+    clipboard: Clipboard,
+    terminal: Terminal,
+    settings: Settings,
+    egui_ctx: egui::Context,
+    video: Video,
+}
+
+struct Notice {
+    text: String,
+    is_error: bool,
+}
+
+impl Filepad {
+    fn show_info(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice {
+            text: text.into(),
+            is_error: false,
+        });
+    }
+
+    fn show_error(&mut self, error: impl std::fmt::Display) {
+        self.notice = Some(Notice {
+            text: error.to_string(),
+            is_error: true,
+        });
+    }
+
+    pub fn new(cc: &eframe::CreationContext<'_>, fit_to_output: bool) -> Self {
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        let (settings, problem) = Settings::load();
+        let mut app = Self::with(
+            cc,
+            Gamepads::spawn(cc.egui_ctx.clone()),
+            home,
+            settings,
+            fit_to_output,
+        );
+        app.storage = Storage::spawn(cc.egui_ctx.clone());
+        if let Some(problem) = problem {
+            app.show_error(problem);
+        }
+        app
+    }
+
+    fn with(
+        cc: &eframe::CreationContext<'_>,
+        gamepads: Gamepads,
+        home: PathBuf,
+        settings: Settings,
+        fit_to_output: bool,
+    ) -> Self {
+        cc.egui_ctx
+            .options_mut(|options| options.zoom_with_keyboard = false);
+        cc.egui_ctx.all_styles_mut(|style| {
+            for (text_style, size) in [
+                (egui::TextStyle::Heading, 26.0),
+                (egui::TextStyle::Body, 18.0),
+                (egui::TextStyle::Button, 18.0),
+                (egui::TextStyle::Monospace, 18.0),
+                (egui::TextStyle::Small, 14.0),
+            ] {
+                if let Some(font) = style.text_styles.get_mut(&text_style) {
+                    font.size = size;
+                }
+            }
+        });
+
+        let mut app = Self {
+            gamepads,
+            places: places(&home),
+            storage: Storage::default(),
+            volume_open: None,
+            cwd: home.clone(),
+            resolved_cwd: home.clone(),
+            focus: Focus::Sidebar,
+            entries: Vec::new(),
+            notice: None,
+            grid_sel: 0,
+            sidebar_sel: 0,
+            select_mode: false,
+            selected: HashSet::new(),
+            input: Mapper::default(),
+            cols: 1,
+            scroll_to_sel: false,
+            landing: true,
+            job_sel: 0,
+            viewport_height: 0.0,
+            scale: Scale::new(fit_to_output),
+            dev: Tools::from_env(),
+            screen: Screen::Browser(Overlay::None),
+            staged: None,
+            jobs: Jobs::spawn(cc.egui_ctx.clone()),
+            watch: Watch::new(cc.egui_ctx.clone()),
+            lister: Lister::spawn(cc.egui_ctx.clone()),
+            steam: steam_client::steam().cloned(),
+            listing: None,
+            listings: 0,
+            refresh_again: false,
+            shown: false,
+            keyboard: Keyboard::new(),
+            clipboard: Clipboard::new(cc),
+            terminal: Terminal::new(),
+            settings,
+            egui_ctx: cc.egui_ctx.clone(),
+            video: Video::new(cc),
+        };
+        app.open(home, None);
+        app
+    }
+
+    fn app(&self) -> Option<&EmbeddedApp> {
+        self.session().map(|session| &session.app)
+    }
+
+    fn app_mut(&mut self) -> Option<&mut EmbeddedApp> {
+        self.session_mut().map(|session| &mut session.app)
+    }
+
+    fn session(&self) -> Option<&Session> {
+        match &self.screen {
+            Screen::App(session) => Some(session),
+            Screen::Browser(_) => None,
+        }
+    }
+
+    fn session_mut(&mut self) -> Option<&mut Session> {
+        match &mut self.screen {
+            Screen::App(session) => Some(session),
+            Screen::Browser(_) => None,
+        }
+    }
+
+    fn show_overlay(&mut self, overlay: Overlay) {
+        if let Screen::Browser(shown) = &mut self.screen {
+            *shown = overlay;
+        }
+    }
+
+    fn take_overlay(&mut self) -> Overlay {
+        match &mut self.screen {
+            Screen::Browser(shown) => std::mem::replace(shown, Overlay::None),
+            Screen::App(_) => Overlay::None,
+        }
+    }
+
+    fn close_overlay(&mut self) {
+        self.show_overlay(Overlay::None);
+    }
+
+    fn open(&mut self, dir: PathBuf, select: Option<&Path>) {
+        self.volume_open = None;
+        self.close_overlay();
+        self.load_folder(dir, select);
+    }
+
+    fn load_folder(&mut self, dir: PathBuf, select: Option<&Path>) {
+        self.request_listing(dir, select.map(Path::to_owned), None);
+    }
+
+    fn request_listing(&mut self, dir: PathBuf, select: Option<PathBuf>, keep: Option<Keep>) {
+        self.listings += 1;
+        self.lister.request(self.listings, dir.clone());
+        self.listing = Some(Listing {
+            id: self.listings,
+            dir,
+            select,
+            keep,
+            since: Instant::now(),
+            focus: self.focus,
+        });
+        self.refresh_again = false;
+    }
+
+    fn loading(&self) -> Option<&Path> {
+        self.listing
+            .as_ref()
+            .filter(|l| l.keep.is_none() && (!self.shown || l.since.elapsed() >= SPINNER_AFTER))
+            .map(|l| l.dir.as_path())
+    }
+
+    fn shown_path(&self) -> &Path {
+        self.loading().unwrap_or(&self.cwd)
+    }
+
+    fn poll_listing(&mut self, ctx: &egui::Context) {
+        if let Some(listed) = self.lister.poll()
+            && let Some(listing) = self.listing.take_if(|l| l.id == listed.id)
+        {
+            self.apply_listing(listing, listed);
+            if std::mem::take(&mut self.refresh_again) {
+                self.reload();
+            }
+        }
+        if let Some(listing) = &self.listing
+            && listing.keep.is_none()
+            && let Some(left) = SPINNER_AFTER.checked_sub(listing.since.elapsed())
+        {
+            ctx.request_repaint_after(left);
+        }
+    }
+
+    fn apply_listing(&mut self, listing: Listing, listed: Listed) {
+        let Listing {
+            dir,
+            select,
+            keep,
+            focus,
+            ..
+        } = listing;
+        let moved_meanwhile = self.focus != focus;
+        let folder = match listed.result {
+            Ok(folder) => folder,
+            Err(err) => {
+                self.show_error(format!("Can't open {}: {err}", dir.display()));
+                return;
+            }
+        };
+        let mut entries = folder.entries;
+        if !self.settings.show_hidden {
+            entries.retain(|e| !e.hidden);
+        }
+        let position = select
+            .as_ref()
+            .and_then(|path| {
+                entries
+                    .iter()
+                    .position(|e| e.kind != Kind::Parent && &e.path == path)
+            })
+            .or_else(|| entries.iter().position(|e| e.kind != Kind::Parent));
+        if dir == self.cwd {
+            let listed: HashSet<&PathBuf> = entries.iter().map(|e| &e.path).collect();
+            self.selected.retain(|path| listed.contains(path));
+        } else {
+            self.leave_select_mode();
+            self.landing = true;
+        }
+        self.entries = entries;
+        self.grid_sel = position.map_or_else(|| self.first_action(), |i| self.tile_of_entry(i));
+        self.resolved_cwd = folder.resolved;
+        self.watch.follow(&dir);
+        self.cwd = dir;
+        self.shown = true;
+        if !moved_meanwhile {
+            self.focus = Focus::Grid;
+        }
+        self.scroll_to_sel = true;
+        if let Some(keep) = keep {
+            let kept = select
+                .is_some_and(|path| self.entry_at(self.grid_sel).is_some_and(|e| e.path == path));
+            if kept {
+                self.scroll_to_sel = keep.scroll;
+            } else {
+                self.select(keep.sel);
+            }
+            self.focus = keep.focus;
+        }
+    }
+
+    fn go_up(&mut self) {
+        let here = self.loading().unwrap_or(&self.cwd).to_path_buf();
+        let Some(parent) = here.parent().map(Path::to_owned) else {
+            return;
+        };
+        let came_from = here;
+        self.open(parent, Some(&came_from));
+    }
+
+    fn activate(&mut self, index: usize, ctx: &egui::Context) {
+        match self.tile(index) {
+            Some(Tile::Action(action)) => self.run_action(action, ctx),
+            Some(Tile::Entry(entry)) if self.select_mode => {
+                if entry.kind != Kind::Parent {
+                    self.toggle_selected(index);
+                }
+            }
+            Some(Tile::Entry(entry)) => match entry.kind {
+                Kind::Parent => self.go_up(),
+                Kind::Folder => self.open(entry.path.clone(), None),
+                Kind::File => {}
+            },
+            None => {}
+        }
+    }
+
+    fn toggle_select_mode(&mut self) {
+        if self.select_mode {
+            self.leave_select_mode();
+        } else {
+            self.select_mode = true;
+            self.focus = Focus::Grid;
+            self.scroll_to_sel = true;
+        }
+    }
+
+    fn toggle_hidden(&mut self) {
+        let show = !self.settings.show_hidden;
+        let saved = self.settings.set_show_hidden(show);
+        self.reload();
+        match saved {
+            Ok(()) if show => self.show_info("Showing hidden files"),
+            Ok(()) => self.show_info("Hiding hidden files"),
+            Err(why) => self.show_error(why),
+        }
+    }
+
+    fn leave_select_mode(&mut self) {
+        self.select_mode = false;
+        self.selected.clear();
+    }
+
+    fn toggle_selected(&mut self, index: usize) {
+        let Some(path) = self
+            .entry_at(index)
+            .filter(|e| e.kind != Kind::Parent)
+            .map(|e| e.path.clone())
+        else {
+            return;
+        };
+        if !self.selected.remove(&path) {
+            self.selected.insert(path);
+        }
+    }
+
+    fn select(&mut self, index: usize) {
+        self.grid_sel = index.min(self.tile_count().saturating_sub(1));
+        self.scroll_to_sel = true;
+    }
+
+    fn layout(&self) -> Layout {
+        Layout::new(self.cols, self.special_count(), self.tile_count())
+    }
+
+    fn poll_player(&mut self) {
+        let Some(EmbeddedApp::Player(player)) = self.app_mut() else {
+            return;
+        };
+        let mut failed = None;
+        while let Some(event) = player.poll() {
+            let Event::Failed(why) = event;
+            failed = Some(format!("Couldn't play {}: {why}", player.name));
+        }
+        if let Some(why) = failed {
+            self.close_app();
+            self.show_error(why);
+        }
+    }
+
+    fn poll_jobs(&mut self) {
+        let finished = self.jobs.poll();
+        if finished.is_empty() {
+            return;
+        }
+        for result in finished {
+            match result {
+                Ok(text) => self.show_info(text),
+                Err(err @ jobs::Error::Cancelled(_)) => self.show_info(err.to_string()),
+                Err(err) => self.show_error(err),
+            }
+        }
+        self.reload();
+        if !self.jobs.is_busy() && self.focus == Focus::Jobs {
+            self.focus = Focus::Grid;
+        }
+        self.job_sel = self.job_sel.min(usize::from(self.jobs.queued() > 0));
+    }
+
+    fn guard_quit(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        if let Some(session) = self.session_mut()
+            && let EmbeddedApp::Editor(editor) = &mut session.app
+            && editor.is_dirty()
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            editor.confirming_close = true;
+            let why = format!(
+                "Save or discard the changes to {} before quitting",
+                editor.name
+            );
+            session.control = 0;
+            session.quit_after_close = true;
+            self.show_error(why);
+        } else if self.jobs.is_busy() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.show_error(
+                "Wait for the current job to finish, or cancel it from the top bar, before quitting",
+            );
+        }
+    }
+
+    fn reload(&mut self) {
+        match &self.listing {
+            Some(listing) if listing.keep.is_none() => return,
+            Some(_) => {
+                self.refresh_again = true;
+                return;
+            }
+            None => {}
+        }
+        if !self.cwd.is_dir() {
+            let mut dir = self.cwd.clone();
+            while !dir.is_dir() && dir.pop() {}
+            self.open(dir, None);
+            return;
+        }
+        let keep = Keep {
+            sel: self.grid_sel,
+            focus: self.focus,
+            scroll: self.scroll_to_sel,
+        };
+        let current = self.entry_at(self.grid_sel).map(|e| e.path.clone());
+        self.request_listing(self.cwd.clone(), current, Some(keep));
+    }
+}
+
+impl eframe::App for Filepad {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.scale
+            .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
+        self.poll_jobs();
+        self.poll_listing(ctx);
+        if self.watch.take_changed() {
+            self.reload();
+        }
+        self.poll_storage();
+        self.poll_player();
+        if let Some(why) = self.terminal.poll() {
+            if matches!(self.app(), Some(EmbeddedApp::Terminal)) {
+                self.close_app();
+            }
+            self.show_info(why);
+        }
+        self.guard_quit(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        if !self.scale.ready() {
+            ui.spinner();
+            return;
+        }
+        for input in self.collect_input(ui) {
+            self.apply(input, ui);
+        }
+
+        match &self.screen {
+            Screen::App(_) => self.app_view(ui, frame),
+            Screen::Browser(_) => {
+                self.sidebar(ui);
+                self.top_bar(ui);
+                self.grid(ui);
+                match &self.screen {
+                    Screen::Browser(Overlay::Item(_)) => self.item_popup(ui),
+                    Screen::Browser(Overlay::Stage(_)) => self.stage_popup(ui),
+                    Screen::Browser(Overlay::Zoom(_)) => self.zoom_popup(ui),
+                    _ => {}
+                }
+            }
+        }
+
+        self.dev.tick(ui.ctx());
+    }
+
+    fn on_exit(&mut self, _gl: Option<&glow::Context>) {
+        self.screen = Screen::Browser(Overlay::None);
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if self.dev.keeps_focus() {
+            raw_input.focused = true;
+        }
+    }
+}
+
+fn entries_at<'a>(entries: &'a [Entry], paths: &[PathBuf]) -> Vec<&'a Entry> {
+    let wanted: HashSet<&PathBuf> = paths.iter().collect();
+    entries
+        .iter()
+        .filter(|e| wanted.contains(&e.path))
+        .collect()
+}
+
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+fn places(home: &Path) -> Vec<Place> {
+    let mut places = vec![
+        Place {
+            label: "Root",
+            path: home
+                .ancestors()
+                .last()
+                .filter(|root| root.has_root())
+                .unwrap_or(Path::new("/"))
+                .to_owned(),
+        },
+        Place {
+            label: "Home",
+            path: home.to_owned(),
+        },
+    ];
+    let candidates = [
+        ("Desktop", dirs::desktop_dir()),
+        ("Downloads", dirs::download_dir()),
+    ];
+    for (label, path) in candidates {
+        if let Some(path) = path.filter(|p| p.is_dir() && p != home) {
+            places.push(Place { label, path });
+        }
+    }
+    places
+}
+
+#[cfg(test)]
+mod tests;

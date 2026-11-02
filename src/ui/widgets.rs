@@ -1,0 +1,472 @@
+mod icons;
+mod marquee;
+
+use egui::text::LayoutJob;
+use egui::{
+    Align, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, TextStyle, Ui,
+    Vec2, pos2, vec2,
+};
+
+use self::icons::{
+    paint_action, paint_back_arrow, paint_checkbox, paint_file, paint_folder, paint_icon,
+    paint_menu_icon,
+};
+use crate::files::entries::{Entry, Kind};
+
+pub use self::icons::{ActionIcon, Icon};
+pub use self::marquee::{Marquee, body, measure};
+
+pub const TILE: Vec2 = vec2(150.0, 170.0);
+pub const OPTION_TILE: Vec2 = vec2(104.0, 92.0);
+
+const OPTION_ICON: f32 = 34.0;
+const ICON_HEIGHT: f32 = 96.0;
+pub const SIDEBAR_ROW_HEIGHT: f32 = 48.0;
+const HIDDEN_OPACITY: f32 = 0.45;
+const CHECK_SIZE: f32 = 22.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Highlight {
+    None,
+    Focused,
+    Remembered,
+}
+
+pub fn audio_art(ui: &Ui, rect: Rect) {
+    paint_icon(
+        ui.painter(),
+        rect,
+        Icon::Audio,
+        Color32::WHITE,
+        Color32::BLACK,
+    );
+}
+
+pub fn tile(
+    ui: &mut Ui,
+    entry: &Entry,
+    highlight: Highlight,
+    check: Option<bool>,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(TILE, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &entry.name)
+    });
+    paint_highlight(ui, rect, highlight);
+    let painter = ui.painter();
+    let visuals = ui.visuals();
+
+    let fade = |color: Color32| {
+        if entry.hidden {
+            color.lerp_to_gamma(card_fill(visuals), 1.0 - HIDDEN_OPACITY)
+        } else {
+            color
+        }
+    };
+
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + ICON_HEIGHT / 2.0 + 8.0),
+        vec2(72.0, 64.0),
+    );
+    match entry.kind {
+        Kind::Parent => paint_back_arrow(painter, icon_rect),
+        Kind::Folder => paint_folder(painter, icon_rect, fade),
+        Kind::File => paint_file(painter, icon_rect, entry.file_type, fade),
+    }
+
+    let text_color = fade(if highlight == Highlight::Focused {
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    });
+    paint_tile_label(ui, rect, &entry.name, text_color);
+
+    if let Some(ticked) = check {
+        let corner = Rect::from_min_size(rect.min + vec2(8.0, 8.0), Vec2::splat(CHECK_SIZE));
+        paint_checkbox(
+            painter,
+            corner,
+            ticked,
+            visuals.selection.stroke.color,
+            visuals.text_color(),
+        );
+    }
+
+    response
+}
+
+pub fn track_tile(
+    ui: &Ui,
+    rect: Rect,
+    id: egui::Id,
+    label: &str,
+    kind: crate::files::file_type::FileType,
+    focused: bool,
+    active: bool,
+) -> egui::Response {
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), active, label)
+    });
+    paint_highlight(
+        ui,
+        rect,
+        if focused {
+            Highlight::Focused
+        } else {
+            Highlight::None
+        },
+    );
+    let visuals = ui.visuals();
+    let color = if focused {
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    let icon_height = (rect.height() - 48.0).clamp(18.0, 64.0);
+    let icon = Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + 6.0 + icon_height / 2.0),
+        vec2(icon_height * 1.125, icon_height),
+    );
+    paint_file(ui.painter(), icon, kind, |color| color);
+    let center = rect.min + vec2(12.0, 12.0);
+    ui.painter()
+        .circle_stroke(center, 7.0, Stroke::new(1.5, color));
+    if active {
+        ui.painter()
+            .circle_filled(center, 3.5, visuals.selection.stroke.color);
+    }
+    let mut job = LayoutJob::simple(
+        label.to_owned(),
+        FontId::proportional(15.0),
+        color,
+        rect.width() - 8.0,
+    );
+    job.wrap.max_rows = 2;
+    job.wrap.break_anywhere = true;
+    job.halign = Align::Center;
+    let galley = ui.painter().layout_job(job);
+    ui.painter()
+        .galley(pos2(rect.center().x, icon.bottom() + 6.0), galley, color);
+    response.on_hover_text(label)
+}
+
+pub fn action_tile(
+    ui: &mut Ui,
+    (icon, label): (ActionIcon, &str),
+    highlight: Highlight,
+    enabled: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(TILE, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    paint_highlight(ui, rect, highlight);
+    let visuals = ui.visuals();
+    let fade = |color: Color32| {
+        if enabled {
+            color
+        } else {
+            color.lerp_to_gamma(card_fill(visuals), 1.0 - HIDDEN_OPACITY)
+        }
+    };
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + ICON_HEIGHT / 2.0 + 8.0),
+        vec2(72.0, 64.0),
+    );
+    paint_action(ui.painter(), icon_rect, icon, fade);
+    let text_color = fade(if highlight == Highlight::Focused {
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    });
+    paint_tile_label(ui, rect, label, text_color);
+    response
+}
+
+fn paint_highlight(ui: &Ui, rect: Rect, highlight: Highlight) {
+    let painter = ui.painter();
+    let visuals = ui.visuals();
+    match highlight {
+        Highlight::Focused => {
+            painter.rect_filled(rect, CornerRadius::same(8), visuals.selection.bg_fill);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(8),
+                Stroke::new(2.0, visuals.selection.stroke.color),
+                StrokeKind::Inside,
+            );
+        }
+        Highlight::Remembered => {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(8),
+                visuals.widgets.inactive.weak_bg_fill,
+            );
+        }
+        Highlight::None => {}
+    }
+}
+
+fn paint_tile_label(ui: &Ui, rect: Rect, label: &str, color: Color32) {
+    let mut job = LayoutJob::simple(
+        label.to_owned(),
+        FontId::proportional(15.0),
+        color,
+        TILE.x - 12.0,
+    );
+    job.wrap.max_rows = 2;
+    job.wrap.break_anywhere = true;
+    job.halign = Align::Center;
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(
+        pos2(rect.center().x, rect.top() + ICON_HEIGHT + 16.0),
+        galley,
+        color,
+    );
+}
+
+pub fn sidebar_toggle(ui: &mut Ui, label: &str, on: bool, highlighted: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), SIDEBAR_ROW_HEIGHT),
+        Sense::click(),
+    );
+    let visuals = ui.visuals();
+    let color = if highlighted {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), visuals.selection.bg_fill);
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    let check = Rect::from_center_size(
+        pos2(rect.left() + 14.0 + CHECK_SIZE / 2.0, rect.center().y),
+        Vec2::splat(CHECK_SIZE - 4.0),
+    );
+    paint_checkbox(ui.painter(), check, on, color, color);
+    ui.painter().text(
+        pos2(check.right() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        TextStyle::Body.resolve(ui.style()),
+        color,
+    );
+    response
+}
+
+pub fn stack(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(TILE.x, ICON_HEIGHT + 16.0), Sense::hover());
+    let page = vec2(50.0, 62.0);
+    let center = pos2(rect.center().x, rect.top() + ICON_HEIGHT / 2.0 + 8.0);
+    for (i, gray) in [(2.0, 0x8A), (1.0, 0xB0), (0.0, 0xD8)] {
+        let offset = vec2(i * 9.0, -i * 7.0);
+        let r = Rect::from_center_size(center + offset - vec2(9.0, -7.0), page);
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(4), Color32::from_gray(gray));
+    }
+}
+
+pub fn sidebar_row(ui: &mut Ui, label: &str, highlighted: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), SIDEBAR_ROW_HEIGHT),
+        Sense::click(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let visuals = ui.visuals();
+    let text_color = if highlighted {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), visuals.selection.bg_fill);
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    ui.painter().text(
+        pos2(rect.left() + 14.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        TextStyle::Body.resolve(ui.style()),
+        text_color,
+    );
+    response
+}
+
+pub fn card_fill(visuals: &egui::Visuals) -> Color32 {
+    visuals.panel_fill.lerp_to_gamma(visuals.text_color(), 0.06)
+}
+
+pub fn card(ui: &Ui) -> egui::Frame {
+    egui::Frame::new()
+        .fill(card_fill(ui.visuals()))
+        .corner_radius(14)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .outer_margin(6)
+}
+
+pub fn bar_button(ui: &mut Ui, (icon, label): (Icon, &str), highlighted: bool) -> egui::Response {
+    const HEIGHT: f32 = 36.0;
+    const ICON: f32 = 20.0;
+    const PAD: f32 = 12.0;
+    let visuals = ui.visuals().clone();
+    let color = if highlighted {
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(16.0), color);
+    let width = PAD + ICON + 8.0 + galley.size().x + PAD;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let painter = ui.painter();
+    let fill = if highlighted {
+        visuals.selection.bg_fill
+    } else {
+        visuals.widgets.inactive.weak_bg_fill
+    };
+    painter.rect_filled(rect, CornerRadius::same(18), fill);
+    if highlighted {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(18),
+            Stroke::new(2.0, color),
+            StrokeKind::Inside,
+        );
+    }
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.left() + PAD + ICON / 2.0, rect.center().y),
+        Vec2::splat(ICON),
+    );
+    paint_icon(painter, icon_rect, icon, color, fill);
+    painter.galley(
+        pos2(
+            icon_rect.right() + 8.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        color,
+    );
+    response
+}
+
+pub fn option_tile(
+    ui: &Ui,
+    rect: Rect,
+    id: egui::Id,
+    (icon, label): (Icon, &str),
+    highlighted: bool,
+    danger: bool,
+) -> egui::Response {
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let visuals = ui.visuals();
+    let painter = ui.painter();
+    let background = if highlighted {
+        painter.rect_filled(rect, CornerRadius::same(8), visuals.selection.bg_fill);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(2.0, visuals.selection.stroke.color),
+            StrokeKind::Inside,
+        );
+        visuals.selection.bg_fill
+    } else {
+        visuals.window_fill
+    };
+    let color = match (danger, highlighted) {
+        (true, _) => visuals.error_fg_color,
+        (false, true) => visuals.selection.stroke.color,
+        (false, false) => visuals.text_color(),
+    };
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + 12.0 + OPTION_ICON / 2.0),
+        Vec2::splat(OPTION_ICON),
+    );
+    paint_menu_icon(painter, icon_rect, icon, color, background);
+
+    let mut job = LayoutJob::simple(
+        label.to_owned(),
+        FontId::proportional(15.0),
+        color,
+        rect.width() - 8.0,
+    );
+    job.wrap.max_rows = 2;
+    job.halign = Align::Center;
+    let galley = painter.layout_job(job);
+    painter.galley(
+        pos2(rect.center().x, icon_rect.bottom() + 10.0),
+        galley,
+        color,
+    );
+    response
+}
+
+pub fn notice_color(ui: &Ui, is_error: bool) -> Color32 {
+    if is_error {
+        ui.visuals().error_fg_color
+    } else {
+        ui.visuals().strong_text_color()
+    }
+}
+
+pub fn player_button(
+    ui: &Ui,
+    rect: Rect,
+    id: egui::Id,
+    (icon, label): (Icon, &str),
+    selected: bool,
+    compact: bool,
+) -> egui::Response {
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let visuals = ui.visuals();
+    let painter = ui.painter();
+    let color = if selected {
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    let fill = if selected {
+        visuals.selection.bg_fill
+    } else if response.hovered() {
+        visuals.widgets.hovered.bg_fill
+    } else {
+        Color32::TRANSPARENT
+    };
+    painter.rect_filled(rect, CornerRadius::same(8), fill);
+    if selected {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(2.0, color),
+            StrokeKind::Inside,
+        );
+    }
+    let center = if compact {
+        rect.center()
+    } else {
+        pos2(rect.center().x, rect.top() + 23.0)
+    };
+    paint_icon(
+        painter,
+        Rect::from_center_size(center, Vec2::splat(30.0)),
+        icon,
+        if matches!(icon, Icon::Play) {
+            Color32::from_rgb(0x5B, 0xBF, 0x6A)
+        } else {
+            color
+        },
+        fill,
+    );
+    if !compact {
+        let mut job = LayoutJob::simple(
+            label.to_owned(),
+            FontId::proportional(14.0),
+            color,
+            rect.width() - 8.0,
+        );
+        job.wrap.max_rows = 2;
+        job.halign = Align::Center;
+        let galley = painter.layout_job(job);
+        painter.galley(pos2(rect.center().x, rect.top() + 44.0), galley, color);
+    }
+    response.on_hover_text(label)
+}

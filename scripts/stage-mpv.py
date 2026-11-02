@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+import hashlib
+import pathlib
+import shutil
+import subprocess
+import sys
+
+import importlib.util
+
+sys.dont_write_bytecode = True
+
+spec = importlib.util.spec_from_file_location("bundle", pathlib.Path(__file__).with_name("check-bundle.py"))
+bundle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bundle)
+
+prefix, out, work = map(pathlib.Path, sys.argv[1:])
+lib = out / "lib"
+notices = out / "licenses"
+lib.mkdir()
+notices.mkdir()
+for file in (prefix / "lib").glob("*.so*"):
+    if not file.is_symlink():
+        subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(file)], check=True)
+
+packages = {"hwdata"}
+queue = [prefix / "lib/libmpv.so.2", pathlib.Path(subprocess.check_output(["gcc", "-print-file-name=libgcc_s.so.1"], text=True).strip())]
+seen = set()
+while queue:
+    file = queue.pop()
+    real = file.resolve()
+    if real in seen:
+        continue
+    seen.add(real)
+    shutil.copy2(real, lib / real.name)
+    soname = subprocess.check_output(["patchelf", "--print-soname", str(real)], text=True).strip()
+    if soname and soname != real.name:
+        (lib / soname).symlink_to(real.name)
+    for name, resolved in bundle.dependencies(real):
+        if not bundle.HOST.fullmatch(name):
+            queue.append(resolved)
+    if not real.is_relative_to(prefix):
+        candidates = [str(real), str(file)]
+        if str(real).startswith("/usr/lib/"):
+            candidates.append(str(real).removeprefix("/usr"))
+        owners = subprocess.run(["dpkg-query", "-S", *candidates], text=True, capture_output=True)
+        if not owners.stdout:
+            raise RuntimeError(f"no Debian source package owns {real}")
+        packages.add(owners.stdout.splitlines()[0].split(": ")[0])
+
+(lib / "libmpv.so").symlink_to("libmpv.so.2")
+for file in lib.iterdir():
+    if not file.is_symlink():
+        subprocess.run(["strip", "--strip-unneeded", str(file)], check=True)
+        subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(file)], check=True)
+bundle.check(lib)
+
+notice = [
+    "Filepad native runtime\n",
+    "mpv 0.41.0 — LGPL-2.1-or-later — https://github.com/mpv-player/mpv/tree/v0.41.0",
+    "libdisplay-info 0.2.0 — MIT — https://deb.debian.org/debian/pool/main/libd/libdisplay-info/",
+    "FFmpeg 7.1.5 — LGPL-2.1-or-later — https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz",
+    "libplacebo 7.349.0 — LGPL-2.1-or-later — https://github.com/haasn/libplacebo/tree/v7.349.0",
+    "\nBuild options and source hashes are in the accompanying Filepad-media-sources archive.",
+    "FFmpeg: GPL and nonfree disabled; no encoders, muxers, devices or programs.",
+    "mpv: GPL, Lua and JavaScript disabled; libmpv, OpenGL/EGL, VAAPI, PipeWire, PulseAudio and ALSA enabled.",
+    "libplacebo: Vulkan, shaderc and glslang disabled.",
+    "\nDebian dependencies (exact source versions and license texts below):",
+]
+for name, directory in [("mpv", "mpv-0.41.0"), ("ffmpeg", "ffmpeg-7.1.5"), ("libplacebo", "libplacebo-7.349.0"), ("libdisplay-info", "libdisplay-info-0.2.0")]:
+    dest = notices / name
+    dest.mkdir()
+    for pattern in ["LICENSE*", "COPYING*"]:
+        for text in (work / directory).glob(pattern):
+            if text.is_file():
+                shutil.copy2(text, dest / text.name)
+shutil.copytree("/usr/share/common-licenses", notices / "common-licenses")
+sources = set()
+for package in sorted(packages):
+    meta = subprocess.check_output(
+        ["dpkg-query", "-W", "-f=${Package}\t${Version}\t${source:Package}\t${source:Version}", package], text=True
+    ).split("\t")
+    binary, version, source, source_version = meta
+    sources.add(f"{source}={source_version}")
+    notice.append(f"{binary} {version}; source {source} {source_version}; https://deb.debian.org/debian/pool/")
+    copyright = pathlib.Path("/usr/share/doc") / binary / "copyright"
+    shutil.copy2(copyright, notices / f"{binary}.copyright")
+debian_sources = pathlib.Path("/src/target/mpv-downloads/debian")
+debian_sources.mkdir(exist_ok=True)
+locked = set(pathlib.Path("/src/packaging/mpv/debian-sources.lock").read_text().splitlines())
+if sources != locked:
+    raise RuntimeError(
+        "Debian sources changed; review and update packaging/mpv/debian-sources.lock and .sha256: "
+        f"new {sorted(sources - locked)}, unused {sorted(locked - sources)}"
+    )
+for source in sorted(locked):
+    subprocess.run(["apt-get", "source", "--download-only", source], cwd=debian_sources, check=True)
+checksums = pathlib.Path("/src/packaging/mpv/debian-sources.sha256").read_text()
+for line in checksums.splitlines():
+    expected, name = line.split("  ", 1)
+    archive = debian_sources / name
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
+        raise RuntimeError(f"Debian source checksum mismatch: {name}")
+    shutil.copy2(archive, out / "sources" / name)
+(out / "NOTICE").write_text("\n".join(notice) + "\n")

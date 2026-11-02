@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+arch=${MPV_ARCH:?run scripts/build-mpv.sh instead}
+work=/src/target/mpv-work/$arch
+prefix=$work/install
+out=/src/target/mpv/$arch
+sources=/src/target/mpv-downloads
+rm -rf "$work" "$out"
+mkdir -p "$work" "$out/sources" "$prefix"
+fetch() {
+    local name=$1 url=$2
+    if [[ ! -f $sources/$name ]]; then
+        curl --retry 3 -fL "$url" -o "$sources/$name.part"
+        mv "$sources/$name.part" "$sources/$name"
+    fi
+}
+fetch ffmpeg-7.1.5.tar.xz https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz
+fetch libplacebo-7.349.0.tar.gz https://codeload.github.com/haasn/libplacebo/tar.gz/refs/tags/v7.349.0
+fetch libdisplay-info-0.2.0.tar.bz2 https://deb.debian.org/debian/pool/main/libd/libdisplay-info/libdisplay-info_0.2.0.orig.tar.bz2
+fetch mpv-0.41.0.tar.gz https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.41.0
+(cd "$sources" && sha256sum -c /src/packaging/mpv/sources.sha256)
+for archive in ffmpeg-7.1.5.tar.xz libplacebo-7.349.0.tar.gz mpv-0.41.0.tar.gz libdisplay-info-0.2.0.tar.bz2; do
+    tar xf "$sources/$archive" -C "$work"
+    cp "$sources/$archive" "$out/sources/"
+done
+export PKG_CONFIG_PATH=$prefix/lib/pkgconfig
+export PKG_CONFIG_LIBDIR=/usr/lib/$(gcc -dumpmachine)/pkgconfig:/usr/share/pkgconfig
+cd "$work/ffmpeg-7.1.5"
+./configure --prefix="$prefix" --libdir="$prefix/lib" \
+    --enable-shared --disable-static --enable-pic \
+    --disable-autodetect --disable-gpl --disable-nonfree \
+    --disable-programs --disable-doc --disable-debug \
+    --disable-encoders --disable-muxers --disable-devices --disable-avdevice --disable-postproc \
+    --enable-vaapi --enable-libdav1d --enable-zlib
+make -j"$BUILD_JOBS"
+make install
+meson setup "$work/placebo-build" "$work/libplacebo-7.349.0" \
+    --prefix="$prefix" --libdir=lib --buildtype=release --wrap-mode=nofallback \
+    -Ddefault_library=shared -Dauto_features=disabled -Ddemos=false -Dtests=false \
+    "-Dcpp_link_args=['-static-libstdc++', '-Wl,--exclude-libs,ALL']" \
+    -Dvulkan=disabled -Dshaderc=disabled -Dglslang=disabled
+ninja -C "$work/placebo-build" -j"$BUILD_JOBS"
+ninja -C "$work/placebo-build" install
+meson setup "$work/display-build" "$work/libdisplay-info-0.2.0" \
+    --prefix="$prefix" --libdir=lib --buildtype=release --wrap-mode=nofallback
+ninja -C "$work/display-build" -j"$BUILD_JOBS"
+ninja -C "$work/display-build" install
+meson setup "$work/mpv-build" "$work/mpv-0.41.0" \
+    --prefix="$prefix" --libdir=lib --buildtype=release --wrap-mode=nofallback \
+    -Dauto_features=disabled -Dgpl=false -Dlibmpv=true -Dcplayer=false -Dbuild-date=false \
+    -Dlua=disabled -Djavascript=disabled -Dgl=enabled -Degl=enabled -Dplain-gl=enabled \
+    -Dvaapi=enabled -Dvaapi-drm=enabled -Ddrm=enabled \
+    -Dpipewire=enabled -Dpulse=enabled -Dalsa=enabled -Dzlib=enabled
+ninja -C "$work/mpv-build" -j"$BUILD_JOBS"
+ninja -C "$work/mpv-build" install
+python3 /src/scripts/stage-mpv.py "$prefix" "$out" "$work"
+mkdir -p "$out/sources/build/scripts" "$out/sources/build/packaging/mpv"
+cp /src/scripts/{build-mpv.sh,compile-mpv.sh,stage-mpv.py,check-bundle.py} "$out/sources/build/scripts/"
+cp /src/packaging/mpv/{Dockerfile,sources.sha256,debian-sources.lock,debian-sources.sha256} "$out/sources/build/packaging/mpv/"
+cp /src/rust-toolchain.toml "$out/sources/build/"
+cat > "$out/sources/README" <<'REBUILD'
+Filepad media runtime: corresponding sources and build definitions
+
+The upstream source archives and Debian .dsc/original/patch archives in this
+folder are the exact sources of the bundled libraries. SHA256SUMS covers all
+files. Debian .dsc files also list the hashes of each Debian source archive.
+The Debian copyright files and source package versions are in the AppImage's
+usr/share/doc/filepad-media directory.
+
+To rebuild the upstream media libraries on a matching Linux architecture:
+  cp -a build media-build
+  mkdir -p media-build/target/mpv-downloads
+  cp ffmpeg-*.tar.xz libplacebo-*.tar.gz mpv-*.tar.gz libdisplay-info-*.tar.bz2 media-build/target/mpv-downloads/
+  cd media-build
+  scripts/build-mpv.sh
+Docker and an internet connection for Debian build tools are required. The
+build scripts record every configure/Meson option. To rebuild a Debian library,
+use dpkg-source -x on its .dsc file and the package's debian/rules instructions;
+its complete source, Debian patches and packaging are included here. Debian
+repository updates can change the prebuilt dependency versions on a fresh run;
+use the supplied Debian sources to reproduce the versions in the NOTICE.
+REBUILD
+(cd "$out/sources" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
