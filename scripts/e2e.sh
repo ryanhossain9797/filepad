@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [[ -z ${BIN:-} ]]; then
+    cargo build --quiet --locked --features dev-tools --manifest-path "$root/Cargo.toml"
+fi
+bin=${BIN:-$root/target/debug/filepad}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+printf 'pcm.!default { type null }\n' >"$work/asound.conf"
+export ALSA_CONFIG_PATH=$work/asound.conf
+export PULSE_SERVER=unix:$work/no-pulse
+export PIPEWIRE_REMOTE=$work/no-pipewire
+wait_steps=$(printf 'wait %.0s' $(seq 25))
+failed=0
+
+scenario() {
+    local name=$1 script=$2 check=$3 setup=${4:-}
+    local home=$work/$name shot=$work/$1.ppm
+    mkdir -p "$home/a" "$home/b"
+    printf 'hello\n' >"$home/a/note.txt"
+    (cd "$home" && eval "$setup")
+    if ! HOME=$home SHELL=/bin/bash XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$home/.config \
+        BIN=$bin FILEPAD_SCREENSHOT_DELAY_MS=${DELAY_MS:-1000} \
+        FILEPAD_SCRIPT=$script timeout --kill-after=10 120 "$root/scripts/headless-shot.sh" "$work/$name.ppm" \
+        >"$work/$name.log" 2>&1; then
+        echo "FAIL $name: Filepad didn't run to the end"
+        failed=1
+    elif grep -q panicked "$work/$name.log"; then
+        echo "FAIL $name: panicked"
+        failed=1
+    elif [[ ! -s $work/$name.ppm ]]; then
+        echo "FAIL $name: no screenshot"
+        failed=1
+    elif ! (cd "$home" && eval "$check"); then
+        echo "FAIL $name: $check"
+        failed=1
+    else
+        echo "ok   $name"
+        return
+    fi
+    sed 's/^/    /' "$work/$name.log"
+    if [[ -n ${E2E_ARTIFACTS:-} ]]; then
+        mkdir -p "$E2E_ARTIFACTS"
+        cp "$work/$name.log" "$E2E_ARTIFACTS/" 2>/dev/null || true
+        cp "$work/$name.ppm" "$E2E_ARTIFACTS/" 2>/dev/null || true
+    fi
+}
+
+W=$wait_steps
+scenario starts "$W" 'grep -q "Filepad screenshot maximized: true" "$work/$name.log" && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log"'
+for dimensions in 1920x1080 3840x2160; do
+    WIDTH=${dimensions%x*} HEIGHT=${dimensions#*x} scenario "maximized_$dimensions" "$W" \
+        'grep -q "Filepad screenshot maximized: true" "$work/$name.log" && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log" && read -r image_width image_height < <(head -n2 "$shot" | tail -n1) && [[ $image_width -eq $WIDTH && $image_height -le $HEIGHT && $image_height -ge $((HEIGHT - 100)) ]]'
+done
+scenario paste "a $W start $W right a $W b $W right a $W right right right a $W a $W $W" \
+    '[[ $(cat b/note.txt) == hello ]]'
+scenario new_folder "up right right a $W up up up up up a $W" '[[ -d "New folder" ]]'
+scenario keyboard_name "up right right a $W a right a right right right right right right a $W" '[[ -d gh ]]'
+scenario terminal "up right right right a $W type:touch\$IFS'made-by-shell' enter $W $W" \
+    '[[ -f made-by-shell ]]'
+scenario terminal_keyboard "up right right right a $W down left left left left left a right right right right right right right right right a left left left left left left left left left a right right a up right right right right right right right right right right a $W $W" \
+    '[[ -f x ]]'
+scenario terminal_env "up right right right a $W type:env>child-env enter $W $W" \
+    '[[ -f child-env ]] && ! grep -Eq "^(LD_LIBRARY_PATH|GIO_MODULE_DIR|GIO_USE_VOLUME_MONITOR|GVFS_MONITOR_DIR|FILEPAD_RUNTIME_DIR|FILEPAD_VOLUME_MONITOR_[A-Z_]+|FILEPAD_ORIGINAL_[A-Z_]+)=" child-env'
+scenario hidden_files "left left left left left left left up up up a $W" \
+    'grep -q "show_hidden = false" .config/filepad/settings.toml'
+scenario zoom "left left left left left left left up up a right a a a a a a a a a a b $W" \
+    'grep -q "= 200" .config/filepad/settings.toml && ! grep -q "Unknown display" .config/filepad/settings.toml && cmp <(head -n2 "$shot") <(head -n2 "$work/starts.ppm")'
+scenario editor "a $W start $W down a $W type:edited $W up up up up up a $W" \
+    '[[ $(cat a/note.txt) == editedhello ]]'
+
+video_shown() {
+    python3 -I -c '
+import sys
+data = open(sys.argv[1], "rb").read()
+fields, at = [], 0
+while len(fields) < 4:
+    while data[at:at + 1].isspace():
+        at += 1
+    end = at
+    while not data[end:end + 1].isspace():
+        end += 1
+    fields.append(data[at:end])
+    at = end
+magic, width, height, _ = fields
+assert magic == b"P6", magic
+pixels = data[at + 1:at + 1 + int(width) * int(height) * 3]
+count = len(pixels) // 3
+vivid = sum(
+    1
+    for i in range(0, count * 3, 3)
+    if max(pixels[i:i + 3]) - min(pixels[i:i + 3]) > 100
+)
+sys.exit(0 if vivid / count > float(sys.argv[2]) else 1)
+' "$shot" "$1"
+}
+
+clip=$root/tests/data/clip.mp4
+scenario player "right right start $W a $W $W $W" 'video_shown 0.15' "cp '$clip' ."
+scenario player_controls "right right start $W a $W a $W right $W" 'video_shown 0.15' \
+    "cp '$clip' ."
+scenario player_again "right right start $W a $W b b $W start $W a $W $W" 'video_shown 0.15' \
+    "cp '$clip' ."
+
+FILEPAD_MPV_DIAGNOSTICS=1 scenario player_volume \
+    "right right a $W a $W right a down a a b b $W a $W a $W right a down b $W" \
+    'video_shown 0.15 && grep -q "Filepad player command: Volume(95.0)" "$work/$name.log" && grep -q "Filepad player command: Volume(90.0)" "$work/$name.log" && grep -q "Filepad player command: Mute(true)" "$work/$name.log" && grep -q "Filepad player command: Mute(false)" "$work/$name.log" && grep -q "player_volume = 90.0" .config/filepad/settings.toml' \
+    "cp '$clip' ."
+
+FILEPAD_MPV_DIAGNOSTICS=1 scenario player_saved_volume \
+    "right right a $W a $W right a down b $W" \
+    'video_shown 0.15 && grep -q "Filepad player command: Volume(30.0)" "$work/$name.log" && grep -q "player_volume = 30.0" .config/filepad/settings.toml' \
+    "cp '$clip' .; mkdir -p .config/filepad; printf 'show_hidden = false\\nplayer_volume = 35.0\\n' > .config/filepad/settings.toml"
+
+tracks=$root/tests/data/tracks.mkv
+FILEPAD_MPV_DIAGNOSTICS=1 scenario player_tracks \
+    "right right start $W a $W a right right a right a down right a left left a $W" \
+    'video_shown 0.15 && grep -q "Filepad player command: Audio(2)" "$work/$name.log" && grep -q "Filepad player command: Subtitle(Some(2))" "$work/$name.log" && grep -q "Filepad player command: Subtitle(None)" "$work/$name.log"' \
+    "cp '$tracks' ."
+scenario player_fullscreen \
+    "right right start $W a $W right right right a $W" \
+    'video_shown 0.15 && grep -q "Filepad screenshot fullscreen: true" "$work/$name.log"' \
+    "cp '$clip' ."
+scenario player_fullscreen_hide \
+    "right right start $W a $W right right right a $W b $W" \
+    'video_shown 0.15 && grep -q "Filepad screenshot fullscreen: true" "$work/$name.log"' \
+    "cp '$clip' ."
+scenario player_fullscreen_back \
+    "right right start $W a $W right right right a $W b b $W" \
+    '! video_shown 0.15 && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log" && [[ -f clip.mp4 ]]' \
+    "cp '$clip' ."
+
+audio=$root/tests/data/tone.flac
+FILEPAD_MPV_DIAGNOSTICS=1 scenario player_audio \
+    "right right start $W a $W a up right $W b b $W start $W a $W right a down a a b $W" \
+    'grep -q "Filepad media loaded: audio-only" "$work/$name.log" && grep -q "Filepad player command: TogglePause" "$work/$name.log" && grep -q "Filepad player command: Seek(10.0)" "$work/$name.log" && grep -q "Filepad player command: Volume(95.0)" "$work/$name.log" && [[ $(grep -c "Filepad media loaded: audio-only" "$work/$name.log") -eq 2 ]]' \
+    "cp '$audio' ."
+
+exit "$failed"

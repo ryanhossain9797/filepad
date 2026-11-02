@@ -1,0 +1,67 @@
+[package]
+name = "filepad"
+version = "0.1.42"
+edition = "2024"
+rust-version = "1.98"
+license = "GPL-3.0-or-later"
+description = "A controller-driven file browser for the Steam Deck and couch PCs"
+repository = "https://github.com/ryanhossain9797/filepad"
+publish = false
+
+[package.metadata.cargo-machete]
+ignored = ["winit"]
+
+[features]
+dev-tools = []
+
+[dependencies]
+async-io = "2.6"
+directories = "6.0.0"
+dirs = "7.0.0"
+eframe = { version = "0.37.0", default-features = false, features = ["clipboard", "default_fonts", "system_fonts", "glow", "wayland", "x11"] }
+egui = "0.37"
+egui-winit = { version = "0.37.0", default-features = false }
+egui_term = { git = "https://github.com/ryanhossain9797/egui_term.git", rev = "6f10dcb0c4955f117e5b8854f18ae5d7e45f2926", version = "0.1.0" }
+futures-lite = "2.6"
+glow = "0.17.0"
+notify = { version = "8.2", default-features = false }
+raw-window-handle = "0.6.2"
+rsmpv = { version = "=0.2.1", features = ["render"] }
+thiserror = "2.0.21"
+toml = "1.1.8"
+trash = "5.2.9"
+winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
+zbus = { version = "6.0.0", default-features = false, features = ["comms", "default-rt"] }
+zip = { version = "9.1.0", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "ppmd"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13.2"
+rustix = { version = "1.1", features = ["fs"] }
+x11rb = { version = "0.13.2", default-features = false, features = ["resource_manager"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+float_cmp = "allow"
+match_same_arms = "allow"
+similar_names = "allow"
+struct_excessive_bools = "allow"
+needless_pass_by_ref_mut = "warn"
+mod_module_files = "deny"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.37", features = ["eframe"] }
+serde = { version = "1.0.229", features = ["derive"] }
+tempfile = "3.27.0"
+zbus = { version = "6.0.0", default-features = false, features = ["service"] }

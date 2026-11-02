@@ -1,0 +1,91 @@
+# Release checklist
+
+Run on a Steam Deck with the AppImage from the release build, before tagging. Automated tests cover the file operations, the app's behaviour and a desktop run; these are the parts only real hardware and Steam can check.
+
+## Gaming Mode, undocked
+
+- [ ] Filepad fills the screen at the right size: no huge UI, nothing cut off.
+- [ ] The built-in controls work, and each press acts once.
+- [ ] An external pad (e.g. the 8BitDo) also acts once per press, not twice.
+- [ ] A Joy-Con pair also acts once per press (Steam merges it; the physical halves must be ignored).
+- [ ] Holding a direction repeats; the right stick scrolls the terminal and moves the editor's cursor.
+- [ ] Steam's keyboard (Steam+X) types into Rename, the editor and the terminal, with Filepad's keyboard shown and hidden, without duplicate input or presses on covered keys.
+- [ ] Filepad's on-screen keyboard: rename a file, edit and save a text file, and run a command (with Tab completion and Ctrl+C) using only the controller. Holding A repeats letters and Backspace; Shift, Ctrl, Alt and Caps stay on until pressed again.
+- [ ] The keyboard's Copy/Cut/Paste reach the system clipboard in Gaming Mode and Desktop Mode, and terminal Paste works in a bracketed-paste shell.
+- [ ] Launched through Steam, opening the terminal and running commands show no `ld.so` / `gameoverlayrenderer.so` errors. Exit and reopen the terminal to repeat the startup check; Filepad's own Steam overlay still works.
+- [ ] Exit in the sidebar closes Filepad; quitting with unsaved edits asks first.
+- [ ] Copy and paste a large file: the progress bar moves and quitting is refused meanwhile.
+- [ ] Back and the folder action tiles occupy their own grid rows at 50%, 100% and 200% zoom. Up/Down crosses into the file rows; Left from their first column enters the sidebar.
+- [ ] Insert a USB drive and SD card: both appear by label in the sidebar within a few seconds. Open mounted and unmounted filesystems; denied mounts show an error and leave the browser usable.
+- [ ] UDisks2 directly (#96): an exFAT and an ext4 USB stick and the SD card each appear once (the SD card not twice alongside SteamOS's own automount) and open, in Gaming Mode and Desktop Mode. An unlabelled drive reads like "31.9 GB Volume".
+- [ ] Swap one stick for another quickly in the same port: the new one appears as a new drive and a pending open of the old one doesn't open it.
+- [ ] A locked LUKS stick isn't listed; after unlocking it in the desktop it appears and opens.
+- [ ] On a desktop with a second internal disk, its partitions aren't listed.
+- [ ] Idle with a drive plugged in: Filepad draws no frames (no storage polling).
+- [ ] While one drive awaits mount authorization, unplug and reconnect another: its sidebar entry updates. Navigate away and revisit the original drive: it shares the pending mount without another authorization request. Select a different unmounted drive; only the most recently selected drive opens or reports an error.
+- [ ] Mount a drive and immediately remove it before the next discovery poll: the explorer returns Home. While a drive awaits authorization, remove it and insert a replacement at the same device path; the old request must not open the replacement. An independently mounted second drive opens without waiting for the first authorization prompt.
+- [ ] Open Paste on a removable drive, remove it, then confirm: the popup closes and no operation is redirected into Home.
+- [ ] Remove or unmount the drive being browsed: its sidebar entry updates and the explorer returns Home without closing an open editor or losing unsaved text. Repeat through a symlink to the drive, and while a sidebar setting is highlighted; selection stays on that setting.
+- [ ] Copy an AppImage, a script and a folder to a FAT32 and an exFAT stick: the copy succeeds even though the drive can't store the modes, and files and folders keep their modification times. Extract a zip there too.
+- [ ] Start a large copy to the SD card, press Up from the grid's top row and Cancel: the partial copy is removed and the top bar says it was cancelled. Queue two more jobs and use Cancel all.
+- [ ] Create, rename and delete files in the open folder from the terminal and from a desktop app: the grid updates within a moment and keeps the highlighted item.
+
+## Steam and permissions
+
+- [ ] Download an AppImage and a `.sh` script to Downloads: Start offers Make executable; after it, Add to Steam. In Gaming Mode and in Desktop Mode, Add to Steam puts it in the library (Proton for an `.exe` chosen in Steam), and Filepad's top bar says it asked Steam.
+- [ ] Make executable on a file on an exFAT SD card or USB stick says the drive can't store file permissions.
+- [ ] On a desktop without Steam, Add to Steam is never offered; with the Flatpak Steam, it adds the game.
+- [ ] After Add to Steam, check whether Steam deleted `/tmp/addnonsteamgamefile`. If it stays, Filepad should remove it once Steam has taken the URL: while it exists, Steam accepts `steam://addnonsteamgame` links from anywhere.
+
+## Scale and zoom
+
+- [ ] Undocked, the framebuffer is 1280×800 and the 100% layout matches the previous release.
+- [ ] Zoom − / 100% / + applies live, the grid reflows, and the window/framebuffer size stays fixed.
+- [ ] At 200% zoom, navigate every file-menu row and open/cancel Delete: the selection, warning and controller hints remain visible, including in a small desktop window.
+- [ ] Zoom survives a restart; the popup identifies the expected panel or TV.
+- [ ] On a 4K TV, the floating top bar card reaches the right edge of the screen.
+- [ ] Docked with Steam Game Resolution **Native**, Filepad fills a 16:9 TV on a fresh launch, without first opening the player or toggling fullscreen. The framebuffer matches the TV's resolution and text/video are sharp.
+- [ ] On a desktop, a fresh launch is maximized with the taskbar/title bar available. Restore and resize it, change zoom or display DPI, and confirm it does not maximize itself again.
+- [ ] Record the framebuffer resolution Steam supplies with Game Resolution **Default**.
+- [ ] Docking/undocking while open re-fits the layout and restores that display's zoom; a second TV is remembered separately.
+- [ ] In GNOME and KDE, drag between monitors with different scales: the scale follows the compositor and remembered zoom switches without flip-flopping.
+- [ ] In an X11 desktop session, moving across monitors updates scale and remembered zoom.
+- [ ] Keyboard Ctrl+/Ctrl− does not zoom; typing in the editor and terminal still works.
+
+## Media playback, Gaming Mode
+
+Use the release AppImage without installing mpv. Run it with `FILEPAD_MPV_DIAGNOSTICS=1` and capture stderr; `Filepad hwdec-current:` records the active hardware decoder (empty or `no` means CPU). Record the AppImage version, file, resolution, decoder and result for each row. Hardware decoding is optional; CPU fallback must still play.
+
+| Codec | File / resolution | hwdec-current | Picture and sound | Seek, pause and resume |
+|---|---|---|---|---|
+| H.264 | | | [ ] | [ ] |
+| HEVC 8-bit | | | [ ] | [ ] |
+| HEVC 10-bit | | | [ ] | [ ] |
+| VP9 | | | [ ] | [ ] |
+| AV1 | | | [ ] | [ ] |
+
+- [ ] Start shows/hides the controls; Left/Right navigates all five colorful buttons and A activates the selected action.
+- [ ] Up selects the seekbar; Left/Right seeks by ten seconds and repeats while held; Down returns to the buttons.
+- [ ] After three idle seconds, controls disappear while playing, paused, and inside the volume menu. The Tracks picker stays visible until dismissed. A direction only reveals hidden controls; hidden A pauses and shows them.
+- [ ] Use Tracks to select another audio language and subtitle language, then Subtitles off. Check separate radio groups and rows, without a divider. B hides the picker and bar while playback continues.
+- [ ] Player volume changes playback loudness from 0% to 100%; A toggles mute. Device and desktop system-volume controls still work independently.
+- [ ] At 200% zoom in a small window, every button is reachable and long track lists scroll to the controller selection. Long track titles scroll above the tiles so similarly named tracks can be distinguished without hovering.
+- [ ] With controls visible, B hides them and preserves fullscreen; another B returns to the files. Reopen the video and restart playback after its end.
+- [ ] Open an audio-only MP3/FLAC/M4A from Play; verify audible output, seek, pause/resume, EOF/replay, volume/mute, B exit and reopening. The title/status/time remain when controls hide.
+- [ ] With a short idle timeout configured, first confirm dimming/screensaver/automatic sleep occurs while idle. Active audio and video prevent these actions; pausing, EOF or closing restores normal idle behavior. Repeat in desktop mode and Gaming Mode, windowed and fullscreen, on battery and plugged in. Enable Steam's **Show screensavers when playing a game** so its global suppression cannot mask a failure; see the quick test in `docs/player.md`.
+- [ ] Quit or trigger a playback error while inhibition is active: no inhibition remains. A missing/rejecting portal does not prevent playback or discard a successful screensaver inhibitor.
+- [ ] With hardware decoding unavailable, the same files play using the CPU.
+- [ ] The terminal starts and can launch other apps; `LD_LIBRARY_PATH` has not been introduced by Filepad.
+- [ ] Release assets include `Filepad-media-sources-x86_64.tar.xz` alongside the x86_64 AppImage zip. New ARM packages are paused.
+
+## Gaming Mode, docked to a TV
+
+- [ ] Filepad fills the TV and the text is readable.
+
+## Desktop Mode
+
+- [ ] Filepad opens as a normal window with KDE's title bar; maximizing the explorer keeps the desktop decorations.
+- [ ] Choose Fullscreen in the player controls, then Leave fullscreen; the player switches between true fullscreen and its previous window state.
+- [ ] Close a fullscreen video with B, and repeat with a playback error: the explorer returns without true fullscreen and the window manager restores its previous windowed or maximized state.
+- [ ] A single click opens a folder; right-click opens the item popup.
+- [ ] Launched outside Steam, a Joy-Con pair works as one controller: D-pad moves, A/B/Plus act, the right stick scrolls.

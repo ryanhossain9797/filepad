@@ -1,0 +1,43 @@
+# Media runtime
+
+Filepad uses `rsmpv` 0.2.1 for player handles, typed properties, owned events, callback lifetimes and OpenGL rendering. The renderer co-owns the player and is destroyed with eframe's GL context current. The small `load_file` call through the wrapper's sys API preserves non-UTF-8 Linux paths. All other player operations use the wrapper.
+
+Unlike the earlier handwritten runtime loader, the executable now links libmpv. Local development needs either `scripts/build-mpv.sh <arch>` (Docker) or a system development package (`libmpv-dev` on Debian/Ubuntu). A bare executable without its media runtime will not start. The AppImage includes that runtime.
+
+## Building
+
+Run `scripts/build-appimage.sh x86_64` or `scripts/build-appimage.sh aarch64` on a machine of that architecture. Both use the pinned Rust toolchain's Debian 12 container. The media build is cached in `target/mpv/<arch>` using the hash of the scripts, build definitions, source checksums and Rust toolchain. The old Rust-only cross-build cannot supply architecture-matched native dependencies; use the ARM runner for aarch64.
+
+The source archives in `packaging/mpv/sources.sha256` are downloaded and verified before compilation:
+
+| Component | Version | Configuration |
+|---|---|---|
+| mpv | 0.41.0 | LGPL; library only; no GPL, Lua or JavaScript; OpenGL/EGL, VAAPI/DRM, PipeWire, PulseAudio, ALSA |
+| FFmpeg | 7.1.5 | LGPL; no GPL or nonfree; decoding, demuxing, filters and VAAPI; no encoders, muxers, devices or executables |
+| libplacebo | 7.349.0 | Shared library; no Vulkan, shaderc or glslang |
+| libdisplay-info | 0.2.0 | MIT; supports mpv's DRM build |
+
+Debian 12 supplies libass, freetype, harfbuzz, fribidi, fontconfig, dav1d, libva, audio libraries and their dependencies. `debian-sources.lock` pins their source versions and `debian-sources.sha256` verifies their archives; a Debian update requires a deliberate review of those pins. The resulting `NOTICE` records exact binary and source versions. The release source archive also contains SHA-256 hashes of every downloaded file, the upstream archives and build scripts. No distribution libmpv or FFmpeg is packaged.
+
+## Layout and dependency checks
+
+- Executable: `usr/bin/filepad`, RUNPATH `$ORIGIN/../lib/filepad`.
+- Media libraries and their dependency closure: `usr/lib/filepad`, each with RUNPATH `$ORIGIN`.
+- Licence texts, Debian copyright files and version/source notices: `usr/share/doc/filepad-media`. Every Rust crate statically linked into `filepad` (334 today) has its licence files in `licenses/rust/<crate>-<version>/` and a line in `NOTICE`, generated from `Cargo.lock` by `scripts/rust-notices.py`; a crate that ships no licence file gets its declared licence, authors and source with the MIT and Apache-2.0 texts.
+- Matching source archives, Debian source patches and build instructions: `Filepad-media-sources-<arch>.tar.xz`, attached to every release alongside the AppImage zip.
+
+`check-bundle.py` runs `ldd` on every library and the executable. Unresolved dependencies, absolute build RUNPATHs and dependencies outside the bundle fail the build. The allowed host set is glibc and its loader, plus the GL/EGL/GBM/DRM graphics stack. VAAPI drivers remain on the host; libva itself is bundled. An incompatible or missing hardware decoder falls back to software through `hwdec=auto-safe`.
+
+libplacebo links its C++ runtime statically with hidden symbols. Shipping Debian 12’s shared `libstdc++` prevented newer Mesa drivers from loading (`GLIBCXX_3.4.31` was missing); the audit rejects such a bundle. The host graphics driver can load its own C++ runtime. GCC’s matching source and runtime licence notices are included.
+
+No launcher changes `LD_LIBRARY_PATH`. The AppImage's `AppRun` points straight at the executable, and the terminal inherits no media library search-path override.
+
+## Validation
+
+`scripts/test-appimage.sh <arch>` builds an AppImage with `dev-tools` enabled for scripted input and screenshots, extracts it, audits it again, and runs all e2e scenarios in a clean Debian container with no libmpv installed and networking disabled. It covers playback, pause/seek, reopen, the file browser, editor and terminal, including its environment. Failed screenshots and logs are preserved. `scripts/check-linux.sh` runs those checks locally after formatting, dependency checks, clippy and tests, then builds and audits the production AppImage without `dev-tools`. GitHub Actions is disabled; releases are published manually from the checked files. Local checks and new releases currently cover x86_64 Linux only; ARM is paused. Follow [local checks and manual releases](ci.md).
+
+The silent H.264/AAC fixture verifies decoding and visible frames; it cannot verify audible output or SteamOS driver compatibility. The real Deck codec/audio and CPU-fallback checks remain in `release-checklist.md`. Set `FILEPAD_MPV_DIAGNOSTICS=1` to print `hwdec-current` when video is configured.
+
+## Measured size
+
+The x86_64 production AppImage built on 2026-10-30 is **21.67 MiB** (22,718,968 bytes), with 54 bundled libraries. The earlier Rust-only AppImage was about 5 MiB. The corresponding-source archive is about 196 MiB, mostly Debian source packages, and is a separate release download. The aarch64 production AppImage reports about **21 MiB** in its successful native CI build.

@@ -1,0 +1,28 @@
+mod app;
+mod dev;
+mod embedded;
+mod files;
+mod input;
+mod platform;
+mod settings;
+mod ui;
+
+fn main() -> eframe::Result {
+    let fit_to_output = platform::prepare();
+
+    let viewport = egui::ViewportBuilder::default()
+        .with_title(app::VERSION)
+        .with_app_id("filepad")
+        .with_maximized(true)
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([640.0, 400.0]);
+
+    eframe::run_native(
+        "Filepad",
+        eframe::NativeOptions {
+            viewport,
+            ..Default::default()
+        },
+        Box::new(move |cc| Ok(Box::new(app::Filepad::new(cc, fit_to_output)))),
+    )
+}

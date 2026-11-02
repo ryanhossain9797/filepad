@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Filepad
+Comment=Controller-friendly file browser
+Exec=filepad
+Icon=filepad
+Categories=Utility;FileManager;
+Terminal=false

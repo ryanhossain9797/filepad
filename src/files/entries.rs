@@ -1,0 +1,113 @@
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::files::file_type::FileType;
+use crate::platform::fs as native;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Parent,
+    Folder,
+    File,
+}
+
+#[derive(Clone)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub name: String,
+    pub hidden: bool,
+    pub kind: Kind,
+    pub file_type: FileType,
+    pub size: u64,
+}
+
+pub fn load_dir(dir: &Path) -> io::Result<Vec<Entry>> {
+    let mut entries = read_entries(dir)?;
+    if dir.parent().is_some() {
+        entries.insert(
+            0,
+            Entry {
+                path: dir.parent().map_or_default(Path::to_owned),
+                name: "back ../".to_owned(),
+                hidden: false,
+                kind: Kind::Parent,
+                file_type: FileType::Other,
+                size: 0,
+            },
+        );
+    }
+    Ok(entries)
+}
+
+fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
+    let mut entries: Vec<Entry> = fs::read_dir(dir)?
+        .filter_map(Result::ok)
+        .map(|e| {
+            let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            let meta = fs::metadata(&path).ok();
+            let executable = meta
+                .as_ref()
+                .is_some_and(|m| native::is_executable(&path, m));
+            Entry {
+                file_type: FileType::of(&path, executable),
+                path,
+                hidden: native::is_hidden(&name, meta.as_ref()),
+                name,
+                kind: if meta.as_ref().is_some_and(fs::Metadata::is_dir) {
+                    Kind::Folder
+                } else {
+                    Kind::File
+                },
+                size: meta.map_or(0, |m| m.len()),
+            }
+        })
+        .collect();
+    entries.sort_by_cached_key(|e| (e.kind, e.hidden, e.name.to_lowercase()));
+    Ok(entries)
+}
+
+pub fn summary<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> String {
+    let (mut folders, mut files) = (0, 0);
+    for entry in entries {
+        match entry.kind {
+            Kind::Folder => folders += 1,
+            Kind::File => files += 1,
+            Kind::Parent => {}
+        }
+    }
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    match (folders, files) {
+        (0, files) => count(files, "file", "files"),
+        (folders, 0) => count(folders, "folder", "folders"),
+        (folders, files) => format!(
+            "{}, {}",
+            count(folders, "folder", "folders"),
+            count(files, "file", "files")
+        ),
+    }
+}
+
+pub fn items(n: usize) -> String {
+    if n == 1 {
+        "1 item".to_owned()
+    } else {
+        format!("{n} items")
+    }
+}
+
+pub fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut size = bytes as f64;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{size:.1} {}", UNITS[unit])
+    }
+}
