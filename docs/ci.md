@@ -83,7 +83,17 @@ checks container, on the host or by the shipped AppImage.
    ```
 
    State that this release provides x86_64 Linux packages only. Do not attach an
-   ARM package from an older release.
+   ARM package from an older release. Add the licence note, which is what tells
+   people downloading the AppImage where its sources are:
+
+   ```text
+   Filepad is licensed GPL-3.0-or-later. Its source is this release's tag
+   (GitHub's "Source code" archives, with Cargo.lock pinning every Rust crate).
+   The AppImage bundles LGPL-2.1-or-later builds of mpv, FFmpeg and libplacebo
+   with their Debian dependencies; their exact sources and build instructions
+   are in Filepad-media-sources-x86_64.tar.xz, and their notices are inside the
+   AppImage in usr/share/doc/filepad-media/.
+   ```
 
 6. Review the draft's notes and asset names, then publish it:
 

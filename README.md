@@ -67,6 +67,8 @@ for prerequisites, architecture coverage and publishing instructions.
 
 ## License
 
+Copyright (C) 2026 The Filepad contributors.
+
 Filepad is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
 
 Releases up to and including 0.1.42 were licensed MIT OR Apache-2.0, and stay available under those terms.
