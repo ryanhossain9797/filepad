@@ -8,7 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
-use super::{compress, extract, zip_time};
+use super::zip::zip_time;
+use super::{Error, Extracted, compress, extract, is_archive};
 use crate::files::ops::Conflict;
 
 fn at(secs: u64) -> SystemTime {
@@ -89,12 +90,14 @@ fn compress_then_extract_gives_the_files_back() {
         &archive,
         &dest,
         Conflict::Fail,
+        None,
         &mut |_| {},
         &mut |_| Ok(()),
     )
     .unwrap();
     assert_eq!(extracted.folder, dest.join("photos"));
     assert_eq!(extracted.skipped_links, 1);
+    assert_eq!(extracted.skipped_special, 0);
     assert_eq!(read(&dest.join("photos/a.txt")), "alpha");
     assert_eq!(read(&dest.join("photos/sub/b.txt")), "beta");
     let mode = fs::metadata(dest.join("photos/a.txt"))
@@ -133,6 +136,7 @@ fn a_loose_archive_extracts_into_a_folder_named_after_it() {
         &archive,
         tmp.path(),
         Conflict::Fail,
+        None,
         &mut |_| {},
         &mut |_| Ok(()),
     )
@@ -153,6 +157,7 @@ fn extract_without_overwrite_leaves_an_existing_folder_alone() {
             &archive,
             tmp.path(),
             Conflict::Fail,
+            None,
             &mut |_| {},
             &mut |_| Ok(())
         )
@@ -173,6 +178,7 @@ fn extract_with_overwrite_replaces_files_and_keeps_the_rest() {
         &archive,
         tmp.path(),
         Conflict::Overwrite,
+        None,
         &mut |_| {},
         &mut |_| Ok(()),
     )
@@ -188,9 +194,14 @@ fn path_traversal_entries_are_ignored() {
     fs::create_dir(&inside).unwrap();
     let archive = inside.join("evil.zip");
     zip_of(&archive, &[("../escaped.txt", "x"), ("ok.txt", "ok")]);
-    extract(&archive, &inside, Conflict::Fail, &mut |_| {}, &mut |_| {
-        Ok(())
-    })
+    extract(
+        &archive,
+        &inside,
+        Conflict::Fail,
+        None,
+        &mut |_| {},
+        &mut |_| Ok(()),
+    )
     .unwrap();
     assert!(!tmp.path().join("escaped.txt").exists());
     assert!(!inside.join("escaped.txt").exists());
@@ -212,6 +223,7 @@ fn a_symlink_in_the_destination_cant_redirect_files() {
             &archive,
             &dest,
             Conflict::Overwrite,
+            None,
             &mut |_| {},
             &mut |_| Ok(())
         )
@@ -230,6 +242,7 @@ fn a_failed_extraction_removes_the_folder_it_created() {
             &archive,
             tmp.path(),
             Conflict::Fail,
+            None,
             &mut |_| {},
             &mut |_| Ok(())
         )
@@ -250,6 +263,7 @@ fn extract_with_rename_uses_a_free_folder_name() {
         &archive,
         tmp.path(),
         Conflict::Rename,
+        None,
         &mut |_| {},
         &mut |_| Ok(()),
     )
@@ -273,22 +287,34 @@ fn the_destination_is_claimed_before_anything_is_written() {
         &archive,
         tmp.path(),
         Conflict::Rename,
+        None,
         &mut |folder| claimed.push((folder.to_path_buf(), folder.exists())),
         &mut |_| Ok(()),
     )
     .unwrap();
-    assert_eq!(claimed, [(tmp.path().join("notes (2)"), false)]);
+    let staging = tmp.path().join("notes.zip.filepad-part");
+    assert_eq!(
+        claimed,
+        [
+            (staging.clone(), false),
+            (tmp.path().join("notes (2)"), false)
+        ]
+    );
 
     let mut claimed = Vec::new();
     extract(
         &archive,
         tmp.path(),
         Conflict::Overwrite,
+        None,
         &mut |folder| claimed.push((folder.to_path_buf(), folder.join("one.txt").exists())),
         &mut |_| Ok(()),
     )
     .unwrap();
-    assert_eq!(claimed, [(tmp.path().join("notes"), false)]);
+    assert_eq!(
+        claimed,
+        [(staging, false), (tmp.path().join("notes"), false)]
+    );
 }
 
 #[test]
@@ -311,6 +337,7 @@ fn extracted_files_keep_the_time_stored_in_the_zip() {
         &archive,
         &dest,
         Conflict::Fail,
+        None,
         &mut |_| {},
         &mut |_| Ok(()),
     )
@@ -342,6 +369,7 @@ fn the_utc_extended_timestamp_wins_over_the_local_dos_time() {
         &archive,
         &dest,
         Conflict::Fail,
+        None,
         &mut |_| {},
         &mut |_| Ok(()),
     )
@@ -373,4 +401,307 @@ fn compress_writes_the_utc_extended_timestamp() {
         _ => None,
     });
     assert_eq!(stored, Some(1_500_000_000));
+}
+
+fn quietly(archive: &Path, dir: &Path, password: Option<&str>) -> Result<Extracted, Error> {
+    extract(
+        archive,
+        dir,
+        Conflict::Fail,
+        password,
+        &mut |_| {},
+        &mut |_| Ok(()),
+    )
+}
+
+fn tar_bytes(entries: &[(&str, &str)]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (name, text) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(text.len() as u64);
+        header.set_mode(0o640);
+        header.set_mtime(1_500_000_000);
+        builder
+            .append_data(&mut header, name, text.as_bytes())
+            .unwrap();
+    }
+    builder.into_inner().unwrap()
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn xz(data: &[u8]) -> Vec<u8> {
+    let mut writer =
+        lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(1)).unwrap();
+    writer.write_all(data).unwrap();
+    writer.finish().unwrap()
+}
+
+fn bzip2(data: &[u8]) -> Vec<u8> {
+    let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn zstd(data: &[u8]) -> Vec<u8> {
+    ruzstd::encoding::compress_to_vec(data, ruzstd::encoding::CompressionLevel::Fastest)
+}
+
+#[test]
+fn every_tar_flavour_extracts_with_modes_and_times() {
+    let tar = tar_bytes(&[("docs/a.txt", "alpha"), ("docs/sub/b.txt", "beta")]);
+    let flavours: [(&str, Vec<u8>); 9] = [
+        ("docs.tar", tar.clone()),
+        ("docs.tar.gz", gzip(&tar)),
+        ("docs.tgz", gzip(&tar)),
+        ("docs.tar.xz", xz(&tar)),
+        ("docs.txz", xz(&tar)),
+        ("docs.tar.bz2", bzip2(&tar)),
+        ("docs.tbz2", bzip2(&tar)),
+        ("docs.TAR.ZST", zstd(&tar)),
+        ("docs.tzst", zstd(&tar)),
+    ];
+    for (name, bytes) in flavours {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join(name);
+        fs::write(&archive, bytes).unwrap();
+        assert!(is_archive(&archive), "{name}");
+        let extracted = quietly(&archive, tmp.path(), None).unwrap();
+        assert_eq!(extracted.folder, tmp.path().join("docs"), "{name}");
+        assert_eq!(read(&tmp.path().join("docs/sub/b.txt")), "beta", "{name}");
+        let meta = fs::metadata(tmp.path().join("docs/a.txt")).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o640, "{name}");
+        assert_eq!(meta.modified().unwrap(), at(1_500_000_000), "{name}");
+    }
+}
+
+#[test]
+fn a_loose_tarball_gets_a_folder_named_without_its_whole_suffix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("notes.tar.gz");
+    fs::write(
+        &archive,
+        gzip(&tar_bytes(&[("one.txt", "1"), ("two.txt", "2")])),
+    )
+    .unwrap();
+    let extracted = quietly(&archive, tmp.path(), None).unwrap();
+    assert_eq!(extracted.folder, tmp.path().join("notes"));
+    assert_eq!(read(&tmp.path().join("notes/two.txt")), "2");
+}
+
+#[test]
+fn concatenated_zstd_frames_are_all_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tar = tar_bytes(&[("big/a.txt", &"a".repeat(5000)), ("big/b.txt", "b")]);
+    let (first, second) = tar.split_at(4096);
+    let mut bytes = zstd(first);
+    bytes.extend(zstd(second));
+    let archive = tmp.path().join("big.tar.zst");
+    fs::write(&archive, bytes).unwrap();
+    quietly(&archive, tmp.path(), None).unwrap();
+    assert_eq!(read(&tmp.path().join("big/b.txt")), "b");
+}
+
+#[test]
+fn tar_progress_follows_the_compressed_bytes_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("docs.tar.gz");
+    let bytes = gzip(&tar_bytes(&[("docs/a.txt", &"x".repeat(100_000))]));
+    fs::write(&archive, &bytes).unwrap();
+    let mut done = 0;
+    extract(
+        &archive,
+        tmp.path(),
+        Conflict::Fail,
+        None,
+        &mut |_| {},
+        &mut |n| {
+            done += n;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(done, bytes.len() as u64);
+    assert_eq!(super::size_of(&archive, None), bytes.len() as u64);
+}
+
+#[test]
+fn tar_links_and_devices_are_skipped_and_traversal_is_ignored() {
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(2);
+    header.set_mode(0o644);
+    builder
+        .append_data(&mut header, "ok.txt", &b"ok"[..])
+        .unwrap();
+    for (kind, name) in [
+        (tar::EntryType::Symlink, "soft"),
+        (tar::EntryType::Link, "hard"),
+        (tar::EntryType::Fifo, "pipe"),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(kind);
+        header.set_size(0);
+        if kind != tar::EntryType::Fifo {
+            header.set_link_name("ok.txt").unwrap();
+        }
+        builder
+            .append_data(&mut header, name, std::io::empty())
+            .unwrap();
+    }
+    let mut header = tar::Header::new_gnu();
+    let evil = b"../escaped.txt";
+    header.as_old_mut().name[..evil.len()].copy_from_slice(evil);
+    header.set_size(1);
+    header.set_mode(0o644);
+    header.set_cksum();
+    builder.append(&header, &b"x"[..]).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let inside = tmp.path().join("inside");
+    fs::create_dir(&inside).unwrap();
+    let archive = inside.join("evil.tar");
+    fs::write(&archive, builder.into_inner().unwrap()).unwrap();
+
+    let extracted = quietly(&archive, &inside, None).unwrap();
+    assert_eq!(extracted.skipped_links, 2);
+    assert_eq!(extracted.skipped_special, 1);
+    assert_eq!(read(&inside.join("evil/ok.txt")), "ok");
+    assert!(!tmp.path().join("escaped.txt").exists());
+    assert_eq!(fs::read_dir(inside.join("evil")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_corrupt_tarball_fails_and_leaves_nothing_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("broken.tar.gz");
+    let mut bytes = gzip(&tar_bytes(&[("a.txt", &"a".repeat(10_000))]));
+    bytes.truncate(bytes.len() / 2);
+    fs::write(&archive, bytes).unwrap();
+    assert!(quietly(&archive, tmp.path(), None).is_err());
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert_eq!(left.len(), 1);
+}
+
+fn sevenz(path: &Path, password: Option<&str>, encrypt_header: bool) {
+    let mut writer = sevenz_rust2::ArchiveWriter::create(path).unwrap();
+    if let Some(password) = password {
+        writer.set_content_methods(vec![
+            sevenz_rust2::encoder_options::AesEncoderOptions::new(password.into()).into(),
+            sevenz_rust2::EncoderMethod::LZMA2.into(),
+        ]);
+    }
+    writer.set_encrypt_header(encrypt_header);
+    writer
+        .push_archive_entry::<&[u8]>(sevenz_rust2::ArchiveEntry::new_directory("music"), None)
+        .unwrap();
+    for (name, text) in [("music/a.txt", "alpha"), ("music/sub/b.txt", "beta")] {
+        writer
+            .push_archive_entry(
+                sevenz_rust2::ArchiveEntry::new_file(name),
+                Some(text.as_bytes()),
+            )
+            .unwrap();
+    }
+    writer.finish().unwrap();
+}
+
+#[test]
+fn a_7z_archive_extracts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("music.7z");
+    sevenz(&archive, None, false);
+    let extracted = quietly(&archive, tmp.path(), None).unwrap();
+    assert_eq!(extracted.folder, tmp.path().join("music"));
+    assert_eq!(read(&tmp.path().join("music/sub/b.txt")), "beta");
+    assert_eq!(super::size_of(&archive, None), 9);
+}
+
+#[test]
+fn an_encrypted_7z_asks_for_its_password_and_checks_it() {
+    for encrypt_header in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("music.7z");
+        sevenz(&archive, Some("hunter2"), encrypt_header);
+        assert!(
+            matches!(
+                quietly(&archive, tmp.path(), None),
+                Err(Error::NeedsPassword)
+            ),
+            "header encrypted: {encrypt_header}"
+        );
+        assert!(
+            matches!(
+                quietly(&archive, tmp.path(), Some("nope")),
+                Err(Error::WrongPassword)
+            ),
+            "header encrypted: {encrypt_header}"
+        );
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+        quietly(&archive, tmp.path(), Some("hunter2")).unwrap();
+        assert_eq!(read(&tmp.path().join("music/a.txt")), "alpha");
+    }
+}
+
+fn aes_zip(path: &Path) {
+    let options = SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, "hunter2");
+    let mut zip = ZipWriter::new(File::create(path).unwrap());
+    zip.start_file("secret/a.txt", options).unwrap();
+    zip.write_all(&b"hidden ".repeat(1000)).unwrap();
+    zip.finish().unwrap();
+}
+
+#[test]
+fn an_encrypted_zip_asks_for_its_password_and_checks_it() {
+    let zipcrypto = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/zipcrypto.zip");
+    for aes in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("secret.zip");
+        if aes {
+            aes_zip(&archive);
+        } else {
+            fs::copy(&zipcrypto, &archive).unwrap();
+        }
+        assert!(matches!(
+            quietly(&archive, tmp.path(), None),
+            Err(Error::NeedsPassword)
+        ));
+        for wrong in ["nope", "hunter", "Hunter2", ""] {
+            assert!(
+                matches!(
+                    quietly(&archive, tmp.path(), Some(wrong)),
+                    Err(Error::WrongPassword)
+                ),
+                "aes: {aes}, {wrong:?}"
+            );
+        }
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+        quietly(&archive, tmp.path(), Some("hunter2")).unwrap();
+        assert_eq!(
+            read(&tmp.path().join("secret/a.txt")),
+            "hidden ".repeat(1000)
+        );
+    }
+}
+
+#[test]
+fn the_staging_folder_is_removed_whatever_happens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("notes.zip");
+    zip_of(&archive, &[("one.txt", "1")]);
+    fs::create_dir(tmp.path().join("notes")).unwrap();
+    assert!(matches!(
+        quietly(&archive, tmp.path(), None),
+        Err(Error::Taken(_))
+    ));
+    quietly(&archive, tmp.path().join("notes").as_path(), None).unwrap();
+    let mut names: Vec<_> = fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["notes", "notes.zip"]);
 }

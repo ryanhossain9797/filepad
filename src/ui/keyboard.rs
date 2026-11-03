@@ -29,6 +29,7 @@ impl Meta {
         Meta::Paste,
     ];
     pub const TERMINAL: &[Meta] = &[Meta::Paste];
+    pub const PASSWORD: &[Meta] = &[Meta::SelectAll, Meta::Delete, Meta::Paste];
 
     fn label(self) -> &'static str {
         match self {

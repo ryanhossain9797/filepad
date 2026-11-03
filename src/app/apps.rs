@@ -32,8 +32,9 @@ impl Filepad {
     pub(super) fn open_app(&mut self, app: EmbeddedApp) {
         self.volume_open = None;
         self.keyboard.reset();
-        self.keyboard.set_meta(match app {
+        self.keyboard.set_meta(match &app {
             EmbeddedApp::Terminal => Meta::TERMINAL,
+            EmbeddedApp::Name(name) if name.is_password() => Meta::PASSWORD,
             _ => Meta::TEXT,
         });
         self.screen = Screen::App(Box::new(Session {
@@ -166,7 +167,18 @@ impl Filepad {
 
     pub(super) fn run_control(&mut self, control: Control, ui: &Ui) {
         match control {
-            Control::Rename | Control::Create | Control::Compress => self.submit_name(),
+            Control::Rename | Control::Create | Control::Compress | Control::Extract => {
+                self.submit_name();
+            }
+            Control::Reveal | Control::Conceal => {
+                if let Some(EmbeddedApp::Name(NameApp {
+                    purpose: Purpose::Password { reveal, .. },
+                    ..
+                })) = self.app_mut()
+                {
+                    *reveal = control == Control::Reveal;
+                }
+            }
             Control::Hide => self.close_app(),
             Control::Exit => {
                 self.close_app();
@@ -220,6 +232,17 @@ impl Filepad {
                     };
                     (path, text)
                 })
+            }
+            Purpose::Password { locked, .. } => {
+                let job = Job::Extract {
+                    archives: vec![locked.archive.clone()],
+                    into: locked.into.clone(),
+                    conflict: locked.conflict,
+                    password: Some(app.text.clone()),
+                };
+                self.close_app();
+                self.jobs.submit(job);
+                return;
             }
             Purpose::Compress { items, .. } => match ops::available(&app.dir, &app.text) {
                 Ok(to) => {
@@ -362,9 +385,11 @@ pub(super) fn name_field(ui: &mut Ui, rename: &mut NameApp) -> bool {
     let mut cancelled = false;
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.25);
+        let hidden = matches!(rename.purpose, Purpose::Password { reveal: false, .. });
         let response = ui.add(
             egui::TextEdit::singleline(&mut rename.text)
                 .id(id)
+                .password(hidden)
                 .desired_width(ui.available_width().min(800.0))
                 .font(egui::FontId::proportional(28.0)),
         );
@@ -385,8 +410,15 @@ pub(super) fn name_field(ui: &mut Ui, rename: &mut NameApp) -> bool {
         }
         cancelled = ui.input(|i| i.key_pressed(Key::Escape));
         ui.add_space(12.0);
-        if let Purpose::Rename { name, .. } = &rename.purpose {
-            ui.label(RichText::new(format!("Currently {name}")).weak());
+        match &rename.purpose {
+            Purpose::Rename { name, .. } => {
+                ui.label(RichText::new(format!("Currently {name}")).weak());
+            }
+            Purpose::Password { locked, .. } => {
+                let name = locked.archive.file_name().unwrap_or_default().display();
+                ui.label(RichText::new(format!("{name} is password-protected")).weak());
+            }
+            _ => {}
         }
         if let Some(error) = &rename.error {
             ui.add_space(6.0);

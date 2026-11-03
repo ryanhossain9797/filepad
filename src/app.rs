@@ -8,7 +8,7 @@ mod storage;
 mod view;
 mod zoom;
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -17,9 +17,9 @@ use egui::{Ui, ViewportCommand};
 use self::actions::Tile;
 use self::staging::Staged;
 use crate::dev::Tools;
-use crate::embedded::EmbeddedApp;
 use crate::embedded::player::{Video, engine::Event};
 use crate::embedded::terminal::Terminal;
+use crate::embedded::{EmbeddedApp, NameApp};
 use crate::files::entries::{Entry, Kind};
 use crate::files::jobs::{self, Jobs};
 use crate::files::listing::{Listed, Lister};
@@ -114,6 +114,7 @@ pub struct Filepad {
     screen: Screen,
     staged: Option<Staged>,
     jobs: Jobs,
+    locked: VecDeque<jobs::Locked>,
     watch: Watch,
     lister: Lister,
     steam: Option<Steam>,
@@ -214,6 +215,7 @@ impl Filepad {
             screen: Screen::Browser(Overlay::None),
             staged: None,
             jobs: Jobs::spawn(cc.egui_ctx.clone()),
+            locked: VecDeque::new(),
             watch: Watch::new(cc.egui_ctx.clone()),
             lister: Lister::spawn(cc.egui_ctx.clone()),
             steam: steam_client::steam().cloned(),
@@ -474,8 +476,10 @@ impl Filepad {
         if finished.is_empty() {
             return;
         }
-        for result in finished {
-            match result {
+        for done in finished {
+            self.locked.extend(done.locked);
+            match done.result {
+                Ok(text) if text.is_empty() => {}
                 Ok(text) => self.show_info(text),
                 Err(err @ jobs::Error::Cancelled(_)) => self.show_info(err.to_string()),
                 Err(err) => self.show_error(err),
@@ -486,6 +490,14 @@ impl Filepad {
             self.focus = Focus::Grid;
         }
         self.job_sel = self.job_sel.min(usize::from(self.jobs.queued() > 0));
+    }
+
+    fn ask_for_password(&mut self) {
+        if matches!(self.screen, Screen::Browser(Overlay::None))
+            && let Some(locked) = self.locked.pop_front()
+        {
+            self.open_app(EmbeddedApp::Name(NameApp::password(locked)));
+        }
     }
 
     fn guard_quit(&mut self, ctx: &egui::Context) {
@@ -543,6 +555,7 @@ impl eframe::App for Filepad {
         self.scale
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
         self.poll_jobs();
+        self.ask_for_password();
         self.poll_listing(ctx);
         if self.watch.take_changed() {
             self.reload();

@@ -1194,3 +1194,72 @@ fn without_steam_add_to_steam_is_never_offered() {
     assert!(pad.harness.query_by_label("Add to Steam").is_none());
     assert!(pad.harness.query_by_label("Make executable").is_none());
 }
+
+fn password_prompt(pad: &Pad) -> Option<(bool, Option<String>)> {
+    match pad.app().app() {
+        Some(EmbeddedApp::Name(name)) => match &name.purpose {
+            crate::embedded::Purpose::Password { reveal, .. } => {
+                Some((*reveal, name.error.clone()))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn type_password(pad: &mut Pad, text: &str) {
+    if let Some(EmbeddedApp::Name(name)) = pad.harness.state_mut().app_mut() {
+        name.text = text.to_owned();
+    }
+}
+
+#[test]
+fn a_locked_archive_asks_for_its_password_until_it_is_right() {
+    use std::io::Write;
+    let mut pad = Pad::new(|home| {
+        let options = zip::write::SimpleFileOptions::default()
+            .with_aes_encryption(zip::AesMode::Aes256, "hunter2");
+        let mut zip = zip::ZipWriter::new(fs::File::create(home.join("secret.zip")).unwrap());
+        zip.start_file("a.txt", options).unwrap();
+        zip.write_all(b"hidden").unwrap();
+        zip.finish().unwrap();
+    });
+    let archive = pad.path("secret.zip");
+    let into = pad.home.path().to_path_buf();
+    pad.harness
+        .state_mut()
+        .jobs
+        .submit(crate::files::jobs::Job::Extract {
+            archives: vec![archive],
+            into,
+            conflict: crate::files::ops::Conflict::Fail,
+            password: None,
+        });
+    pad.until("the password prompt", |app| app.app().is_some());
+    assert_eq!(password_prompt(&pad), Some((false, None)));
+
+    pad.presses(&[B, Right, A]);
+    assert_eq!(password_prompt(&pad), Some((true, None)));
+    pad.presses(&[Left, Left]);
+
+    type_password(&mut pad, "nope");
+    pad.press(A);
+    pad.until("the prompt to come back", |app| {
+        app.app().is_some() && !app.jobs.is_busy()
+    });
+    assert_eq!(
+        password_prompt(&pad),
+        Some((false, Some("Wrong password, try again".to_owned())))
+    );
+    assert!(!pad.path("secret").exists());
+
+    type_password(&mut pad, "hunter2");
+    pad.press(A);
+    pad.until("the extraction", |app| {
+        app.app().is_none() && !app.jobs.is_busy() && app.notice.is_some()
+    });
+    assert_eq!(
+        fs::read_to_string(pad.path("secret/a.txt")).unwrap(),
+        "hidden"
+    );
+}
