@@ -33,11 +33,7 @@ impl Filepad {
     }
 
     fn actions(&self) -> &'static [Action] {
-        let shown = if self.current_volume().is_some() {
-            5
-        } else {
-            4
-        };
+        let shown = if self.drive_here.is_some() { 5 } else { 4 };
         &ACTIONS[..shown]
     }
 
@@ -102,15 +98,18 @@ impl Filepad {
                 None => "Cut, Copy or Extract something to paste it here",
             },
             Action::RemoveDrive => {
-                return match self.current_volume() {
+                return match self.here_volume() {
                     Some(volume) if self.storage.is_releasing(&volume.id) => {
                         (volume.label.clone(), "Removing safely…".to_owned())
                     }
                     Some(volume) => (
                         format!("Remove {}", volume.label),
-                        "Unmount it and power it off, so it can be pulled out safely".to_owned(),
+                        "Unmount it so it can be pulled out safely".to_owned(),
                     ),
-                    None => (String::new(), String::new()),
+                    None => (
+                        "Remove safely".to_owned(),
+                        "This drive isn't connected anymore".to_owned(),
+                    ),
                 };
             }
         };
@@ -135,12 +134,10 @@ impl Filepad {
             Action::Clipboard => {
                 self.show_info("Nothing to paste yet: Cut, Copy or Extract something first");
             }
-            Action::RemoveDrive => {
-                if let Some(id) = self.current_volume().map(|volume| volume.id.clone()) {
-                    self.leave_select_mode();
-                    self.remove_safely(&id);
-                }
-            }
+            Action::RemoveDrive => match self.here_volume().map(|volume| volume.id.clone()) {
+                Some(id) => self.remove_safely(&id),
+                None => self.show_info("This drive isn't connected anymore"),
+            },
         }
     }
 }
