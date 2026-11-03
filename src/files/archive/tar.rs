@@ -64,7 +64,7 @@ pub(super) fn extract(
             _ => {}
         }
     }
-    io::copy(&mut tar.into_inner(), &mut io::sink()).map_err(unreadable)?;
+    let _ = io::copy(&mut tar.into_inner(), &mut io::sink());
     sink.check()?;
     Ok(())
 }

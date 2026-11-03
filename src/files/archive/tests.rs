@@ -780,3 +780,14 @@ fn tar_progress_reaches_the_end_of_padded_records() {
     .unwrap();
     assert_eq!(done, 40_960);
 }
+
+#[test]
+fn junk_after_a_tarball_doesnt_fail_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut bytes = gzip(&tar_bytes(&[("docs/a.txt", "alpha")]));
+    bytes.extend(b"trailing junk");
+    let archive = tmp.path().join("docs.tar.gz");
+    fs::write(&archive, bytes).unwrap();
+    quietly(&archive, tmp.path(), None).unwrap();
+    assert_eq!(read(&tmp.path().join("docs/a.txt")), "alpha");
+}
