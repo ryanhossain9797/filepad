@@ -27,6 +27,8 @@ Run on a Steam Deck with the AppImage from the release build, before tagging. Au
 - [ ] Open Paste on a removable drive, remove it, then confirm: the popup closes and no operation is redirected into Home.
 - [ ] Remove or unmount the drive being browsed: its sidebar entry updates and the explorer returns Home without closing an open editor or losing unsaved text. Repeat through a symlink to the drive, and while a sidebar setting is highlighted; selection stays on that setting.
 - [ ] Copy an AppImage, a script and a folder to a FAT32 and an exFAT stick: the copy succeeds even though the drive can't store the modes, and files and folders keep their modification times. Extract a zip there too.
+- [ ] Extract a `.7z`, a `.tar.gz`, a `.tar.xz` and a `.tar.zst` downloaded from the web (an emulator or mod release): each lands in one folder named after it, with executables still runnable.
+- [ ] Extract a password-protected zip and 7z (one made with 7-Zip's "Encrypt file names"): the password prompt opens, the on-screen keyboard types into it, Show reveals what was typed, a wrong password asks again, and Cancel leaves nothing behind.
 - [ ] Start a large copy to the SD card, press Up from the grid's top row and Cancel: the partial copy is removed and the top bar says it was cancelled. Queue two more jobs and use Cancel all.
 - [ ] Create, rename and delete files in the open folder from the terminal and from a desktop app: the grid updates within a moment and keeps the highlighted item.
 

@@ -32,9 +32,28 @@ pub(in crate::ui::widgets) fn paint_icon(
         Icon::Keyboard => paint_keyboard(painter, rect, color),
         Icon::Library => paint_library(painter, rect, color),
         Icon::MakeExecutable => paint_prompt(painter, rect, color),
+        Icon::Reveal => paint_eye(painter, rect, color, false),
+        Icon::Conceal => paint_eye(painter, rect, color, true),
         Icon::Pause | Icon::Volume | Icon::Audio | Icon::Tracks | Icon::Fullscreen | Icon::Hide => {
             super::player::paint_icon(painter, rect, icon);
         }
+    }
+}
+
+fn paint_eye(painter: &Painter, rect: Rect, color: Color32, struck: bool) {
+    let stroke = Stroke::new(2.0, color);
+    let at = |x: f32, y: f32| rect.lerp_inside(vec2(x, y));
+    for y in [0.2, 0.8] {
+        painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+            [at(0.08, 0.5), at(0.32, y), at(0.68, y), at(0.92, 0.5)],
+            false,
+            Color32::TRANSPARENT,
+            stroke,
+        ));
+    }
+    painter.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.12, color);
+    if struck {
+        painter.line_segment([at(0.18, 0.15), at(0.82, 0.85)], stroke);
     }
 }
 
