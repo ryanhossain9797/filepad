@@ -494,6 +494,7 @@ impl Filepad {
 
     fn ask_for_password(&mut self) {
         if matches!(self.screen, Screen::Browser(Overlay::None))
+            && self.volume_open.is_none()
             && let Some(locked) = self.locked.pop_front()
         {
             self.open_app(EmbeddedApp::Name(NameApp::password(locked)));

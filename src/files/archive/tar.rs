@@ -5,7 +5,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use ruzstd::decoding::StreamingDecoder;
+use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use tar::{Archive, EntryType};
 
 use super::{Error, Sink, enclosed};
@@ -64,6 +64,7 @@ pub(super) fn extract(
             _ => {}
         }
     }
+    io::copy(&mut tar.into_inner(), &mut io::sink()).map_err(unreadable)?;
     sink.check()?;
     Ok(())
 }
@@ -81,9 +82,13 @@ impl Read for Counted {
     }
 }
 
+const SKIPPABLE: std::ops::RangeInclusive<u32> = 0x184D_2A50..=0x184D_2A5F;
+
+type Frame<R> = StreamingDecoder<io::Chain<io::Cursor<[u8; 4]>, R>, FrameDecoder>;
+
 struct Zstd<R: BufRead> {
     source: Option<R>,
-    frame: Option<StreamingDecoder<R, ruzstd::decoding::FrameDecoder>>,
+    frame: Option<Frame<R>>,
 }
 
 impl<R: BufRead> Read for Zstd<R> {
@@ -94,7 +99,10 @@ impl<R: BufRead> Read for Zstd<R> {
                 if n > 0 || buf.is_empty() {
                     return Ok(n);
                 }
-                self.source = self.frame.take().map(StreamingDecoder::into_inner);
+                self.source = self
+                    .frame
+                    .take()
+                    .map(|frame| frame.into_inner().into_inner().1);
             }
             let Some(mut source) = self.source.take() else {
                 return Ok(0);
@@ -102,7 +110,19 @@ impl<R: BufRead> Read for Zstd<R> {
             if source.fill_buf()?.is_empty() {
                 return Ok(0);
             }
-            let frame = StreamingDecoder::new(source)
+            let mut magic = [0; 4];
+            source.read_exact(&mut magic)?;
+            if SKIPPABLE.contains(&u32::from_le_bytes(magic)) {
+                let mut length = [0; 4];
+                source.read_exact(&mut length)?;
+                let length = u64::from(u32::from_le_bytes(length));
+                if io::copy(&mut (&mut source).take(length), &mut io::sink())? < length {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                self.source = Some(source);
+                continue;
+            }
+            let frame = StreamingDecoder::new(io::Cursor::new(magic).chain(source))
                 .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
             self.frame = Some(frame);
         }

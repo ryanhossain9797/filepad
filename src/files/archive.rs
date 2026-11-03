@@ -155,8 +155,11 @@ fn place(
     if conflict == Conflict::Rename {
         folder = ops::free_name(&folder);
     }
-    claim(&folder);
     let taken = || Error::Taken(name.to_string_lossy().into_owned());
+    if folder == staging {
+        return Err(taken());
+    }
+    claim(&folder);
     match fs::symlink_metadata(&folder) {
         Ok(_) if !conflict.overwrites() => return Err(taken()),
         Ok(meta) if !meta.is_dir() => return Err(Clash::FileWithFolder.into()),
@@ -306,7 +309,11 @@ impl<'r> Watched<'r> {
     }
 
     fn blame(&self, err: io::Error, password: Option<&str>) -> Error {
-        if self.failed && password.is_some() {
+        let garbled = matches!(
+            err.kind(),
+            io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof
+        );
+        if self.failed && garbled && password.is_some() {
             Error::WrongPassword
         } else {
             err.into()

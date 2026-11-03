@@ -633,13 +633,17 @@ fn an_encrypted_7z_asks_for_its_password_and_checks_it() {
             ),
             "header encrypted: {encrypt_header}"
         );
-        assert!(
-            matches!(
-                quietly(&archive, tmp.path(), Some("nope")),
-                Err(Error::WrongPassword)
-            ),
-            "header encrypted: {encrypt_header}"
-        );
+        for wrong in [
+            "nope", "hunter", "Hunter2", "", "x", "hunter22", "pass", "1234",
+        ] {
+            assert!(
+                matches!(
+                    quietly(&archive, tmp.path(), Some(wrong)),
+                    Err(Error::WrongPassword)
+                ),
+                "header encrypted: {encrypt_header}, {wrong:?}"
+            );
+        }
         assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
         quietly(&archive, tmp.path(), Some("hunter2")).unwrap();
         assert_eq!(read(&tmp.path().join("music/a.txt")), "alpha");
@@ -704,4 +708,75 @@ fn the_staging_folder_is_removed_whatever_happens() {
         .collect();
     names.sort();
     assert_eq!(names, ["notes", "notes.zip"]);
+}
+
+#[test]
+fn a_truncated_encrypted_archive_is_unreadable_not_a_wrong_password() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["music.7z", "secret.zip"] {
+        let archive = tmp.path().join(name);
+        if name.ends_with("7z") {
+            sevenz(&archive, Some("hunter2"), false);
+        } else {
+            aes_zip(&archive);
+        }
+        let bytes = fs::read(&archive).unwrap();
+        fs::write(&archive, &bytes[..bytes.len() - 20]).unwrap();
+        let result = quietly(&archive, tmp.path(), Some("hunter2"));
+        assert!(
+            matches!(result, Err(Error::Unreadable(..))),
+            "{name}: {:?}",
+            result.err()
+        );
+    }
+}
+
+#[test]
+fn skippable_zstd_frames_are_passed_over() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut bytes = vec![0x50, 0x2A, 0x4D, 0x18, 4, 0, 0, 0, 1, 2, 3, 4];
+    bytes.extend(zstd(&tar_bytes(&[("docs/a.txt", "alpha")])));
+    let archive = tmp.path().join("docs.tar.zst");
+    fs::write(&archive, bytes).unwrap();
+    quietly(&archive, tmp.path(), None).unwrap();
+    assert_eq!(read(&tmp.path().join("docs/a.txt")), "alpha");
+}
+
+#[test]
+fn an_archive_naming_its_own_staging_folder_cant_lose_its_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("x.tar");
+    fs::write(&archive, tar_bytes(&[("x.tar.filepad-part/a.txt", "a")])).unwrap();
+    let result = extract(
+        &archive,
+        tmp.path(),
+        Conflict::Overwrite,
+        None,
+        &mut |_| {},
+        &mut |_| Ok(()),
+    );
+    assert!(matches!(result, Err(Error::Taken(_))));
+}
+
+#[test]
+fn tar_progress_reaches_the_end_of_padded_records() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut bytes = tar_bytes(&[("docs/a.txt", "alpha")]);
+    bytes.resize(40_960, 0);
+    let archive = tmp.path().join("docs.tar");
+    fs::write(&archive, &bytes).unwrap();
+    let mut done = 0;
+    extract(
+        &archive,
+        tmp.path(),
+        Conflict::Fail,
+        None,
+        &mut |_| {},
+        &mut |n| {
+            done += n;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(done, 40_960);
 }
