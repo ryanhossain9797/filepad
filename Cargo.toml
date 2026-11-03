@@ -16,23 +16,29 @@ dev-tools = []
 
 [dependencies]
 async-io = "2.6"
+bzip2 = "0.6.1"
 directories = "6.0.0"
 dirs = "7.0.0"
 eframe = { version = "0.37.0", default-features = false, features = ["clipboard", "default_fonts", "system_fonts", "glow", "wayland", "x11"] }
 egui = "0.37"
 egui-winit = { version = "0.37.0", default-features = false }
 egui_term = { git = "https://github.com/ryanhossain9797/egui_term.git", rev = "6f10dcb0c4955f117e5b8854f18ae5d7e45f2926", version = "0.1.0" }
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
 futures-lite = "2.6"
 glow = "0.17.0"
+lzma-rust2 = { version = "0.23.0", default-features = false, features = ["std", "xz"] }
 notify = { version = "8.2", default-features = false }
 raw-window-handle = "0.6.2"
 rsmpv = { version = "=0.2.1", features = ["render"] }
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+sevenz-rust2 = { version = "0.24.2", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd"] }
+tar = { version = "0.4.46", default-features = false }
 thiserror = "2.0.21"
 toml = "1.1.8"
 trash = "5.2.9"
 winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
 zbus = { version = "6.0.0", default-features = false, features = ["comms", "default-rt"] }
-zip = { version = "9.1.0", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "ppmd"] }
+zip = { version = "9.1.0", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "ppmd"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13.2"
@@ -62,6 +68,8 @@ strip = true
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["eframe"] }
+lzma-rust2 = { version = "0.23.0", default-features = false, features = ["std", "xz", "encoder"] }
+sevenz-rust2 = { version = "0.24.2", default-features = false, features = ["aes256", "compress"] }
 serde = { version = "1.0.229", features = ["derive"] }
 tempfile = "3.27.0"
 zbus = { version = "6.0.0", default-features = false, features = ["service"] }

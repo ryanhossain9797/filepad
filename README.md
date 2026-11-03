@@ -8,7 +8,7 @@ A file browser you drive with a game controller, made for the Steam Deck's Gamin
 
 - **Browse with the D-pad.** A opens folders and shows the menu for files. B goes back, and Start opens the menu for the highlighted item.
 - **File actions:** cut, copy and paste (overwrite, stop or rename when a name is taken), rename, trash, delete, and select mode for groups.
-- **Zip archives:** extract and compress, in the background with progress.
+- **Archives:** extract zip, 7z and tar (`.tar`, `.gz`, `.xz`, `.bz2`, `.zst`), asking for the password of an encrypted zip or 7z, and compress to zip, in the background with progress.
 - **Text editor** for config files and notes, with safe saves that never leave a file half-written.
 - **Media player** for video and audio, with seeking, volume, audio and subtitle selection, a fullscreen toggle, and playback sleep inhibition. See [player controls](docs/player.md).
 - **Built-in terminal** that follows the folder you're browsing.

@@ -9,6 +9,7 @@ use egui::{FontId, Ui};
 
 use self::editor::Editor;
 use self::player::Player;
+use crate::files::jobs::Locked;
 use crate::files::ops;
 use crate::ui::keyboard::{self, Keyboard, Meta, Press};
 use crate::ui::widgets::{self, Icon, Marquee};
@@ -31,6 +32,18 @@ impl EmbeddedApp {
                 Purpose::Compress { .. } => {
                     &[Control::Compress, Control::Cancel, Control::Keyboard]
                 }
+                Purpose::Password { reveal: false, .. } => &[
+                    Control::Extract,
+                    Control::Reveal,
+                    Control::Cancel,
+                    Control::Keyboard,
+                ],
+                Purpose::Password { reveal: true, .. } => &[
+                    Control::Extract,
+                    Control::Conceal,
+                    Control::Cancel,
+                    Control::Keyboard,
+                ],
             },
             EmbeddedApp::Terminal => &[Control::Hide, Control::Exit, Control::Keyboard],
             EmbeddedApp::Editor(editor) if editor.confirming_close => {
@@ -47,6 +60,9 @@ pub enum Control {
     Rename,
     Create,
     Compress,
+    Extract,
+    Reveal,
+    Conceal,
     Cancel,
     Hide,
     Exit,
@@ -62,6 +78,9 @@ impl Control {
             Control::Rename => (Icon::Check, "Rename"),
             Control::Create => (Icon::Check, "Create"),
             Control::Compress => (Icon::Compress, "Compress"),
+            Control::Extract => (Icon::Extract, "Extract"),
+            Control::Reveal => (Icon::Reveal, "Show"),
+            Control::Conceal => (Icon::Conceal, "Hide"),
             Control::Cancel => (Icon::Back, "Cancel"),
             Control::Hide => (Icon::Back, "Hide"),
             Control::Exit => (Icon::Clear, "Exit"),
@@ -78,6 +97,7 @@ pub enum Purpose {
     NewFile,
     NewFolder,
     Compress { items: Vec<PathBuf>, title: String },
+    Password { locked: Locked, reveal: bool },
 }
 
 pub struct NameApp {
@@ -155,12 +175,33 @@ impl NameApp {
         }
     }
 
+    pub fn password(locked: Locked) -> Self {
+        Self {
+            select_chars: None,
+            text: String::new(),
+            dir: locked.into.clone(),
+            error: locked.wrong.then(|| "Wrong password, try again".to_owned()),
+            purpose: Purpose::Password {
+                locked,
+                reveal: false,
+            },
+        }
+    }
+
+    pub fn is_password(&self) -> bool {
+        matches!(self.purpose, Purpose::Password { .. })
+    }
+
     pub fn title(&self) -> String {
         match &self.purpose {
             Purpose::Rename { name, .. } => format!("Rename · {name}"),
             Purpose::NewFile => format!("New file · {}", self.dir.display()),
             Purpose::NewFolder => format!("New folder · {}", self.dir.display()),
             Purpose::Compress { title, .. } => format!("Compress · {title}"),
+            Purpose::Password { locked, .. } => format!(
+                "Password · {}",
+                locked.archive.file_name().unwrap_or_default().display()
+            ),
         }
     }
 }
