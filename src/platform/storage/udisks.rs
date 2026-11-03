@@ -345,7 +345,7 @@ impl Model {
     }
 
     fn volumes(&mut self) -> Vec<Volume> {
-        let mut shown: Vec<(OwnedObjectPath, String, Option<PathBuf>)> = self
+        let mut shown: Vec<(OwnedObjectPath, String, Option<PathBuf>, String)> = self
             .objects
             .iter()
             .filter(|(_, interfaces)| self.removable_filesystem(interfaces))
@@ -354,13 +354,16 @@ impl Model {
                     path.clone(),
                     label(&interfaces[BLOCK]),
                     mount_point(&interfaces[FILESYSTEM]),
+                    self.drive_path(&interfaces[BLOCK], 4)
+                        .map(|drive| drive.as_str().to_owned())
+                        .unwrap_or_default(),
                 )
             })
             .collect();
         shown.sort_by(|a, b| a.0.cmp(&b.0));
         let mut volumes: Vec<Volume> = shown
             .into_iter()
-            .map(|(path, label, mount)| {
+            .map(|(path, label, mount, drive)| {
                 let id = self
                     .ids
                     .entry(path)
@@ -369,7 +372,12 @@ impl Model {
                         format!("volume-{}", self.next_id)
                     })
                     .clone();
-                Volume { id, label, mount }
+                Volume {
+                    id,
+                    label,
+                    mount,
+                    drive,
+                }
             })
             .collect();
         let listed: Vec<&String> = volumes.iter().map(|v| &v.id).collect();

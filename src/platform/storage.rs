@@ -7,6 +7,7 @@ pub struct Volume {
     pub id: String,
     pub label: String,
     pub mount: Option<PathBuf>,
+    pub drive: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -33,14 +33,14 @@ The browser keeps a separate optional intent to open an operation's result. Expl
 
 A drive's sidebar row carries a ≡ mark: Start (or a right-click) on it opens a drive popup with **Remove safely**, and while you browse a removable drive the grid's action tiles end with the same action. It follows Nautilus's eject button: one action, no separate Unmount.
 
-Before asking UDisks, Filepad refuses while a job names a path on the drive or the terminal's shell is in it, drops a clipboard staged from it, and leaves the drive for Home if it's being browsed, so its own folder watcher and listing don't keep it busy. Then, on a short-lived thread with the same ten-minute timeout (polkit may ask):
+Each volume carries the UDisks drive it's on, so these checks cover every listed partition of that drive, symlinked paths included. Filepad refuses while any job runs (a queued extract only names its destination once it starts) or while the terminal's shell is on the drive. Once the request is under way it drops a clipboard staged from the drive and leaves the drive for Home if it's being browsed, so its own folder watcher and listing don't keep it busy. Selecting the drive again meanwhile says it's being removed instead of mounting it. The Remove safely tile is decided when a folder's listing is applied, so a drive list that changes while you're inside a folder can't shift the selection onto it. Then, on a short-lived thread with the same ten-minute timeout (polkit may ask):
 
 1. It reads the current state with `GetManagedObjects` and finds the drive behind the volume (through `CryptoBackingDevice` for an unlocked LUKS volume).
 2. It unmounts every mounted filesystem on that drive (`Filesystem.Unmount`), not just the one selected, in object-path order.
 3. It locks every unlocked encrypted partition on it (`Encrypted.Lock`).
 4. It powers the drive off if it `CanPowerOff` (USB sticks), else ejects it if it's `Ejectable` (card readers). A failure here is ignored: everything is already unmounted, so the drive is safe to pull. The Deck's internal SD slot supports neither, so there it's an unmount.
 
-The sidebar row reads "· Removing…" meanwhile, and the top bar then says "USB Games can be removed now", or "Couldn't remove USB Games safely: …" with UDisks's own message, such as "target is busy" when another program still has files open there. A failed unmount stops before locking or powering off.
+Only the first mount point of each filesystem is unmounted, and LVM inside LUKS isn't followed, so such a drive reports UDisks's error rather than being powered off. The popup names any other partitions that go with the drive ("also removes SAVES"). The sidebar row reads "· Removing…" meanwhile, and the top bar then says "USB Games can be removed now", or "Couldn't remove USB Games safely: …" with UDisks's own message, such as "target is busy" when another program still has files open there. A failed unmount stops before locking or powering off.
 
 ## Without UDisks
 
