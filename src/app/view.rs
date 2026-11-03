@@ -67,16 +67,17 @@ impl Filepad {
                 }
                 SidebarRow::Volume(i) => {
                     let volume = &self.storage.volumes()[i];
-                    let detail = volume.mount.as_ref().map_or_else(
-                        || {
-                            if self.storage.is_mounting(&volume.id) {
-                                "Mounting this drive…".to_owned()
-                            } else {
-                                "A mounts and opens this drive".to_owned()
-                            }
-                        },
-                        |path| path.display().to_string(),
-                    );
+                    let detail = if self.storage.is_releasing(&volume.id) {
+                        "Removing safely…".to_owned()
+                    } else if self.storage.is_mounting(&volume.id) {
+                        "Mounting this drive…".to_owned()
+                    } else {
+                        let opens = volume.mount.as_ref().map_or_else(
+                            || "A mounts and opens this drive".to_owned(),
+                            |path| path.display().to_string(),
+                        );
+                        format!("{opens} · Start: Remove safely")
+                    };
                     (volume.label.clone(), detail)
                 }
                 SidebarRow::Select if self.select_mode => (
@@ -169,6 +170,32 @@ impl Filepad {
         }
     }
 
+    fn sidebar_clicks(&mut self, clicked: Option<usize>, menu: Option<usize>, ctx: &egui::Context) {
+        for (i, menu) in [(clicked, false), (menu, true)]
+            .into_iter()
+            .filter_map(|(row, menu)| Some((row?, menu)))
+        {
+            self.notice = None;
+            self.focus = Focus::Sidebar;
+            self.sidebar_sel = i;
+            if menu {
+                self.open_drive_popup(i);
+            } else {
+                self.run_sidebar(i, ctx);
+            }
+        }
+    }
+
+    fn volume_label(&self, volume: &crate::platform::storage::Volume) -> String {
+        if self.storage.is_releasing(&volume.id) {
+            format!("{} · Removing…", volume.label)
+        } else if self.storage.is_mounting(&volume.id) {
+            format!("{} · Mounting…", volume.label)
+        } else {
+            volume.label.clone()
+        }
+    }
+
     fn select_label(&self) -> String {
         if self.select_mode {
             format!("{} selected", self.selected.len())
@@ -195,6 +222,7 @@ impl Filepad {
         let highlighted = |row: usize| self.focus == Focus::Sidebar && self.sidebar_sel == row;
         let first_toggle = self.places.len() + self.storage.volumes().len();
         let mut clicked = None;
+        let mut menu = None;
 
         let selection = (
             self.focus,
@@ -236,12 +264,13 @@ impl Filepad {
                             ui.separator();
                             for (i, volume) in self.storage.volumes().iter().enumerate() {
                                 let index = self.places.len() + i;
-                                let label = if self.storage.is_mounting(&volume.id) {
-                                    format!("{} · Mounting…", volume.label)
-                                } else {
-                                    volume.label.clone()
-                                };
-                                row(index, widgets::sidebar_row(ui, &label, highlighted(index)));
+                                let label = self.volume_label(volume);
+                                let response =
+                                    widgets::sidebar_menu_row(ui, &label, highlighted(index));
+                                if response.secondary_clicked() {
+                                    menu = Some(index);
+                                }
+                                row(index, response);
                             }
                         }
                         let footer = 4.0
@@ -287,12 +316,7 @@ impl Filepad {
                     });
             });
 
-        if let Some(i) = clicked {
-            self.notice = None;
-            self.focus = Focus::Sidebar;
-            self.sidebar_sel = i;
-            self.run_sidebar(i, ui.ctx());
-        }
+        self.sidebar_clicks(clicked, menu, ui.ctx());
     }
 
     pub(super) fn grid(&mut self, ui: &mut Ui) {

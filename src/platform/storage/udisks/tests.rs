@@ -145,6 +145,8 @@ struct State {
     mounts: Vec<OwnedObjectPath>,
     refuse: Option<String>,
     hold: Option<Receiver<()>>,
+    busy: bool,
+    calls: Vec<(String, String)>,
 }
 
 struct Fake {
@@ -220,6 +222,29 @@ async fn serve(connection: Connection, state: Arc<Mutex<State>>) {
                 let objects = state.lock().unwrap().objects.clone();
                 connection.reply(&call.header(), &objects).await.unwrap();
             }
+            "Unmount" | "Lock" | "PowerOff" | "Eject" => {
+                let target = target.unwrap();
+                let busy = {
+                    let mut state = state.lock().unwrap();
+                    let name = target.as_str().trim_start_matches(ROOT).to_owned();
+                    state.calls.push((member.clone(), name));
+                    state.busy && member == "Unmount"
+                };
+                if busy {
+                    let _ = connection
+                        .reply_error(
+                            &call.header(),
+                            "org.freedesktop.UDisks2.Error.DeviceBusy",
+                            &"Error unmounting /dev/sdb1: target is busy",
+                        )
+                        .await;
+                    continue;
+                }
+                if member == "Unmount" {
+                    set_mount_points(&connection, &state, &target, Vec::new()).await;
+                }
+                connection.reply(&call.header(), &()).await.unwrap();
+            }
             "Mount" => {
                 let target = target.unwrap();
                 let (refuse, hold) = {
@@ -235,6 +260,32 @@ async fn serve(connection: Connection, state: Arc<Mutex<State>>) {
             _ => {}
         }
     }
+}
+
+async fn set_mount_points(
+    connection: &Connection,
+    state: &Mutex<State>,
+    target: &OwnedObjectPath,
+    points: Vec<Vec<u8>>,
+) {
+    let changed = HashMap::from([("MountPoints".to_owned(), owned(Variant::from(points)))]);
+    if let Some(interfaces) = state.lock().unwrap().objects.get_mut(target) {
+        interfaces.get_mut(FILESYSTEM).unwrap().extend(
+            changed
+                .iter()
+                .map(|(k, v)| (k.clone(), v.try_clone().unwrap())),
+        );
+    }
+    connection
+        .emit_signal(
+            None::<()>,
+            target,
+            PROPERTIES,
+            "PropertiesChanged",
+            &(FILESYSTEM, changed, Vec::<String>::new()),
+        )
+        .await
+        .unwrap();
 }
 
 async fn mount(
@@ -601,4 +652,181 @@ fn a_crypto_backing_cycle_is_not_followed_forever() {
     );
     let mut storage = storage(&bus);
     until(&mut storage, "the stick", |s, _| labels(s) == ["STICK"]);
+}
+
+fn stoppable(removable: bool, bus: &str, power_off: bool, eject: bool) -> Interfaces {
+    let mut interfaces = drive(removable, bus);
+    let properties = interfaces.get_mut(DRIVE).unwrap();
+    properties.insert("CanPowerOff".to_owned(), owned(Variant::from(power_off)));
+    properties.insert("Ejectable".to_owned(), owned(Variant::from(eject)));
+    interfaces
+}
+
+fn mounted(mut interfaces: Interfaces, point: &str) -> Interfaces {
+    let mut bytes = point.as_bytes().to_vec();
+    bytes.push(0);
+    interfaces
+        .get_mut(FILESYSTEM)
+        .unwrap()
+        .insert("MountPoints".to_owned(), owned(Variant::from(vec![bytes])));
+    interfaces
+}
+
+fn release(storage: &mut Storage, label: &str) -> Result<(), String> {
+    let id = storage
+        .volumes()
+        .iter()
+        .find(|v| v.label == label)
+        .unwrap()
+        .id
+        .clone();
+    assert!(storage.release(&id));
+    assert!(storage.is_releasing(&id));
+    let updates = until(storage, "the release", |_, u| {
+        u.iter().any(|u| u.released.is_some())
+    });
+    assert!(!storage.is_releasing(&id));
+    let (released, result) = updates.into_iter().find_map(|u| u.released).unwrap();
+    assert_eq!(released, label);
+    result
+}
+
+#[test]
+fn remove_safely_unmounts_the_whole_drive_locks_it_and_powers_it_off() {
+    let bus = Bus::new();
+    let fake = Fake::start(
+        &bus,
+        vec![
+            ("drives/usb", stoppable(true, "usb", true, true)),
+            ("drives/other", stoppable(true, "usb", true, false)),
+            (
+                "block_devices/sdb1",
+                mounted(
+                    partition(&Partition {
+                        label: "STICK",
+                        ..Partition::default()
+                    }),
+                    "/run/media/deck/STICK",
+                ),
+            ),
+            (
+                "block_devices/sdb2",
+                partition(&Partition {
+                    label: "SPARE",
+                    ..Partition::default()
+                }),
+            ),
+            (
+                "block_devices/sdb3",
+                partition(&Partition {
+                    label: "LOCKED",
+                    usage: "crypto",
+                    ..Partition::default()
+                }),
+            ),
+            (
+                "block_devices/dm_2d0",
+                mounted(
+                    partition(&Partition {
+                        label: "SECRET",
+                        drive: "",
+                        backing: "block_devices/sdb3",
+                        ..Partition::default()
+                    }),
+                    "/run/media/deck/SECRET",
+                ),
+            ),
+            (
+                "block_devices/sdc1",
+                mounted(
+                    partition(&Partition {
+                        label: "OTHER",
+                        drive: "drives/other",
+                        ..Partition::default()
+                    }),
+                    "/run/media/deck/OTHER",
+                ),
+            ),
+        ],
+    );
+    let mut storage = storage(&bus);
+    until(&mut storage, "the drives", |s, _| s.volumes().len() == 4);
+    assert_eq!(release(&mut storage, "STICK"), Ok(()));
+    let calls = fake.state.lock().unwrap().calls.clone();
+    let call = |member: &str, target: &str| (member.to_owned(), format!("/{target}"));
+    assert_eq!(
+        calls,
+        [
+            call("Unmount", "block_devices/dm_2d0"),
+            call("Unmount", "block_devices/sdb1"),
+            call("Lock", "block_devices/sdb3"),
+            call("PowerOff", "drives/usb"),
+        ]
+    );
+}
+
+#[test]
+fn a_busy_drive_isnt_powered_off_and_says_why() {
+    let bus = Bus::new();
+    let fake = Fake::start(
+        &bus,
+        vec![
+            ("drives/usb", stoppable(true, "usb", true, false)),
+            (
+                "block_devices/sdb1",
+                mounted(
+                    partition(&Partition {
+                        label: "STICK",
+                        ..Partition::default()
+                    }),
+                    "/run/media/deck/STICK",
+                ),
+            ),
+        ],
+    );
+    fake.state.lock().unwrap().busy = true;
+    let mut storage = storage(&bus);
+    until(&mut storage, "the stick", |s, _| s.volumes().len() == 1);
+    assert_eq!(
+        release(&mut storage, "STICK"),
+        Err("Error unmounting /dev/sdb1: target is busy".to_owned())
+    );
+    let calls = fake.state.lock().unwrap().calls.clone();
+    assert_eq!(calls.len(), 1);
+    assert!(storage.volumes()[0].mount.is_some());
+}
+
+#[test]
+fn a_card_reader_ejects_and_an_sd_slot_only_unmounts() {
+    for (drive, expected) in [
+        (stoppable(true, "usb", false, true), Some("Eject")),
+        (stoppable(false, "sdio", false, false), None),
+    ] {
+        let bus = Bus::new();
+        let fake = Fake::start(
+            &bus,
+            vec![
+                ("drives/usb", drive),
+                (
+                    "block_devices/sdb1",
+                    mounted(
+                        partition(&Partition {
+                            label: "CARD",
+                            ..Partition::default()
+                        }),
+                        "/run/media/deck/CARD",
+                    ),
+                ),
+            ],
+        );
+        let mut storage = storage(&bus);
+        until(&mut storage, "the card", |s, _| s.volumes().len() == 1);
+        assert_eq!(release(&mut storage, "CARD"), Ok(()));
+        until(&mut storage, "the unmount", |s, _| {
+            s.volumes()[0].mount.is_none()
+        });
+        let calls = fake.state.lock().unwrap().calls.clone();
+        let stopped: Vec<_> = calls.iter().skip(1).map(|(m, _)| m.as_str()).collect();
+        assert_eq!(stopped, expected.into_iter().collect::<Vec<_>>());
+    }
 }
