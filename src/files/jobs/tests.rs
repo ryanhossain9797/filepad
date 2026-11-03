@@ -2,10 +2,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::{Error, Job, Jobs, guarded};
+use super::{Error, Finished, Job, Jobs, guarded};
 use crate::files::ops::Conflict;
 
 fn finish(jobs: &mut Jobs) -> Vec<Result<String, Error>> {
+    finished(jobs).into_iter().map(|done| done.result).collect()
+}
+
+fn finished(jobs: &mut Jobs) -> Vec<Finished> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let results = jobs.poll();
@@ -92,7 +96,7 @@ fn a_copy_with_rename_picks_a_free_name_and_says_so() {
 fn a_partly_failed_extract_reads_as_before() {
     let failed = |name: &str| Error::Extract {
         name: name.to_owned(),
-        source: crate::files::archive::Error::Encrypted,
+        source: crate::files::archive::Error::Unreadable("Zip", "bad header".to_owned()),
     };
     let some = |more| Error::SomeExtracted {
         done: 2,
@@ -102,12 +106,12 @@ fn a_partly_failed_extract_reads_as_before() {
     };
     assert_eq!(
         some(0).to_string(),
-        "Extracted 2 of 4. Couldn't extract b.zip: password-protected archives aren't supported yet"
+        "Extracted 2 of 4. Couldn't extract b.zip: not a readable Zip archive (bad header)"
     );
     assert!(
         some(1)
             .to_string()
-            .ends_with("supported yet (+1 more failed)")
+            .ends_with("(bad header) (+1 more failed)")
     );
 }
 
@@ -164,7 +168,10 @@ fn a_claimed_path_stays_pending_until_its_job_finishes() {
     assert!(jobs.is_inside_pending(&folder));
     assert!(!jobs.is_pending(&PathBuf::from("/a/other")));
     events_tx
-        .send(super::Event::Finished(Ok(String::new())))
+        .send(super::Event::Finished(Finished {
+            result: Ok(String::new()),
+            locked: Vec::new(),
+        }))
         .unwrap();
     jobs.poll();
     assert!(!jobs.is_pending(&folder));
@@ -227,6 +234,7 @@ fn paste_with_rename_claims_the_free_name_before_writing_it() {
         job.run(
             &mut |path| claimed.push((path.to_path_buf(), path.exists())),
             &mut |_, _| Ok(()),
+            &mut Vec::new(),
         )
         .unwrap();
         let free = tmp.path().join("photo (2).jpg");
@@ -235,4 +243,69 @@ fn paste_with_rename_claims_the_free_name_before_writing_it() {
             fs::remove_file(&free).unwrap();
         }
     }
+}
+
+fn locked_zip(path: &std::path::Path, password: &str) {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default()
+        .with_aes_encryption(zip::AesMode::Aes256, password);
+    zip.start_file("secret.txt", options).unwrap();
+    zip.write_all(b"hidden").unwrap();
+    zip.finish().unwrap();
+}
+
+#[test]
+fn a_locked_archive_comes_back_for_a_password_instead_of_failing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let locked = tmp.path().join("locked.zip");
+    locked_zip(&locked, "hunter2");
+    let open = tmp.path().join("open.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&open).unwrap());
+    zip.start_file("a.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    std::io::Write::write_all(&mut zip, b"alpha").unwrap();
+    zip.finish().unwrap();
+
+    let mut jobs = Jobs::spawn(egui::Context::default());
+    jobs.submit(Job::Extract {
+        archives: vec![locked.clone(), open],
+        into: tmp.path().to_path_buf(),
+        conflict: Conflict::Fail,
+        password: None,
+    });
+    let [done] = finished(&mut jobs).try_into().ok().unwrap();
+    assert!(
+        matches!(&done.result, Ok(text) if text == "Extracted open.zip into open"),
+        "{:?}",
+        done.result
+    );
+    let [asked] = done.locked.as_slice() else {
+        panic!("expected one locked archive");
+    };
+    assert_eq!(asked.archive, locked);
+    assert!(!asked.wrong);
+
+    jobs.submit(Job::Extract {
+        archives: vec![locked.clone()],
+        into: tmp.path().to_path_buf(),
+        conflict: Conflict::Fail,
+        password: Some("nope".to_owned()),
+    });
+    let [done] = finished(&mut jobs).try_into().ok().unwrap();
+    assert!(matches!(&done.result, Ok(text) if text.is_empty()));
+    assert!(done.locked[0].wrong);
+
+    jobs.submit(Job::Extract {
+        archives: vec![locked],
+        into: tmp.path().to_path_buf(),
+        conflict: Conflict::Fail,
+        password: Some("hunter2".to_owned()),
+    });
+    let [done] = finished(&mut jobs).try_into().ok().unwrap();
+    assert!(done.result.is_ok() && done.locked.is_empty());
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("locked/secret.txt")).unwrap(),
+        "hidden"
+    );
 }

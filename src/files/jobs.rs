@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub use self::job::{Error, Job};
+pub use self::job::{Error, Job, Locked};
 use crate::files::ops;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -17,7 +17,12 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 enum Event {
     Claimed(PathBuf),
     Progress { done: u64, total: u64 },
-    Finished(Result<String, Error>),
+    Finished(Finished),
+}
+
+pub struct Finished {
+    pub result: Result<String, Error>,
+    pub locked: Vec<Locked>,
 }
 
 pub struct Status {
@@ -47,6 +52,7 @@ impl Jobs {
             .spawn(move || {
                 for (job, cancel) in jobs {
                     let cancelled = || cancel.load(Ordering::Relaxed);
+                    let mut locked = Vec::new();
                     let result = if cancelled() {
                         Err(job.cancelled())
                     } else {
@@ -56,7 +62,7 @@ impl Jobs {
                                 let _ = events_tx.send(Event::Claimed(path.to_path_buf()));
                                 ctx.request_repaint();
                             };
-                            job.run(claim, &mut |done, total| {
+                            let report = &mut |done: u64, total: u64| {
                                 if cancelled() {
                                     return Err(io::Error::other(ops::Cancelled));
                                 }
@@ -66,14 +72,18 @@ impl Jobs {
                                     ctx.request_repaint();
                                 }
                                 Ok(())
-                            })
+                            };
+                            job.run(claim, report, &mut locked)
                         });
+                        if cancelled() {
+                            locked.clear();
+                        }
                         match result {
                             Err(_) if cancelled() => Err(job.cancelled()),
                             result => result,
                         }
                     };
-                    let _ = events_tx.send(Event::Finished(result));
+                    let _ = events_tx.send(Event::Finished(Finished { result, locked }));
                     ctx.request_repaint();
                 }
             })
@@ -124,7 +134,7 @@ impl Jobs {
         self.pending.len().saturating_sub(1)
     }
 
-    pub fn poll(&mut self) -> Vec<Result<String, Error>> {
+    pub fn poll(&mut self) -> Vec<Finished> {
         let mut finished = Vec::new();
         for event in self.events.try_iter() {
             match event {
@@ -134,12 +144,12 @@ impl Jobs {
                     }
                 }
                 Event::Progress { done, total } => self.progress = Some((done, total)),
-                Event::Finished(result) => {
+                Event::Finished(done) => {
                     if !self.pending.is_empty() {
                         self.pending.remove(0);
                     }
                     self.progress = None;
-                    finished.push(result);
+                    finished.push(done);
                 }
             }
         }

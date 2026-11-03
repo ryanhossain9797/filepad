@@ -244,6 +244,7 @@ impl Filepad {
             archives: staged.items.iter().map(|e| e.path.clone()).collect(),
             into: self.cwd.clone(),
             conflict,
+            password: None,
         });
         self.unstage();
         self.focus = Focus::Grid;

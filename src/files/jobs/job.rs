@@ -52,6 +52,13 @@ fn more_failed(more: usize) -> String {
     }
 }
 
+pub struct Locked {
+    pub archive: PathBuf,
+    pub into: PathBuf,
+    pub conflict: Conflict,
+    pub wrong: bool,
+}
+
 pub enum Job {
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
@@ -67,6 +74,7 @@ pub enum Job {
         archives: Vec<PathBuf>,
         into: PathBuf,
         conflict: Conflict,
+        password: Option<String>,
     },
     Compress {
         items: Vec<PathBuf>,
@@ -137,8 +145,9 @@ impl Job {
         &self,
         claim: &mut dyn FnMut(&Path),
         report: &mut dyn FnMut(u64, u64) -> io::Result<()>,
+        locked: &mut Vec<Locked>,
     ) -> Result<String, Error> {
-        let result = self.work(claim, report);
+        let result = self.work(claim, report, locked);
         let Some(folder) = self.writes_into() else {
             return result;
         };
@@ -166,6 +175,7 @@ impl Job {
         &self,
         claim: &mut dyn FnMut(&Path),
         report: &mut dyn FnMut(u64, u64) -> io::Result<()>,
+        locked: &mut Vec<Locked>,
     ) -> Result<String, Error> {
         let subject = self.subject();
         match self {
@@ -240,7 +250,16 @@ impl Job {
                 archives,
                 into,
                 conflict,
-            } => extract_all(archives, into, *conflict, claim, report),
+                password,
+            } => {
+                let password = password.as_deref();
+                let to = Target {
+                    into,
+                    conflict: *conflict,
+                    password,
+                };
+                extract_all(archives, &to, claim, report, locked)
+            }
             Job::Compress { items, to } => {
                 let total = items.iter().map(|i| ops::size_of(i).unwrap_or(0)).sum();
                 let mut done = 0;
@@ -261,25 +280,44 @@ impl Job {
     }
 }
 
+struct Target<'a> {
+    into: &'a Path,
+    conflict: Conflict,
+    password: Option<&'a str>,
+}
+
 fn extract_all(
     archives: &[PathBuf],
-    into: &Path,
-    conflict: Conflict,
+    to: &Target<'_>,
     claim: &mut dyn FnMut(&Path),
     report: &mut dyn FnMut(u64, u64) -> io::Result<()>,
+    locked: &mut Vec<Locked>,
 ) -> Result<String, Error> {
-    let total = archives.iter().map(|a| archive::size_of(a)).sum();
+    let total = archives
+        .iter()
+        .map(|a| archive::size_of(a, to.password))
+        .sum();
     let mut done = 0;
-    let (mut extracted, mut skipped_links, mut failures) = (Vec::new(), 0, Vec::new());
+    let (mut extracted, mut failures) = (Vec::new(), Vec::new());
+    let (mut links, mut special) = (0, 0);
     for path in archives {
-        let result = archive::extract(path, into, conflict, claim, &mut |n| {
+        let result = archive::extract(path, to.into, to.conflict, to.password, claim, &mut |n| {
             done += n;
             report(done, total)
         });
         match result {
             Ok(out) => {
-                skipped_links += out.skipped_links;
+                links += out.skipped_links;
+                special += out.skipped_special;
                 extracted.push((path, out.folder));
+            }
+            Err(source @ (archive::Error::NeedsPassword | archive::Error::WrongPassword)) => {
+                locked.push(Locked {
+                    archive: path.clone(),
+                    into: to.into.to_path_buf(),
+                    conflict: to.conflict,
+                    wrong: matches!(source, archive::Error::WrongPassword),
+                });
             }
             Err(source) => failures.push(Error::Extract {
                 name: name(path),
@@ -288,16 +326,18 @@ fn extract_all(
         }
     }
 
-    let skipped = match skipped_links {
+    let skipped = match links {
         0 => String::new(),
         1 => " (skipped 1 link)".to_owned(),
         n => format!(" (skipped {n} links)"),
-    };
+    } + &ops::skipped_note(special);
+    let attempted = extracted.len() + failures.len();
     let mut failures = failures.into_iter();
     let Some(first) = failures.next() else {
         return Ok(match extracted.as_slice() {
+            [] => String::new(),
             [(path, folder)] => format!("Extracted {} into {}{skipped}", name(path), name(folder)),
-            _ => format!("Extracted {} archives{skipped}", archives.len()),
+            many => format!("Extracted {} archives{skipped}", many.len()),
         });
     };
     if extracted.is_empty() && failures.len() == 0 {
@@ -305,7 +345,7 @@ fn extract_all(
     }
     Err(Error::SomeExtracted {
         done: extracted.len(),
-        total: archives.len(),
+        total: attempted,
         first: Box::new(first),
         more: failures.len(),
     })

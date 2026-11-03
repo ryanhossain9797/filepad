@@ -50,6 +50,8 @@ pub enum Icon {
     Keyboard,
     Library,
     MakeExecutable,
+    Reveal,
+    Conceal,
 }
 
 pub(super) fn paint_checkbox(
