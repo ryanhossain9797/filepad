@@ -34,10 +34,25 @@ pub(in crate::ui::widgets) fn paint_icon(
         Icon::MakeExecutable => paint_prompt(painter, rect, color),
         Icon::Reveal => paint_eye(painter, rect, color, false),
         Icon::Conceal => paint_eye(painter, rect, color, true),
+        Icon::Eject => paint_eject(painter, rect, color),
         Icon::Pause | Icon::Volume | Icon::Audio | Icon::Tracks | Icon::Fullscreen | Icon::Hide => {
             super::player::paint_icon(painter, rect, icon);
         }
     }
+}
+
+fn paint_eject(painter: &Painter, rect: Rect, color: Color32) {
+    let at = |x: f32, y: f32| rect.lerp_inside(vec2(x, y));
+    painter.add(egui::Shape::convex_polygon(
+        vec![at(0.5, 0.18), at(0.86, 0.58), at(0.14, 0.58)],
+        color,
+        Stroke::NONE,
+    ));
+    painter.rect_filled(
+        Rect::from_min_max(at(0.14, 0.7), at(0.86, 0.82)),
+        CornerRadius::same(1),
+        color,
+    );
 }
 
 fn paint_eye(painter: &Painter, rect: Rect, color: Color32, struck: bool) {

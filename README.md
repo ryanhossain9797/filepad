@@ -12,7 +12,7 @@ A file browser you drive with a game controller, made for the Steam Deck's Gamin
 - **Text editor** for config files and notes, with safe saves that never leave a file half-written.
 - **Media player** for video and audio, with seeking, volume, audio and subtitle selection, a fullscreen toggle, and playback sleep inhibition. See [player controls](docs/player.md).
 - **Built-in terminal** that follows the folder you're browsing.
-- **USB drives and SD cards** in the sidebar, updated when connected or removed. Select a drive to mount it if needed and browse its files.
+- **USB drives and SD cards** in the sidebar, updated when connected or removed. Select a drive to mount it if needed and browse its files, and press Start on it (or use the tile inside it) to remove it safely.
 - **Folder actions in their own grid rows:** Back, New file, New folder, Terminal and Paste stay above the files and folders.
 - **Icons by file type**, hidden files on or off, and the setting remembered.
 - **Zoom from 50% to 200%**, remembered for each display, with native-resolution fullscreen rendering in Gaming Mode.

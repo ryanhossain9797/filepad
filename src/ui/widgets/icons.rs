@@ -18,6 +18,7 @@ pub enum ActionIcon {
     Terminal,
     Paste,
     Extract,
+    Eject,
 }
 
 #[derive(Clone, Copy)]
@@ -52,6 +53,7 @@ pub enum Icon {
     MakeExecutable,
     Reveal,
     Conceal,
+    Eject,
 }
 
 pub(super) fn paint_checkbox(

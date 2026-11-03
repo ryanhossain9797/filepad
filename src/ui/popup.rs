@@ -1,4 +1,5 @@
 mod choice;
+mod drive;
 mod item;
 mod zoom;
 
@@ -8,6 +9,7 @@ use crate::files::entries::{self, Entry};
 use crate::ui::widgets::{self, Highlight, Icon, Marquee, OPTION_TILE};
 
 pub use self::choice::{StageAction, StagePopup};
+pub use self::drive::DrivePopup;
 pub use self::item::{Applies, FileActions, ItemAction, ItemPopup};
 pub use self::zoom::ZoomPopup;
 

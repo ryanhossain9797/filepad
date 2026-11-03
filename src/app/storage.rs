@@ -1,5 +1,9 @@
-use super::Filepad;
+use egui::Ui;
+
 use super::view::SidebarRow;
+use super::{Filepad, Overlay, Screen};
+use crate::platform::storage::Volume;
+use crate::ui::popup::{DrivePopup, Outcome};
 
 impl Filepad {
     pub(super) fn open_volume(&mut self, index: usize) {
@@ -11,6 +15,100 @@ impl Filepad {
         self.volume_open = self.storage.mount(volume.id.clone());
         if self.volume_open.is_some() {
             self.notice = None;
+        } else {
+            self.show_error("The disk service is unavailable");
+        }
+    }
+
+    pub(super) fn current_volume(&self) -> Option<&Volume> {
+        self.storage.volumes().iter().find(|volume| {
+            volume.mount.as_ref().is_some_and(|mount| {
+                self.cwd.starts_with(mount) || self.resolved_cwd.starts_with(mount)
+            })
+        })
+    }
+
+    pub(super) fn open_drive_popup(&mut self, row: usize) {
+        if let SidebarRow::Volume(index) = self.sidebar_row(row) {
+            let id = self.storage.volumes()[index].id.clone();
+            self.show_overlay(Overlay::Drive(DrivePopup::new(id)));
+        }
+    }
+
+    pub(super) fn drive_popup(&mut self, ui: &Ui) {
+        let Screen::Browser(Overlay::Drive(popup)) = &mut self.screen else {
+            return;
+        };
+        let Some(volume) = self.storage.volumes().iter().find(|v| v.id == popup.id) else {
+            self.close_overlay();
+            return;
+        };
+        let detail = if self.storage.is_releasing(&volume.id) {
+            "Removing safely…".to_owned()
+        } else {
+            volume.mount.as_ref().map_or_else(
+                || "Not mounted".to_owned(),
+                |path| path.display().to_string(),
+            )
+        };
+        let outcome = popup.show(ui.ctx(), &volume.label, &detail);
+        self.on_drive_popup(outcome);
+    }
+
+    pub(super) fn on_drive_popup(&mut self, outcome: Outcome<()>) {
+        match outcome {
+            Outcome::Stay => {}
+            Outcome::Close => self.close_overlay(),
+            Outcome::Run(()) => {
+                if let Overlay::Drive(popup) = self.take_overlay() {
+                    self.remove_safely(&popup.id);
+                }
+            }
+        }
+    }
+
+    pub(super) fn remove_safely(&mut self, id: &str) {
+        let Some(volume) = self.storage.volumes().iter().find(|v| v.id == id).cloned() else {
+            return;
+        };
+        let label = &volume.label;
+        if self.storage.is_releasing(id) {
+            self.show_info(format!("Already removing {label}…"));
+            return;
+        }
+        if let Some(mount) = &volume.mount {
+            if self.jobs.is_pending(mount) {
+                self.show_error(format!(
+                    "Wait for the current job to finish before removing {label}"
+                ));
+                return;
+            }
+            if self
+                .terminal
+                .cwd()
+                .is_some_and(|dir| dir.starts_with(mount))
+            {
+                self.show_error(format!(
+                    "The terminal is in {label}: change its folder or exit it first"
+                ));
+                return;
+            }
+            if self
+                .staged
+                .as_ref()
+                .is_some_and(|staged| staged.from_dir.starts_with(mount))
+            {
+                self.unstage();
+            }
+            if self
+                .current_volume()
+                .is_some_and(|current| current.id == id)
+            {
+                self.open(self.places[1].path.clone(), None);
+            }
+        }
+        if self.storage.release(id) {
+            self.show_info(format!("Removing {label} safely…"));
         } else {
             self.show_error("The disk service is unavailable");
         }
@@ -50,18 +148,20 @@ impl Filepad {
             {
                 self.volume_open = None;
             }
-            if update.removed.iter().any(|path| {
-                self.cwd.starts_with(path)
-                    || self.resolved_cwd.starts_with(path)
-                    || self
-                        .listing
-                        .as_ref()
-                        .is_some_and(|listing| listing.dir.starts_with(path))
+            if update.removed.iter().any(|path| match &self.listing {
+                Some(listing) if listing.keep.is_none() => listing.dir.starts_with(path),
+                _ => self.cwd.starts_with(path) || self.resolved_cwd.starts_with(path),
             }) {
                 let pending = self.volume_open.take();
                 self.open(self.places[1].path.clone(), None);
                 self.volume_open = pending;
                 self.show_error("The drive was removed or unmounted; returned to Home");
+            }
+            if let Some((label, result)) = update.released {
+                match result {
+                    Ok(()) => self.show_info(format!("{label} can be removed now")),
+                    Err(why) => self.show_error(format!("Couldn't remove {label} safely: {why}")),
+                }
             }
             if let Some(problem) = update.problem {
                 self.show_error(problem);

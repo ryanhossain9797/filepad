@@ -20,6 +20,27 @@ pub(in crate::ui::widgets) fn paint_action(
         }
         ActionIcon::Terminal => paint_terminal_window(painter, rect, &fade),
         ActionIcon::Paste => paint_clipboard_board(painter, rect, &fade),
+        ActionIcon::Eject => {
+            paint_drive(painter, rect, &fade);
+            paint_badge(painter, rect, &fade, |painter, c, r, white| {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        pos2(c.x, c.y - r * 0.55),
+                        pos2(c.x + r * 0.5, c.y + r * 0.05),
+                        pos2(c.x - r * 0.5, c.y + r * 0.05),
+                    ],
+                    white,
+                    Stroke::NONE,
+                ));
+                painter.line_segment(
+                    [
+                        pos2(c.x - r * 0.5, c.y + r * 0.4),
+                        pos2(c.x + r * 0.5, c.y + r * 0.4),
+                    ],
+                    Stroke::new(2.5, white),
+                );
+            });
+        }
         ActionIcon::Extract => {
             paint_file(painter, rect, FileType::Archive, &fade);
             paint_badge(painter, rect, &fade, |painter, c, r, white| {
@@ -36,6 +57,28 @@ pub(in crate::ui::widgets) fn paint_action(
             });
         }
     }
+}
+
+fn paint_drive(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32) {
+    let body = Rect::from_center_size(
+        rect.center() - vec2(0.0, rect.height() * 0.05),
+        vec2(rect.width() * 0.5, rect.height() * 0.8),
+    );
+    painter.rect_filled(
+        body,
+        CornerRadius::same(5),
+        fade(Color32::from_rgb(0x5A, 0x63, 0x70)),
+    );
+    let plug = Rect::from_center_size(
+        pos2(body.center().x, body.top() + body.height() * 0.14),
+        vec2(body.width() * 0.55, body.height() * 0.16),
+    );
+    painter.rect_filled(plug, CornerRadius::same(2), fade(Color32::from_gray(0xC8)));
+    painter.circle_filled(
+        pos2(body.center().x, body.bottom() - body.height() * 0.18),
+        3.0,
+        fade(Color32::from_rgb(0x7B, 0xE0, 0x8C)),
+    );
 }
 
 fn paint_badge(

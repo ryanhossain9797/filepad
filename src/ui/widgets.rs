@@ -265,6 +265,15 @@ pub fn stack(ui: &mut Ui) {
 }
 
 pub fn sidebar_row(ui: &mut Ui, label: &str, highlighted: bool) -> egui::Response {
+    sidebar_entry(ui, label, highlighted, false)
+}
+
+pub fn sidebar_menu_row(ui: &mut Ui, label: &str, highlighted: bool) -> egui::Response {
+    sidebar_entry(ui, label, highlighted, true)
+}
+
+fn sidebar_entry(ui: &mut Ui, label: &str, highlighted: bool, menu: bool) -> egui::Response {
+    const MENU: f32 = 14.0;
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), SIDEBAR_ROW_HEIGHT),
         Sense::click(),
@@ -278,7 +287,18 @@ pub fn sidebar_row(ui: &mut Ui, label: &str, highlighted: bool) -> egui::Respons
     } else {
         visuals.text_color()
     };
-    ui.painter().text(
+    let mut text_clip = rect;
+    if menu {
+        let right = rect.right() - 12.0;
+        text_clip.max.x = right - MENU - 6.0;
+        let stroke = Stroke::new(2.0, text_color.gamma_multiply(0.7));
+        for dy in [-5.0, 0.0, 5.0] {
+            let y = rect.center().y + dy;
+            ui.painter()
+                .line_segment([pos2(right - MENU, y), pos2(right, y)], stroke);
+        }
+    }
+    ui.painter().with_clip_rect(text_clip).text(
         pos2(rect.left() + 14.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
