@@ -21,8 +21,9 @@ pub(super) fn size(archive: &Path, password: Option<&str>) -> u64 {
 
 fn failure(err: sevenz_rust2::Error, password: Option<&str>) -> Error {
     match err {
-        sevenz_rust2::Error::PasswordRequired => Error::NeedsPassword,
-        sevenz_rust2::Error::MaybeBadPassword(_)
+        sevenz_rust2::Error::PasswordRequired if password.is_none() => Error::NeedsPassword,
+        sevenz_rust2::Error::PasswordRequired
+        | sevenz_rust2::Error::MaybeBadPassword(_)
         | sevenz_rust2::Error::ChecksumVerificationFailed
             if password.is_some() =>
         {
@@ -37,13 +38,8 @@ pub(super) fn extract(
     password: Option<&str>,
     sink: &mut Sink<'_>,
 ) -> Result<(), Error> {
-    let mut reader = ArchiveReader::new(File::open(archive)?, password_of(password)).map_err(
-        |err| match err {
-            sevenz_rust2::Error::PasswordRequired => Error::NeedsPassword,
-            _ if password.is_some() => Error::WrongPassword,
-            err => Error::Unreadable("7z", err.to_string()),
-        },
-    )?;
+    let mut reader = ArchiveReader::new(File::open(archive)?, password_of(password))
+        .map_err(|err| failure(err, password))?;
     let mut stopped = None;
     let walked = reader.for_each_entries(|entry, data| {
         let step = (|| {

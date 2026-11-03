@@ -79,7 +79,11 @@ impl Filepad {
                 self.open(self.cwd.clone(), Some(&player.path));
                 self.notice = self.notice.take().or(notice);
             }
-            EmbeddedApp::Name(_) => {}
+            EmbeddedApp::Name(_) => {
+                self.egui_ctx.data_mut(|data| {
+                    data.remove::<egui::text_edit::TextEditState>(name_field_id());
+                });
+            }
         }
     }
 
