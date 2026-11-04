@@ -4,7 +4,6 @@ use egui::Ui;
 
 use super::{Filepad, Focus, Overlay, Screen};
 use crate::embedded::EmbeddedApp;
-use crate::files::entries::Kind;
 use crate::input::Input;
 
 impl Filepad {
@@ -113,17 +112,7 @@ impl Filepad {
             (Focus::Grid, Input::Up | Input::Down) => {
                 self.select(self.layout().vertical(self.grid_sel, input == Input::Down));
             }
-            (Focus::Grid, Input::Confirm) => {
-                if !self.select_mode
-                    && self
-                        .entry_at(self.grid_sel)
-                        .is_some_and(|entry| entry.kind == Kind::File)
-                {
-                    self.open_popup();
-                } else {
-                    self.activate(self.grid_sel, ui.ctx());
-                }
-            }
+            (Focus::Grid, Input::Confirm) => self.activate(self.grid_sel, ui.ctx()),
 
             _ => {}
         }

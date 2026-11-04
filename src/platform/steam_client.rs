@@ -88,10 +88,11 @@ impl Steam {
         File::create(sentinel).map_err(|source| AddError::Sentinel { source })?;
         let mut command = self.command(&url(file));
         for (name, value) in super::child_env() {
-            match value {
-                Some(value) => command.env(name, value),
-                None => command.env_remove(name),
-            };
+            if value.is_empty() {
+                command.env_remove(name);
+            } else {
+                command.env(name, value);
+            }
         }
         let mut child = command
             .stdin(Stdio::null())
