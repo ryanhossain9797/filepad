@@ -186,6 +186,32 @@ impl Filepad {
         }
     }
 
+    fn grid_clicks(
+        &mut self,
+        [clicked, double_clicked, right_clicked]: [Option<usize>; 3],
+        ctx: &egui::Context,
+    ) {
+        if let Some(i) = clicked.or(double_clicked).or(right_clicked) {
+            self.notice = None;
+            self.focus = Focus::Grid;
+            self.select(i);
+        }
+        if self.select_mode {
+            if let Some(i) = clicked.or(double_clicked) {
+                self.activate(i, ctx);
+            }
+        } else if let Some(i) = clicked
+            && self
+                .entry_at(i)
+                .is_none_or(|entry| entry.kind != Kind::File)
+        {
+            self.activate(i, ctx);
+        }
+        if right_clicked.is_some() {
+            self.open_popup();
+        }
+    }
+
     fn volume_label(&self, volume: &crate::platform::storage::Volume) -> String {
         if self.storage.is_releasing(&volume.id) {
             format!("{} · Removing…", volume.label)
@@ -407,21 +433,7 @@ impl Filepad {
                     ui.ctx().request_repaint();
                 }
 
-                if let Some(i) = clicked.or(double_clicked).or(right_clicked) {
-                    self.notice = None;
-                    self.focus = Focus::Grid;
-                    self.select(i);
-                }
-                if self.select_mode {
-                    if let Some(i) = clicked.or(double_clicked) {
-                        self.activate(i, ui.ctx());
-                    }
-                } else if let Some(i) = clicked {
-                    self.activate(i, ui.ctx());
-                }
-                if right_clicked.is_some() {
-                    self.open_popup();
-                }
+                self.grid_clicks([clicked, double_clicked, right_clicked], ui.ctx());
             });
     }
 }

@@ -10,8 +10,7 @@ pub use self::pads::PadFilter;
 
 pub fn preload_without_overlay() -> Option<EnvChange> {
     let preload = env::var("LD_PRELOAD").ok()?;
-    let kept = without_overlay(&preload)?;
-    Some(("LD_PRELOAD", (!kept.is_empty()).then_some(kept)))
+    Some(("LD_PRELOAD", without_overlay(&preload)?))
 }
 
 fn without_overlay(preload: &str) -> Option<String> {

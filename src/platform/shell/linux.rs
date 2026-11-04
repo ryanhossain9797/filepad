@@ -7,12 +7,9 @@ use crate::platform::EnvChange;
 
 pub fn command(changes: &[EnvChange]) -> Command {
     Command {
-        program: "env".to_owned(),
-        args: env_args(changes, shell()),
-        env: changes
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), value.clone().unwrap_or_default()))
-            .collect(),
+        program: shell(),
+        args: Vec::new(),
+        env: environment(changes),
     }
 }
 
@@ -37,20 +34,14 @@ pub fn cd_keys(dir: &Path) -> Vec<u8> {
     keys
 }
 
-fn env_args(changes: &[EnvChange], shell: String) -> Vec<String> {
-    let terminal = [
-        ("TERM", Some("xterm-256color".to_owned())),
-        ("COLORTERM", Some("truecolor".to_owned())),
-    ];
-    let mut removed = Vec::new();
-    let mut set = Vec::new();
-    for (name, value) in changes.iter().cloned().chain(terminal) {
-        match value {
-            Some(value) => set.push(format!("{name}={value}")),
-            None => removed.extend(["-u".to_owned(), name.to_owned()]),
-        }
-    }
-    removed.into_iter().chain(set).chain([shell]).collect()
+fn environment(changes: &[EnvChange]) -> Vec<(String, String)> {
+    let terminal = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
+    changes
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .chain(terminal)
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
 }
 
 fn shell() -> String {

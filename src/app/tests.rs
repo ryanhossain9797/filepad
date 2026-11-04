@@ -35,6 +35,7 @@ impl Pad {
         let mut harness = Harness::builder().with_size(size).build_eframe(move |cc| {
             Filepad::with(cc, Gamepads::from_channel(events), dir, settings, false)
         });
+        harness.state_mut().clipboard = crate::platform::clipboard::Clipboard::local();
         harness.run_steps(3);
         let mut pad = Self {
             harness,
