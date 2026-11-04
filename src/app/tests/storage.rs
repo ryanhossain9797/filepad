@@ -7,6 +7,7 @@ fn volume(id: &str, label: &str, mount: Option<PathBuf>) -> Volume {
         id: id.into(),
         label: label.into(),
         mount,
+        drive: id.into(),
     }
 }
 
@@ -533,4 +534,218 @@ fn a_drive_pulled_while_opening_it_returns_home_instead_of_landing_inside() {
     pad.harness.run_steps(3);
     pad.settle();
     assert_eq!(pad.app().cwd, pad.home.path());
+}
+
+fn has_remove_tile(pad: &Pad) -> bool {
+    let app = pad.app();
+    (0..app.tile_count()).any(|i| {
+        matches!(
+            app.tile(i),
+            Some(crate::app::actions::Tile::Action(
+                crate::app::actions::Action::RemoveDrive
+            ))
+        )
+    })
+}
+
+#[test]
+fn start_on_a_drive_removes_it_safely_after_leaving_it() {
+    let mut pad = Pad::new(folders);
+    let (storage, _, releases, events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let mount = pad.path("alpha");
+    update(&mut pad, vec![volume("usb", "USB Games", Some(mount))]);
+    assert!(!has_remove_tile(&pad));
+    pad.press(Left);
+    for _ in 0..pad.app().places.len() {
+        pad.press(Down);
+    }
+    pad.press(A);
+    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    assert_eq!(pad.selected_name(), "note.txt");
+    assert!(has_remove_tile(&pad));
+
+    pad.presses(&[Left, Start]);
+    assert!(matches!(
+        pad.app().screen,
+        Screen::Browser(Overlay::Drive(_))
+    ));
+    pad.press(A);
+    assert_eq!(releases.try_recv().unwrap(), "usb");
+    assert_eq!(pad.app().cwd, pad.home.path());
+    assert!(pad.app().storage.is_releasing("usb"));
+    assert!(
+        pad.harness
+            .query_by_label("USB Games · Removing…")
+            .is_some()
+    );
+
+    update(&mut pad, vec![volume("usb", "USB Games", None)]);
+    assert_eq!(pad.app().cwd, pad.home.path());
+    assert!(
+        pad.notice()
+            .is_none_or(|notice| !notice.contains("removed or unmounted"))
+    );
+    events.send(Event::Released("usb".into(), Ok(()))).unwrap();
+    pad.harness.run_steps(3);
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("USB Games can be removed now")
+    );
+    assert!(!pad.app().storage.is_releasing("usb"));
+}
+
+#[test]
+fn the_grid_tile_removes_the_drive_being_browsed_and_failures_are_shown() {
+    let mut pad = Pad::new(folders);
+    let (storage, _, releases, events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let mount = pad.path("alpha");
+    update(&mut pad, vec![volume("usb", "USB Games", Some(mount))]);
+    pad.harness.state_mut().open_volume(0);
+    pad.settle();
+    let tile = (0..pad.app().tile_count())
+        .find(|&i| {
+            matches!(
+                pad.app().tile(i),
+                Some(crate::app::actions::Tile::Action(
+                    crate::app::actions::Action::RemoveDrive
+                ))
+            )
+        })
+        .unwrap();
+    pad.harness.state_mut().select(tile);
+    pad.press(A);
+    assert_eq!(releases.try_recv().unwrap(), "usb");
+    events
+        .send(Event::Released("usb".into(), Err("target is busy".into())))
+        .unwrap();
+    pad.harness.run_steps(3);
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Couldn't remove USB Games safely: target is busy")
+    );
+}
+
+#[test]
+fn no_drive_is_removed_while_any_job_runs() {
+    let mut pad = Pad::new(folders);
+    let (storage, _, releases, _events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let mount = pad.path("alpha");
+    update(
+        &mut pad,
+        vec![volume("usb", "USB Games", Some(mount.clone()))],
+    );
+    let mut jobs = crate::files::jobs::Jobs::without_worker();
+    jobs.submit(crate::files::jobs::Job::Delete(vec![pad.path("beta")]));
+    pad.harness.state_mut().jobs = jobs;
+    pad.harness.state_mut().remove_safely("usb");
+    assert!(releases.try_recv().is_err());
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Wait for the current job to finish before removing USB Games")
+    );
+}
+
+#[test]
+fn a_drive_listed_while_inside_it_doesnt_shift_the_selection() {
+    let mut pad = Pad::new(folders);
+    let (storage, _, _, _events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let alpha = pad.path("alpha");
+    pad.harness.state_mut().open(alpha.clone(), None);
+    pad.settle();
+    assert_eq!(pad.selected_name(), "note.txt");
+    update(&mut pad, vec![volume("usb", "USB Games", Some(alpha))]);
+    assert_eq!(pad.selected_name(), "note.txt");
+    assert!(!has_remove_tile(&pad));
+    pad.harness.state_mut().reload();
+    pad.settle();
+    assert_eq!(pad.selected_name(), "note.txt");
+    assert!(has_remove_tile(&pad));
+}
+
+#[test]
+fn removing_a_drive_leaves_any_of_its_partitions_and_waits_to_reopen() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, releases, _events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let mut first = volume("p1", "GAMES", Some(pad.path("alpha")));
+    let mut second = volume("p2", "SAVES", Some(pad.path("beta")));
+    first.drive = "stick".into();
+    second.drive = "stick".into();
+    update(&mut pad, vec![first, second]);
+    let beta = pad.path("beta");
+    pad.harness.state_mut().open(beta, None);
+    pad.settle();
+    pad.harness.state_mut().remove_safely("p1");
+    assert_eq!(releases.try_recv().unwrap(), "p1");
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.home.path());
+    pad.harness.state_mut().open_volume(0);
+    assert!(requests.try_recv().is_err());
+    assert_eq!(pad.notice().as_deref(), Some("Removing GAMES…"));
+}
+
+#[test]
+fn leaving_a_drive_to_remove_it_isnt_reported_as_it_vanishing() {
+    let mut pad = Pad::new(folders);
+    let (storage, _, releases, _events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let mount = pad.path("alpha");
+    update(&mut pad, vec![volume("usb", "USB Games", Some(mount))]);
+    pad.harness.state_mut().open_volume(0);
+    pad.settle();
+    let app = pad.harness.state_mut();
+    app.remove_safely("usb");
+    assert!(app.listing.is_some());
+    app.storage
+        .inject(Event::Changed(vec![volume("usb", "USB Games", None)]));
+    app.poll_storage();
+    assert_eq!(releases.try_recv().unwrap(), "usb");
+    assert_eq!(pad.notice().as_deref(), Some("Removing USB Games safely…"));
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.home.path());
+}
+
+#[test]
+fn a_drive_still_mounting_isnt_removed_and_still_opens() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, releases, events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    update(&mut pad, vec![volume("sd", "SD Card", None)]);
+    pad.harness.state_mut().open_volume(0);
+    let request = requests.try_recv().unwrap();
+    pad.harness.state_mut().remove_safely("sd");
+    assert!(releases.try_recv().is_err());
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Wait for SD Card to finish mounting before removing it")
+    );
+    events
+        .send(Event::Mounted(request, Ok(pad.path("alpha"))))
+        .unwrap();
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.path("alpha"));
+}
+
+#[test]
+fn a_partition_still_mounting_is_named_with_the_drive_being_removed() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, releases, _events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let mut first = volume("p1", "GAMES", Some(pad.path("alpha")));
+    let mut second = volume("p2", "SAVES", None);
+    first.drive = "stick".into();
+    second.drive = "stick".into();
+    update(&mut pad, vec![first, second]);
+    pad.harness.state_mut().open_volume(1);
+    requests.try_recv().unwrap();
+    pad.harness.state_mut().remove_safely("p1");
+    assert!(releases.try_recv().is_err());
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Wait for SAVES to finish mounting before removing GAMES")
+    );
 }

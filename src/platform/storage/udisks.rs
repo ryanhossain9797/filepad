@@ -19,6 +19,7 @@ const BLOCK: &str = "org.freedesktop.UDisks2.Block";
 const FILESYSTEM: &str = "org.freedesktop.UDisks2.Filesystem";
 const DRIVE: &str = "org.freedesktop.UDisks2.Drive";
 const LOOP: &str = "org.freedesktop.UDisks2.Loop";
+const ENCRYPTED: &str = "org.freedesktop.UDisks2.Encrypted";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const MOUNT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -108,6 +109,71 @@ impl Client {
             .ok()
             .map(drop)
     }
+
+    pub(super) fn release(&self, id: String) -> Option<()> {
+        let path = self
+            .paths
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)?
+            .clone();
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()?;
+        let wake = self.wake.clone();
+        thread::Builder::new()
+            .name("udisks-release".into())
+            .spawn(move || {
+                let result = zbus::block_on(release(&connection, &path));
+                wake.send(Event::Released(id, result));
+            })
+            .ok()
+            .map(drop)
+    }
+}
+
+struct Release {
+    unmount: Vec<OwnedObjectPath>,
+    lock: Vec<OwnedObjectPath>,
+    stop: Option<(OwnedObjectPath, &'static str)>,
+}
+
+async fn call(
+    connection: &Connection,
+    path: &OwnedObjectPath,
+    interface: &str,
+    method: &str,
+) -> Result<(), String> {
+    let options: HashMap<&str, Variant<'_>> = HashMap::new();
+    connection
+        .call_method(Some(BUS), path, Some(interface), method, &(options,))
+        .await
+        .map(drop)
+        .map_err(|why| explain(&why))
+}
+
+async fn release(connection: &Connection, block: &OwnedObjectPath) -> Result<(), String> {
+    let mut model = Model::default();
+    model.sync(
+        managed_objects(connection)
+            .await
+            .map_err(|why| explain(&why))?,
+    );
+    let plan = model
+        .release(block)
+        .ok_or_else(|| "The drive is no longer connected".to_owned())?;
+    for filesystem in &plan.unmount {
+        call(connection, filesystem, FILESYSTEM, "Unmount").await?;
+    }
+    for encrypted in &plan.lock {
+        call(connection, encrypted, ENCRYPTED, "Lock").await?;
+    }
+    if let Some((drive, method)) = &plan.stop {
+        let _ = call(connection, drive, DRIVE, method).await;
+    }
+    Ok(())
 }
 
 async fn mount(connection: &Connection, path: &OwnedObjectPath) -> zbus::Result<PathBuf> {
@@ -279,22 +345,23 @@ impl Model {
     }
 
     fn volumes(&mut self) -> Vec<Volume> {
-        let mut shown: Vec<(OwnedObjectPath, String, Option<PathBuf>)> = self
+        let mut shown: Vec<(OwnedObjectPath, String, Option<PathBuf>, String)> = self
             .objects
             .iter()
             .filter(|(_, interfaces)| self.removable_filesystem(interfaces))
-            .map(|(path, interfaces)| {
-                (
+            .filter_map(|(path, interfaces)| {
+                Some((
                     path.clone(),
                     label(&interfaces[BLOCK]),
                     mount_point(&interfaces[FILESYSTEM]),
-                )
+                    self.drive_path(&interfaces[BLOCK], 4)?.as_str().to_owned(),
+                ))
             })
             .collect();
         shown.sort_by(|a, b| a.0.cmp(&b.0));
         let mut volumes: Vec<Volume> = shown
             .into_iter()
-            .map(|(path, label, mount)| {
+            .map(|(path, label, mount, drive)| {
                 let id = self
                     .ids
                     .entry(path)
@@ -303,7 +370,12 @@ impl Model {
                         format!("volume-{}", self.next_id)
                     })
                     .clone();
-                Volume { id, label, mount }
+                Volume {
+                    id,
+                    label,
+                    mount,
+                    drive,
+                }
             })
             .collect();
         let listed: Vec<&String> = volumes.iter().map(|v| &v.id).collect();
@@ -340,12 +412,55 @@ impl Model {
     }
 
     fn drive_of(&self, block: &Properties, hops: u8) -> Option<&Properties> {
-        let lookup = |path: OwnedObjectPath| self.objects.get(&path);
+        self.objects.get(&self.drive_path(block, hops)?)?.get(DRIVE)
+    }
+
+    fn drive_path(&self, block: &Properties, hops: u8) -> Option<OwnedObjectPath> {
         if let Some(drive) = object(block, "Drive").filter(|p| p.as_str() != "/") {
-            return lookup(drive)?.get(DRIVE);
+            return Some(drive);
         }
         let backing = object(block, "CryptoBackingDevice").filter(|p| p.as_str() != "/")?;
-        self.drive_of(lookup(backing)?.get(BLOCK)?, hops.checked_sub(1)?)
+        self.drive_path(
+            self.objects.get(&backing)?.get(BLOCK)?,
+            hops.checked_sub(1)?,
+        )
+    }
+
+    fn release(&self, block: &OwnedObjectPath) -> Option<Release> {
+        let drive = self.drive_path(self.objects.get(block)?.get(BLOCK)?, 4)?;
+        let mut plan = Release {
+            unmount: Vec::new(),
+            lock: Vec::new(),
+            stop: None,
+        };
+        let mut paths: Vec<_> = self.objects.keys().collect();
+        paths.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        for path in paths {
+            let interfaces = &self.objects[path];
+            let Some(properties) = interfaces.get(BLOCK) else {
+                continue;
+            };
+            if self.drive_path(properties, 4).as_ref() != Some(&drive) {
+                continue;
+            }
+            if interfaces.get(FILESYSTEM).and_then(mount_point).is_some() {
+                plan.unmount.push(path.clone());
+            }
+            if let Some(backing) =
+                object(properties, "CryptoBackingDevice").filter(|p| p.as_str() != "/")
+            {
+                plan.lock.push(backing);
+            }
+        }
+        let properties = self.objects.get(&drive)?.get(DRIVE)?;
+        plan.stop = if flag(properties, "CanPowerOff") {
+            Some((drive, "PowerOff"))
+        } else if flag(properties, "Ejectable") {
+            Some((drive, "Eject"))
+        } else {
+            None
+        };
+        Some(plan)
     }
 }
 

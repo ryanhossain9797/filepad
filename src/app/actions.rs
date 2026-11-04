@@ -11,13 +11,15 @@ pub(super) enum Action {
     NewFolder,
     Terminal,
     Clipboard,
+    RemoveDrive,
 }
 
-const ACTIONS: [Action; 4] = [
+const ACTIONS: [Action; 5] = [
     Action::NewFile,
     Action::NewFolder,
     Action::Terminal,
     Action::Clipboard,
+    Action::RemoveDrive,
 ];
 
 pub(super) enum Tile<'a> {
@@ -30,22 +32,27 @@ impl Filepad {
         usize::from(self.entries.first().is_some_and(|e| e.kind == Kind::Parent))
     }
 
+    fn actions(&self) -> &'static [Action] {
+        let shown = if self.drive_here.is_some() { 5 } else { 4 };
+        &ACTIONS[..shown]
+    }
+
     pub(super) fn tile_count(&self) -> usize {
-        self.entries.len() + ACTIONS.len()
+        self.entries.len() + self.actions().len()
     }
 
     pub(super) fn special_count(&self) -> usize {
-        self.parents() + ACTIONS.len()
+        self.parents() + self.actions().len()
     }
 
     pub(super) fn tile(&self, index: usize) -> Option<Tile<'_>> {
-        let parents = self.parents();
+        let (parents, actions) = (self.parents(), self.actions());
         if index < parents {
             self.entries.first().map(Tile::Entry)
-        } else if index < parents + ACTIONS.len() {
-            Some(Tile::Action(ACTIONS[index - parents]))
+        } else if index < parents + actions.len() {
+            Some(Tile::Action(actions[index - parents]))
         } else {
-            self.entries.get(index - ACTIONS.len()).map(Tile::Entry)
+            self.entries.get(index - actions.len()).map(Tile::Entry)
         }
     }
 
@@ -60,7 +67,7 @@ impl Filepad {
         if entry < self.parents() {
             entry
         } else {
-            entry + ACTIONS.len()
+            entry + self.actions().len()
         }
     }
 
@@ -77,6 +84,7 @@ impl Filepad {
                 Some(staged) => (staged.op.tile_icon(), staged.op.label().to_owned(), true),
                 None => (ActionIcon::Paste, "Clipboard empty".to_owned(), false),
             },
+            Action::RemoveDrive => (ActionIcon::Eject, "Remove safely".to_owned(), true),
         }
     }
 
@@ -89,6 +97,21 @@ impl Filepad {
                 Some(staged) => return (staged.title(), staged.detail()),
                 None => "Cut, Copy or Extract something to paste it here",
             },
+            Action::RemoveDrive => {
+                return match self.here_volume() {
+                    Some(volume) if self.storage.is_releasing(&volume.id) => {
+                        (volume.label.clone(), "Removing safely…".to_owned())
+                    }
+                    Some(volume) => (
+                        format!("Remove {}", volume.label),
+                        "Unmount it so it can be pulled out safely".to_owned(),
+                    ),
+                    None => (
+                        "Remove safely".to_owned(),
+                        "This drive isn't connected anymore".to_owned(),
+                    ),
+                };
+            }
         };
         (self.action_option(action).1, detail.to_owned())
     }
@@ -111,6 +134,10 @@ impl Filepad {
             Action::Clipboard => {
                 self.show_info("Nothing to paste yet: Cut, Copy or Extract something first");
             }
+            Action::RemoveDrive => match self.here_volume().map(|volume| volume.id.clone()) {
+                Some(id) => self.remove_safely(&id),
+                None => self.show_info("This drive isn't connected anymore"),
+            },
         }
     }
 }

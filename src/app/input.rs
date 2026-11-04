@@ -59,6 +59,11 @@ impl Filepad {
                 self.on_zoom(outcome);
                 return;
             }
+            Screen::Browser(Overlay::Drive(popup)) => {
+                let outcome = popup.handle(input);
+                self.on_drive_popup(outcome);
+                return;
+            }
             Screen::Browser(Overlay::None) | Screen::App(_) => {}
         }
         let last_row = self.sidebar_rows() - 1;
@@ -98,6 +103,7 @@ impl Filepad {
                 self.scroll_to_sel = true;
             }
             (Focus::Sidebar, Input::Confirm) => self.run_sidebar(self.sidebar_sel, ui.ctx()),
+            (Focus::Sidebar, Input::Menu) => self.open_drive_popup(self.sidebar_sel),
 
             (Focus::Grid, Input::Left) if self.layout().column(self.grid_sel) == 0 => {
                 self.focus = Focus::Sidebar;
