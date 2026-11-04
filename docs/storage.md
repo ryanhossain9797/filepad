@@ -15,7 +15,7 @@ Filepad talks to UDisks2, the system service that manages disks, directly over t
 - A block device with a filesystem: `IdUsage` is `filesystem`, so a locked LUKS volume isn't listed; once it's unlocked elsewhere, its cleartext device appears, with the drive found through `CryptoBackingDevice`.
 - Not `HintIgnore` or `HintSystem`, so internal partitions stay hidden.
 - On a drive that's `Removable` or `MediaRemovable`, or connected by `usb` or `sdio` (SD cards).
-- Loop devices only with `HintAuto`.
+- Loop devices only with `HintAuto`, and only if UDisks names a drive for them, which it normally doesn't, so in practice none are listed.
 
 **Names:** `IdLabel`, else the size the way GLib formats it, as GVfs did: "31.9 GB Volume". **Mount path:** the first of `Filesystem.MountPoints`.
 
@@ -33,7 +33,7 @@ The browser keeps a separate optional intent to open an operation's result. Expl
 
 A drive's sidebar row carries a ≡ mark: Start (or a right-click) on it opens a drive popup with **Remove safely**, and while you browse a removable drive the grid's action tiles end with the same action. It follows Nautilus's eject button: one action, no separate Unmount.
 
-Each volume carries the UDisks drive it's on, so these checks cover every listed partition of that drive, symlinked paths included. Filepad refuses while any job runs (a queued extract only names its destination once it starts) or while the terminal's shell is on the drive. Once the request is under way it drops a clipboard staged from the drive and leaves the drive for Home if it's being browsed, so its own folder watcher and listing don't keep it busy. Selecting the drive again meanwhile says it's being removed instead of mounting it. The Remove safely tile is decided when a folder's listing is applied, so a drive list that changes while you're inside a folder can't shift the selection onto it. Then, on a short-lived thread with the same ten-minute timeout (polkit may ask):
+Each volume carries the UDisks drive it's on, so these checks cover every listed partition of that drive, symlinked paths included. Filepad refuses while any job runs (a queued extract only names its destination once it starts), while one of its partitions is still mounting (the plan would find nothing to unmount and the mount would land afterwards), or while the terminal's shell is on the drive. Once the request is under way it drops a clipboard staged from the drive and leaves the drive for Home if it's being browsed, so its own folder watcher and listing don't keep it busy. Selecting the drive again meanwhile says it's being removed instead of mounting it. The Remove safely tile is decided when a folder's listing is applied, so a drive list that changes while you're inside a folder can't shift the selection onto it. Then, on a short-lived thread with the same ten-minute timeout (polkit may ask):
 
 1. It reads the current state with `GetManagedObjects` and finds the drive behind the volume (through `CryptoBackingDevice` for an unlocked LUKS volume).
 2. It unmounts every mounted filesystem on that drive (`Filesystem.Unmount`), not just the one selected, in object-path order.

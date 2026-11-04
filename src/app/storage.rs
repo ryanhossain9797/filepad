@@ -114,6 +114,16 @@ impl Filepad {
             self.show_info(format!("Already removing {label}…"));
             return;
         }
+        let mounting = std::iter::once(&volume)
+            .chain(self.drive_mates(&volume))
+            .find(|v| self.storage.is_mounting(&v.id))
+            .map(|v| v.label.clone());
+        if let Some(mounting) = mounting {
+            self.show_error(format!(
+                "Wait for {mounting} to finish mounting before removing it"
+            ));
+            return;
+        }
         if self.jobs.is_busy() {
             self.show_error(format!(
                 "Wait for the current job to finish before removing {label}"
