@@ -729,3 +729,23 @@ fn a_drive_still_mounting_isnt_removed_and_still_opens() {
     pad.settle();
     assert_eq!(pad.app().cwd, pad.path("alpha"));
 }
+
+#[test]
+fn a_partition_still_mounting_is_named_with_the_drive_being_removed() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, releases, _events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let mut first = volume("p1", "GAMES", Some(pad.path("alpha")));
+    let mut second = volume("p2", "SAVES", None);
+    first.drive = "stick".into();
+    second.drive = "stick".into();
+    update(&mut pad, vec![first, second]);
+    pad.harness.state_mut().open_volume(1);
+    requests.try_recv().unwrap();
+    pad.harness.state_mut().remove_safely("p1");
+    assert!(releases.try_recv().is_err());
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Wait for SAVES to finish mounting before removing GAMES")
+    );
+}

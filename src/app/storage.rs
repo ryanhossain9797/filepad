@@ -117,10 +117,11 @@ impl Filepad {
         let mounting = std::iter::once(&volume)
             .chain(self.drive_mates(&volume))
             .find(|v| self.storage.is_mounting(&v.id))
-            .map(|v| v.label.clone());
-        if let Some(mounting) = mounting {
+            .map(|v| (v.id == volume.id, v.label.clone()));
+        if let Some((same, mounting)) = mounting {
+            let target = if same { "it" } else { label };
             self.show_error(format!(
-                "Wait for {mounting} to finish mounting before removing it"
+                "Wait for {mounting} to finish mounting before removing {target}"
             ));
             return;
         }
