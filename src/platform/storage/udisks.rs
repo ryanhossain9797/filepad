@@ -349,15 +349,13 @@ impl Model {
             .objects
             .iter()
             .filter(|(_, interfaces)| self.removable_filesystem(interfaces))
-            .map(|(path, interfaces)| {
-                (
+            .filter_map(|(path, interfaces)| {
+                Some((
                     path.clone(),
                     label(&interfaces[BLOCK]),
                     mount_point(&interfaces[FILESYSTEM]),
-                    self.drive_path(&interfaces[BLOCK], 4)
-                        .map(|drive| drive.as_str().to_owned())
-                        .unwrap_or_default(),
-                )
+                    self.drive_path(&interfaces[BLOCK], 4)?.as_str().to_owned(),
+                ))
             })
             .collect();
         shown.sort_by(|a, b| a.0.cmp(&b.0));

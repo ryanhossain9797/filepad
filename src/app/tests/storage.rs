@@ -708,3 +708,24 @@ fn leaving_a_drive_to_remove_it_isnt_reported_as_it_vanishing() {
     pad.settle();
     assert_eq!(pad.app().cwd, pad.home.path());
 }
+
+#[test]
+fn a_drive_still_mounting_isnt_removed_and_still_opens() {
+    let mut pad = Pad::new(folders);
+    let (storage, requests, releases, events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    update(&mut pad, vec![volume("sd", "SD Card", None)]);
+    pad.harness.state_mut().open_volume(0);
+    let request = requests.try_recv().unwrap();
+    pad.harness.state_mut().remove_safely("sd");
+    assert!(releases.try_recv().is_err());
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Wait for SD Card to finish mounting before removing it")
+    );
+    events
+        .send(Event::Mounted(request, Ok(pad.path("alpha"))))
+        .unwrap();
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.path("alpha"));
+}
