@@ -1,19 +1,26 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ::trash::TrashItem;
+
 use crate::files::archive;
 use crate::files::entries;
 use crate::files::ops::{self, Conflict};
+use crate::files::trash;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("Couldn't remove {subject}: {source}")]
     Trash {
         subject: String,
-        source: trash::Error,
+        source: ::trash::Error,
     },
     #[error("Couldn't remove {name}: {source}")]
     Delete { name: String, source: io::Error },
+    #[error("Couldn't restore {subject}: {why}")]
+    Restore { subject: String, why: String },
+    #[error("Couldn't delete {subject}: {why}")]
+    Purge { subject: String, why: String },
     #[error("Couldn't copy {name}: {source}")]
     Copy { name: String, source: io::Error },
     #[error("Couldn't move {name}: {source}")]
@@ -62,6 +69,8 @@ pub struct Locked {
 pub enum Job {
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
+    Restore(Vec<TrashItem>),
+    Purge(Vec<TrashItem>),
     Copy {
         pairs: Vec<(PathBuf, PathBuf)>,
         conflict: Conflict,
@@ -86,6 +95,7 @@ impl Job {
     pub(super) fn paths(&self) -> Vec<PathBuf> {
         match self {
             Job::Trash(paths) | Job::Delete(paths) => paths.clone(),
+            Job::Restore(items) | Job::Purge(items) => items.iter().map(trash::key).collect(),
             Job::Extract { archives, .. } => archives.clone(),
             Job::Compress { items, to } => items.iter().chain([to]).cloned().collect(),
             Job::Copy { pairs, .. } | Job::Move { pairs, .. } => pairs
@@ -97,6 +107,12 @@ impl Job {
 
     pub(super) fn subject(&self) -> String {
         let first = match self {
+            Job::Restore(items) | Job::Purge(items) => {
+                return match items.as_slice() {
+                    [one] => one.name.to_string_lossy().into_owned(),
+                    many => entries::items(many.len()),
+                };
+            }
             Job::Trash(paths) | Job::Delete(paths) => paths.first(),
             Job::Extract { archives, .. } => archives.first(),
             Job::Compress { items, .. } => items.first(),
@@ -113,6 +129,7 @@ impl Job {
     pub(super) fn len(&self) -> usize {
         match self {
             Job::Trash(paths) | Job::Delete(paths) => paths.len(),
+            Job::Restore(items) | Job::Purge(items) => items.len(),
             Job::Extract { archives, .. } => archives.len(),
             Job::Compress { items, .. } => items.len(),
             Job::Copy { pairs, .. } | Job::Move { pairs, .. } => pairs.len(),
@@ -123,7 +140,8 @@ impl Job {
         let subject = self.subject();
         match self {
             Job::Trash(_) => format!("Moving {subject} to Trash…"),
-            Job::Delete(_) => format!("Deleting {subject}…"),
+            Job::Delete(_) | Job::Purge(_) => format!("Deleting {subject}…"),
+            Job::Restore(_) => format!("Restoring {subject}…"),
             Job::Copy { .. } => format!("Copying {subject}…"),
             Job::Move { .. } => format!("Moving {subject}…"),
             Job::Extract { .. } => format!("Extracting {subject}…"),
@@ -162,12 +180,27 @@ impl Job {
 
     fn writes_into(&self) -> Option<&Path> {
         match self {
-            Job::Trash(_) | Job::Delete(_) => None,
+            Job::Trash(_) | Job::Delete(_) | Job::Restore(_) | Job::Purge(_) => None,
             Job::Copy { pairs, .. } | Job::Move { pairs, .. } => {
                 pairs.first().and_then(|(_, to)| to.parent())
             }
             Job::Extract { into, .. } => Some(into),
             Job::Compress { to, .. } => to.parent(),
+        }
+    }
+
+    fn trash_work(&self, subject: String) -> Result<String, Error> {
+        match self {
+            Job::Trash(paths) => ops::trash(paths)
+                .map(|()| format!("Moved {subject} to Trash"))
+                .map_err(|source| Error::Trash { subject, source }),
+            Job::Restore(items) => trash::restore(items.clone())
+                .map(|()| format!("Restored {subject}"))
+                .map_err(|why| Error::Restore { subject, why }),
+            Job::Purge(items) => trash::purge(items)
+                .map(|()| format!("Deleted {subject}"))
+                .map_err(|why| Error::Purge { subject, why }),
+            _ => Ok(String::new()),
         }
     }
 
@@ -179,10 +212,7 @@ impl Job {
     ) -> Result<String, Error> {
         let subject = self.subject();
         match self {
-            Job::Trash(paths) => match ops::trash(paths) {
-                Ok(()) => Ok(format!("Moved {subject} to Trash")),
-                Err(source) => Err(Error::Trash { subject, source }),
-            },
+            Job::Trash(_) | Job::Restore(_) | Job::Purge(_) => self.trash_work(subject),
             Job::Delete(paths) => {
                 for path in paths {
                     report(0, 0)

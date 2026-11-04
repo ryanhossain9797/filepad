@@ -1,8 +1,11 @@
 use egui::Context;
 
-use super::Filepad;
+use std::path::PathBuf;
+
+use super::{Filepad, Overlay};
 use crate::embedded::{EmbeddedApp, NameApp};
 use crate::files::entries::{Entry, Kind};
+use crate::ui::popup::{ItemAction, ItemPopup};
 use crate::ui::widgets::ActionIcon;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,6 +15,7 @@ pub(super) enum Action {
     Terminal,
     Clipboard,
     RemoveDrive,
+    EmptyTrash,
 }
 
 const ACTIONS: [Action; 5] = [
@@ -33,6 +37,9 @@ impl Filepad {
     }
 
     fn actions(&self) -> &'static [Action] {
+        if self.trash.is_some() {
+            return &[Action::EmptyTrash];
+        }
         let shown = if self.drive_here.is_some() { 5 } else { 4 };
         &ACTIONS[..shown]
     }
@@ -71,6 +78,10 @@ impl Filepad {
         }
     }
 
+    fn trashed_paths(&self) -> Vec<PathBuf> {
+        self.entries.iter().map(|e| e.path.clone()).collect()
+    }
+
     pub(super) fn first_action(&self) -> usize {
         self.parents()
     }
@@ -85,6 +96,11 @@ impl Filepad {
                 None => (ActionIcon::Paste, "Clipboard empty".to_owned(), false),
             },
             Action::RemoveDrive => (ActionIcon::Eject, "Remove safely".to_owned(), true),
+            Action::EmptyTrash => (
+                ActionIcon::EmptyTrash,
+                "Empty trash".to_owned(),
+                !self.trashed_paths().is_empty(),
+            ),
         }
     }
 
@@ -93,6 +109,8 @@ impl Filepad {
             Action::NewFile => "Create an empty file in this folder",
             Action::NewFolder => "Create a folder in this folder",
             Action::Terminal => "A shell in this folder. It keeps running when hidden",
+            Action::EmptyTrash if self.trashed_paths().is_empty() => "The Trash is empty",
+            Action::EmptyTrash => "Delete everything in the Trash forever",
             Action::Clipboard => match &self.staged {
                 Some(staged) => return (staged.title(), staged.detail()),
                 None => "Cut, Copy or Extract something to paste it here",
@@ -133,6 +151,16 @@ impl Filepad {
             }
             Action::Clipboard => {
                 self.show_info("Nothing to paste yet: Cut, Copy or Extract something first");
+            }
+            Action::EmptyTrash => {
+                let everything = self.trashed_paths();
+                if everything.is_empty() {
+                    self.show_info("The Trash is already empty");
+                } else {
+                    self.leave_select_mode();
+                    let popup = ItemPopup::confirm(everything, ItemAction::Delete);
+                    self.show_overlay(Overlay::Item(popup));
+                }
             }
             Action::RemoveDrive => match self.here_volume().map(|volume| volume.id.clone()) {
                 Some(id) => self.remove_safely(&id),

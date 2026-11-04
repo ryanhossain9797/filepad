@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use egui::Ui;
 
 use super::staging::{StageOp, Staged};
-use super::view::detail;
 use super::{Filepad, Focus, Overlay, Screen, display_name, entries_at};
 use crate::embedded::editor::Editor;
 use crate::embedded::{EmbeddedApp, NameApp};
@@ -13,6 +12,7 @@ use crate::files::entries::{self, Entry, Kind};
 use crate::files::file_type::FileType;
 use crate::files::jobs::Job;
 use crate::files::ops::{self, Conflict};
+use crate::files::trash;
 use crate::platform::steam_client;
 use crate::ui::popup::{
     Applies, FileActions, Header, ItemAction, ItemPopup, Outcome, StageAction, StagePopup,
@@ -48,6 +48,7 @@ impl Filepad {
         }
         let entries = entries_at(&self.entries, &targets);
         let applies = match entries.as_slice() {
+            _ if self.trash.is_some() => Applies::Trashed,
             [one] if one.kind == Kind::File => Applies::File(FileActions {
                 archive: archive::is_archive(&one.path),
                 playable: matches!(one.file_type, FileType::Video | FileType::Audio),
@@ -79,7 +80,7 @@ impl Filepad {
     }
 
     pub(super) fn item_popup(&mut self, ui: &Ui) {
-        let Screen::Browser(Overlay::Item(popup)) = &mut self.screen else {
+        let Screen::Browser(Overlay::Item(popup)) = &self.screen else {
             return;
         };
         let targets = entries_at(&self.entries, &popup.targets);
@@ -87,9 +88,17 @@ impl Filepad {
             self.close_overlay();
             return;
         }
+        let detail = match targets.as_slice() {
+            [one] => self.detail(one),
+            many => entries::summary(many.iter().copied()),
+        };
+        let Screen::Browser(Overlay::Item(popup)) = &mut self.screen else {
+            return;
+        };
+        let targets = entries_at(&self.entries, &popup.targets);
         let header = match targets.as_slice() {
-            [one] => Header::One(one, detail(one)),
-            many => Header::Many(many.len(), entries::summary(many.iter().copied())),
+            [one] => Header::One(one, detail),
+            many => Header::Many(many.len(), detail),
         };
         let outcome = popup.show(ui.ctx(), &header);
         self.on_popup(outcome);
@@ -107,7 +116,27 @@ impl Filepad {
         }
     }
 
+    fn run_in_trash(&mut self, action: ItemAction, targets: &[PathBuf]) {
+        let items: Vec<_> = self
+            .trash
+            .iter()
+            .flatten()
+            .filter(|item| targets.contains(&trash::key(item)))
+            .cloned()
+            .collect();
+        match action {
+            ItemAction::Restore => self.jobs.submit(Job::Restore(items)),
+            ItemAction::Delete => self.jobs.submit(Job::Purge(items)),
+            _ => {}
+        }
+        self.leave_select_mode();
+    }
+
     fn run(&mut self, action: ItemAction, targets: Vec<PathBuf>) {
+        if self.trash.is_some() {
+            self.run_in_trash(action, &targets);
+            return;
+        }
         let entries: Vec<Entry> = entries_at(&self.entries, &targets)
             .into_iter()
             .cloned()
@@ -196,7 +225,8 @@ impl Filepad {
                 | ItemAction::AddToSteam
                 | ItemAction::MakeExecutable
                 | ItemAction::Play
-                | ItemAction::Edit,
+                | ItemAction::Edit
+                | ItemAction::Restore,
                 _,
             ) => {}
         }

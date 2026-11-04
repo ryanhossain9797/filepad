@@ -15,8 +15,9 @@ pub(in crate::ui::widgets) fn paint_icon(
         Icon::Extract => paint_extract(painter, rect, color, false),
         Icon::ExtractOver => paint_extract(painter, rect, color, true),
         Icon::Rename => paint_pencil(painter, rect, color),
-        Icon::Trash => paint_trash(painter, rect, color, false),
-        Icon::Delete => paint_trash(painter, rect, color, true),
+        Icon::Trash => paint_trash(painter, rect, color, Mark::Lines),
+        Icon::Delete => paint_trash(painter, rect, color, Mark::Cross),
+        Icon::Restore => paint_trash(painter, rect, color, Mark::Up),
         Icon::Back => paint_back(painter, rect, color),
         Icon::Clear => paint_cross(painter, rect, color),
         Icon::Paste => paint_clipboard(painter, rect, color, background, false),
@@ -149,7 +150,14 @@ fn paint_play(painter: &Painter, rect: Rect, color: Color32) {
     ));
 }
 
-fn paint_trash(painter: &Painter, rect: Rect, color: Color32, cross: bool) {
+#[derive(Clone, Copy)]
+enum Mark {
+    Lines,
+    Cross,
+    Up,
+}
+
+fn paint_trash(painter: &Painter, rect: Rect, color: Color32, mark: Mark) {
     let stroke = Stroke::new(2.0, color);
     let lid_y = rect.top() + rect.height() * 0.2;
     painter.line_segment(
@@ -167,12 +175,27 @@ fn paint_trash(painter: &Painter, rect: Rect, color: Color32, cross: bool) {
     );
     painter.rect_stroke(body, CornerRadius::same(3), stroke, StrokeKind::Inside);
     let inner = body.shrink2(vec2(body.width() * 0.28, body.height() * 0.22));
-    if cross {
-        painter.line_segment([inner.left_top(), inner.right_bottom()], stroke);
-        painter.line_segment([inner.right_top(), inner.left_bottom()], stroke);
-    } else {
-        for x in [inner.left(), inner.center().x, inner.right()] {
-            painter.line_segment([pos2(x, inner.top()), pos2(x, inner.bottom())], stroke);
+    match mark {
+        Mark::Cross => {
+            painter.line_segment([inner.left_top(), inner.right_bottom()], stroke);
+            painter.line_segment([inner.right_top(), inner.left_bottom()], stroke);
+        }
+        Mark::Lines => {
+            for x in [inner.left(), inner.center().x, inner.right()] {
+                painter.line_segment([pos2(x, inner.top()), pos2(x, inner.bottom())], stroke);
+            }
+        }
+        Mark::Up => {
+            let (top, bottom) = (inner.center_top(), inner.center_bottom());
+            painter.line_segment([top, bottom], stroke);
+            painter.line(
+                vec![
+                    pos2(inner.left(), top.y + inner.width() * 0.5),
+                    top,
+                    pos2(inner.right(), top.y + inner.width() * 0.5),
+                ],
+                stroke,
+            );
         }
     }
 }
