@@ -19,6 +19,7 @@ pub enum ActionIcon {
     Paste,
     Extract,
     Eject,
+    EmptyTrash,
 }
 
 #[derive(Clone, Copy)]
@@ -29,6 +30,7 @@ pub enum Icon {
     Rename,
     Trash,
     Delete,
+    Restore,
     Back,
     Clear,
     Paste,
