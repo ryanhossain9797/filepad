@@ -32,17 +32,22 @@ pub struct Update {
     pub problem: Option<String>,
 }
 
+trait Client {
+    fn mount(&self, request: MountRequest) -> Option<()>;
+    fn release(&self, id: String) -> Option<()>;
+}
+
 pub struct Storage {
     volumes: Vec<Volume>,
     mounting: HashMap<String, MountRequest>,
     releasing: HashMap<String, String>,
-    client: Option<udisks::Client>,
+    client: Option<Box<dyn Client>>,
     events: Receiver<Event>,
     sender: Sender<Event>,
     updates: VecDeque<Update>,
     next_token: u64,
     #[cfg(test)]
-    recording: Option<recording::Recording>,
+    recorder: Option<recording::Recorder>,
 }
 
 impl Default for Storage {
@@ -58,7 +63,7 @@ impl Default for Storage {
             updates: VecDeque::new(),
             next_token: 0,
             #[cfg(test)]
-            recording: None,
+            recorder: None,
         }
     }
 }
@@ -73,7 +78,11 @@ impl Storage {
 
     fn spawn_with(ctx: egui::Context, connect: udisks::Connect) -> Self {
         let mut storage = Self::default();
-        storage.client = Some(udisks::Client::spawn(ctx, storage.sender.clone(), connect));
+        storage.client = Some(Box::new(udisks::Client::spawn(
+            ctx,
+            storage.sender.clone(),
+            connect,
+        )));
         storage
     }
 
@@ -97,16 +106,10 @@ impl Storage {
             return false;
         };
         let label = volume.label.clone();
-        let started = match &self.client {
-            Some(client) => client.release(id.to_owned()).is_some(),
-            #[cfg(test)]
-            None => self
-                .recording
-                .as_ref()
-                .is_some_and(|recording| recording.release(id.to_owned()).is_some()),
-            #[cfg(not(test))]
-            None => false,
-        };
+        let started = self
+            .client
+            .as_ref()
+            .is_some_and(|client| client.release(id.to_owned()).is_some());
         if started {
             self.releasing.insert(id.to_owned(), label);
         }
@@ -125,18 +128,7 @@ impl Storage {
             id,
             token: self.next_token,
         };
-        if let Some(client) = &self.client {
-            client.mount(request.clone())?;
-        } else {
-            #[cfg(test)]
-            if let Some(recording) = &self.recording {
-                recording.request(request.clone())?;
-            } else {
-                return None;
-            }
-            #[cfg(not(test))]
-            return None;
-        }
+        self.client.as_ref()?.mount(request.clone())?;
         self.mounting.insert(request.id.clone(), request.clone());
         Some(request)
     }

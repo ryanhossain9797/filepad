@@ -1,6 +1,6 @@
 use std::fs;
 
-use super::{env_args, quoted, runnable};
+use super::{environment, quoted, runnable};
 
 #[test]
 fn quotes_paths_for_the_shell() {
@@ -11,20 +11,14 @@ fn quotes_paths_for_the_shell() {
 }
 
 #[test]
-fn removals_come_before_settings_and_the_shell_comes_last() {
-    let changes = [
-        ("LD_PRELOAD", Some("/usr/lib/libmine.so".to_owned())),
-        ("WINIT_X11_SCALE_FACTOR", None),
-    ];
+fn the_shell_gets_the_cleaned_preload_and_the_terminal_settings() {
+    let changes = [("LD_PRELOAD", "/usr/lib/libmine.so".to_owned())];
     assert_eq!(
-        env_args(&changes, "/bin/bash".to_owned()),
+        environment(&changes),
         [
-            "-u",
-            "WINIT_X11_SCALE_FACTOR",
-            "LD_PRELOAD=/usr/lib/libmine.so",
-            "TERM=xterm-256color",
-            "COLORTERM=truecolor",
-            "/bin/bash",
+            ("LD_PRELOAD".to_owned(), "/usr/lib/libmine.so".to_owned()),
+            ("TERM".to_owned(), "xterm-256color".to_owned()),
+            ("COLORTERM".to_owned(), "truecolor".to_owned()),
         ]
     );
 }
@@ -46,19 +40,4 @@ fn only_a_shell_that_can_run_is_used() {
     assert!(!runnable(odd.join("sh").to_str().unwrap()));
     assert!(!runnable(tmp.path().to_str().unwrap()));
     assert!(!runnable(""));
-}
-
-#[test]
-fn env_really_removes_and_sets_for_the_shell() {
-    let args = env_args(&[("FILEPAD_TEST_GONE", None)], "/bin/sh".to_owned());
-    let output = std::process::Command::new("env")
-        .args(args)
-        .args(["-c", "echo ${FILEPAD_TEST_GONE-unset} $TERM"])
-        .env("FILEPAD_TEST_GONE", "here")
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "unset xterm-256color\n"
-    );
 }

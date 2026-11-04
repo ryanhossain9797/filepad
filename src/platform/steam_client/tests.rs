@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::{Steam, can_add, detect, url};
+use super::{AddError, Steam, can_add, detect, url};
 
 fn executable(path: &Path, contents: &[u8]) {
     fs::write(path, contents).unwrap();
@@ -89,7 +89,16 @@ fn adding_writes_the_sentinel_and_hands_steam_the_url() {
         format!("#!/bin/sh\nprintf '%s' \"$*\" > '{}'\n", seen.display()).as_bytes(),
     );
     let game = tmp.path().join("Game.AppImage");
-    Steam::Native(fake).add_with(&game, &sentinel).unwrap();
+    let steam = Steam::Native(fake);
+    let mut attempts = 0;
+    while let Err(AddError::Launch { source }) = steam.add_with(&game, &sentinel) {
+        attempts += 1;
+        assert!(
+            source.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 50,
+            "{source}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(sentinel.exists());
     let deadline = Instant::now() + Duration::from_secs(5);
     while !seen.exists() {

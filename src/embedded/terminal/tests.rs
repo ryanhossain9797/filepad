@@ -120,7 +120,7 @@ fn the_shell_gets_the_terminal_settings() {
 #[test]
 fn overlay_is_removed_before_the_first_terminal_executable_starts() {
     const CHILD: &str = "FILEPAD_TEST_OVERLAY_CHILD";
-    if std::env::var_os(CHILD).is_some() {
+    if let Ok(kept) = std::env::var(CHILD) {
         let inherited = std::env::var("LD_PRELOAD").unwrap();
         crate::platform::prepare();
         let tmp = tempfile::tempdir().unwrap();
@@ -155,7 +155,8 @@ fn overlay_is_removed_before_the_first_terminal_executable_starts() {
         assert!(
             environment
                 .lines()
-                .any(|line| line == "LD_PRELOAD=libm.so.6")
+                .any(|line| line == format!("LD_PRELOAD={kept}")),
+            "{environment}"
         );
         assert_eq!(std::env::var("LD_PRELOAD").unwrap(), inherited);
         return;
@@ -165,24 +166,29 @@ fn overlay_is_removed_before_the_first_terminal_executable_starts() {
     let mut header = [0; 64];
     header[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
     fs::write(&overlay, header).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "embedded::terminal::tests::overlay_is_removed_before_the_first_terminal_executable_starts",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(CHILD, "1")
-        .env("LD_PRELOAD", format!("{}:libm.so.6", overlay.display()))
-        .env("SHELL", "/bin/sh")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
+    for (preload, kept) in [
+        (format!("{}:libm.so.6", overlay.display()), "libm.so.6"),
+        (overlay.display().to_string(), ""),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "embedded::terminal::tests::overlay_is_removed_before_the_first_terminal_executable_starts",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, kept)
+            .env("LD_PRELOAD", preload)
+            .env("SHELL", "/bin/sh")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "kept {kept:?}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
 }
 
 #[test]

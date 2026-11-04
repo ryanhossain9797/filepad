@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 #[cfg(target_os = "linux")]
 pub use steam::PadFilter;
 
-pub type EnvChange = (&'static str, Option<String>);
+pub type EnvChange = (&'static str, String);
 
 static CHILD_ENV: OnceLock<Vec<EnvChange>> = OnceLock::new();
 

@@ -86,8 +86,10 @@ impl Client {
             .expect("failed to spawn the UDisks client");
         client
     }
+}
 
-    pub(super) fn mount(&self, request: MountRequest) -> Option<()> {
+impl super::Client for Client {
+    fn mount(&self, request: MountRequest) -> Option<()> {
         let path = self
             .paths
             .lock()
@@ -110,7 +112,7 @@ impl Client {
             .map(drop)
     }
 
-    pub(super) fn release(&self, id: String) -> Option<()> {
+    fn release(&self, id: String) -> Option<()> {
         let path = self
             .paths
             .lock()

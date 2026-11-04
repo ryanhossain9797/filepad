@@ -406,7 +406,10 @@ impl Filepad {
             Some(Tile::Entry(entry)) => match entry.kind {
                 Kind::Parent => self.go_up(),
                 Kind::Folder => self.open(entry.path.clone(), None),
-                Kind::File => {}
+                Kind::File => {
+                    self.grid_sel = index;
+                    self.open_popup();
+                }
             },
             None => {}
         }

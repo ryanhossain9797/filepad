@@ -4,18 +4,17 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use super::{Event, MountRequest, Storage, Volume};
 
-pub(super) struct Recording {
+struct Recording {
     requests: Sender<MountRequest>,
     releases: Sender<String>,
-    recorder: Recorder,
 }
 
-impl Recording {
-    pub(super) fn request(&self, request: MountRequest) -> Option<()> {
+impl super::Client for Recording {
+    fn mount(&self, request: MountRequest) -> Option<()> {
         self.requests.send(request).ok()
     }
 
-    pub(super) fn release(&self, id: String) -> Option<()> {
+    fn release(&self, id: String) -> Option<()> {
         self.releases.send(id).ok()
     }
 }
@@ -46,8 +45,8 @@ impl Recorder {
 
 impl Storage {
     pub(crate) fn inject(&self, event: Event) {
-        if let Some(recording) = &self.recording {
-            recording.recorder.send(event).unwrap();
+        if let Some(recorder) = &self.recorder {
+            recorder.send(event).unwrap();
         } else {
             self.sender.send(event).unwrap();
         }
@@ -64,13 +63,10 @@ impl Storage {
         let (releases, released) = mpsc::channel();
         let (requests, receiver) = mpsc::channel();
         let volumes = Rc::new(RefCell::new(Vec::new()));
-        storage.recording = Some(Recording {
-            requests,
-            releases,
-            recorder: Recorder {
-                sender: storage.sender.clone(),
-                volumes: volumes.clone(),
-            },
+        storage.client = Some(Box::new(Recording { requests, releases }));
+        storage.recorder = Some(Recorder {
+            sender: storage.sender.clone(),
+            volumes: volumes.clone(),
         });
         let recorder = Recorder {
             sender: storage.sender.clone(),
