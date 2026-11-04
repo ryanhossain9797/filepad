@@ -5,6 +5,7 @@ fn volume(id: &str, mount: Option<&str>) -> Volume {
         id: id.into(),
         label: id.into(),
         mount: mount.map(PathBuf::from),
+        drive: id.into(),
     }
 }
 

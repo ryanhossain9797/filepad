@@ -7,6 +7,7 @@ pub struct Volume {
     pub id: String,
     pub label: String,
     pub mount: Option<PathBuf>,
+    pub drive: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub struct MountRequest {
 pub(crate) enum Event {
     Changed(Vec<Volume>),
     Mounted(MountRequest, Result<PathBuf, String>),
+    Released(String, Result<(), String>),
     Unavailable(String),
 }
 
@@ -26,12 +28,14 @@ pub(crate) enum Event {
 pub struct Update {
     pub removed: Vec<PathBuf>,
     pub completed: Option<(MountRequest, Result<PathBuf, String>)>,
+    pub released: Option<(String, Result<(), String>)>,
     pub problem: Option<String>,
 }
 
 pub struct Storage {
     volumes: Vec<Volume>,
     mounting: HashMap<String, MountRequest>,
+    releasing: HashMap<String, String>,
     client: Option<udisks::Client>,
     events: Receiver<Event>,
     sender: Sender<Event>,
@@ -47,6 +51,7 @@ impl Default for Storage {
         Self {
             volumes: Vec::new(),
             mounting: HashMap::new(),
+            releasing: HashMap::new(),
             client: None,
             events,
             sender,
@@ -78,6 +83,34 @@ impl Storage {
 
     pub fn is_mounting(&self, id: &str) -> bool {
         self.mounting.contains_key(id)
+    }
+
+    pub fn is_releasing(&self, id: &str) -> bool {
+        self.releasing.contains_key(id)
+    }
+
+    pub fn release(&mut self, id: &str) -> bool {
+        if self.releasing.contains_key(id) {
+            return true;
+        }
+        let Some(volume) = self.volumes.iter().find(|volume| volume.id == id) else {
+            return false;
+        };
+        let label = volume.label.clone();
+        let started = match &self.client {
+            Some(client) => client.release(id.to_owned()).is_some(),
+            #[cfg(test)]
+            None => self
+                .recording
+                .as_ref()
+                .is_some_and(|recording| recording.release(id.to_owned()).is_some()),
+            #[cfg(not(test))]
+            None => false,
+        };
+        if started {
+            self.releasing.insert(id.to_owned(), label);
+        }
+        started
     }
 
     pub fn mount(&mut self, id: String) -> Option<MountRequest> {
@@ -119,6 +152,14 @@ impl Storage {
                     ..Update::default()
                 }),
                 Event::Changed(volumes) => self.changed(volumes),
+                Event::Released(id, result) => {
+                    if let Some(label) = self.releasing.remove(&id) {
+                        self.updates.push_back(Update {
+                            released: Some((label, result)),
+                            ..Update::default()
+                        });
+                    }
+                }
                 Event::Mounted(request, result) => {
                     if self.mounting.get(&request.id) == Some(&request) {
                         let current = self

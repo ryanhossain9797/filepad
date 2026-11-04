@@ -6,12 +6,17 @@ use super::{Event, MountRequest, Storage, Volume};
 
 pub(super) struct Recording {
     requests: Sender<MountRequest>,
+    releases: Sender<String>,
     recorder: Recorder,
 }
 
 impl Recording {
     pub(super) fn request(&self, request: MountRequest) -> Option<()> {
         self.requests.send(request).ok()
+    }
+
+    pub(super) fn release(&self, id: String) -> Option<()> {
+        self.releases.send(id).ok()
     }
 }
 
@@ -33,7 +38,7 @@ impl Recorder {
                     self.sender.send(Event::Changed(volumes.clone()))?;
                 }
             }
-            Event::Mounted(_, Err(_)) | Event::Unavailable(_) => {}
+            Event::Mounted(_, Err(_)) | Event::Released(..) | Event::Unavailable(_) => {}
         }
         self.sender.send(event)
     }
@@ -49,11 +54,19 @@ impl Storage {
     }
 
     pub(crate) fn recording() -> (Self, Receiver<MountRequest>, Recorder) {
+        let (storage, requests, _, recorder) = Self::recording_releases();
+        (storage, requests, recorder)
+    }
+
+    pub(crate) fn recording_releases() -> (Self, Receiver<MountRequest>, Receiver<String>, Recorder)
+    {
         let mut storage = Self::default();
+        let (releases, released) = mpsc::channel();
         let (requests, receiver) = mpsc::channel();
         let volumes = Rc::new(RefCell::new(Vec::new()));
         storage.recording = Some(Recording {
             requests,
+            releases,
             recorder: Recorder {
                 sender: storage.sender.clone(),
                 volumes: volumes.clone(),
@@ -63,6 +76,6 @@ impl Storage {
             sender: storage.sender.clone(),
             volumes,
         };
-        (storage, receiver, recorder)
+        (storage, receiver, released, recorder)
     }
 }

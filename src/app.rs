@@ -32,7 +32,7 @@ use crate::platform::storage::{MountRequest, Storage};
 use crate::settings::Settings;
 use crate::ui::keyboard::{Keyboard, Press};
 use crate::ui::layout::Layout;
-use crate::ui::popup::{ItemPopup, StagePopup, ZoomPopup};
+use crate::ui::popup::{DrivePopup, ItemPopup, StagePopup, ZoomPopup};
 use crate::ui::scale::Scale;
 
 pub const VERSION: &str = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
@@ -79,6 +79,7 @@ enum Overlay {
     Item(ItemPopup),
     Stage(StagePopup),
     Zoom(ZoomPopup),
+    Drive(DrivePopup),
 }
 
 struct Session {
@@ -122,6 +123,7 @@ pub struct Filepad {
     listings: u64,
     refresh_again: bool,
     shown: bool,
+    drive_here: Option<String>,
     keyboard: Keyboard,
     clipboard: Clipboard,
     terminal: Terminal,
@@ -223,6 +225,7 @@ impl Filepad {
             listings: 0,
             refresh_again: false,
             shown: false,
+            drive_here: None,
             keyboard: Keyboard::new(),
             clipboard: Clipboard::new(cc),
             terminal: Terminal::new(),
@@ -361,10 +364,11 @@ impl Filepad {
             self.landing = true;
         }
         self.entries = entries;
-        self.grid_sel = position.map_or_else(|| self.first_action(), |i| self.tile_of_entry(i));
         self.resolved_cwd = folder.resolved;
         self.watch.follow(&dir);
         self.cwd = dir;
+        self.drive_here = self.current_volume().map(|volume| volume.id.clone());
+        self.grid_sel = position.map_or_else(|| self.first_action(), |i| self.tile_of_entry(i));
         self.shown = true;
         if !moved_meanwhile {
             self.focus = Focus::Grid;
@@ -591,6 +595,7 @@ impl eframe::App for Filepad {
                     Screen::Browser(Overlay::Item(_)) => self.item_popup(ui),
                     Screen::Browser(Overlay::Stage(_)) => self.stage_popup(ui),
                     Screen::Browser(Overlay::Zoom(_)) => self.zoom_popup(ui),
+                    Screen::Browser(Overlay::Drive(_)) => self.drive_popup(ui),
                     _ => {}
                 }
             }
