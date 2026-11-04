@@ -9,7 +9,7 @@ pub fn command(changes: &[EnvChange]) -> Command {
         args: Vec::new(),
         env: changes
             .iter()
-            .filter_map(|(name, value)| Some(((*name).to_owned(), value.clone()?)))
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
             .collect(),
     }
 }
