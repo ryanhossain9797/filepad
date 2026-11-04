@@ -723,11 +723,11 @@ fn a_drive_still_mounting_isnt_removed_and_still_opens() {
         pad.notice().as_deref(),
         Some("Wait for SD Card to finish mounting before removing it")
     );
+    let alpha = pad.path("alpha");
     events
-        .send(Event::Mounted(request, Ok(pad.path("alpha"))))
+        .send(Event::Mounted(request, Ok(alpha.clone())))
         .unwrap();
-    pad.settle();
-    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    pad.until("the drive to open", |app| app.cwd == alpha);
 }
 
 #[test]
