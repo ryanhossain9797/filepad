@@ -2,16 +2,18 @@ use egui::Ui;
 
 use super::apps::name_field_id;
 use super::{Filepad, Screen};
-use crate::embedded::EmbeddedApp;
 use crate::embedded::editor::Editor;
 use crate::embedded::typing::{self, Edited};
+use crate::embedded::{EmbeddedApp, NameApp};
 use crate::input::Input;
+use crate::platform::clipboard::Clipboard;
 use crate::ui::keyboard::{Meta, Moved, Press};
 
 impl Filepad {
     pub(super) fn typing_app(&self) -> bool {
         match self.app() {
             Some(EmbeddedApp::Name(_) | EmbeddedApp::Terminal) => true,
+            Some(EmbeddedApp::Mover(mover)) => mover.is_asking(),
             Some(EmbeddedApp::Editor(editor)) => !editor.confirming_close,
             _ => false,
         }
@@ -81,7 +83,7 @@ impl Filepad {
         match press {
             Press::Meta(Meta::Hide) => self.set_keyboard_visible(false),
             Press::Meta(meta) => self.run_meta(meta, ui.ctx()),
-            Press::Enter if matches!(self.app(), Some(EmbeddedApp::Name(_))) => self.submit_name(),
+            Press::Enter if self.has_name_field() => self.submit_name(),
             Press::Key {
                 modifiers,
                 text: Some(text),
@@ -104,20 +106,11 @@ impl Filepad {
                 }
                 None => Edited::NothingToPaste,
             },
-            Some(EmbeddedApp::Name(name)) => {
-                let edited = typing::edit(
-                    ctx,
-                    name_field_id(),
-                    &mut name.text,
-                    meta,
-                    &mut self.clipboard,
-                    true,
-                );
-                if edited == Edited::Changed {
-                    name.error = None;
-                }
-                edited
-            }
+            Some(EmbeddedApp::Name(name)) => edit_name(ctx, name, meta, &mut self.clipboard),
+            Some(EmbeddedApp::Mover(mover)) => match mover.asking() {
+                Some(name) => edit_name(ctx, name, meta, &mut self.clipboard),
+                None => Edited::Unchanged,
+            },
             Some(EmbeddedApp::Editor(editor)) => editor.edit(ctx, meta, &mut self.clipboard),
             _ => Edited::Unchanged,
         };
@@ -128,11 +121,42 @@ impl Filepad {
 
     pub(super) fn has_text_selection(&self, ctx: &egui::Context) -> bool {
         match self.app() {
-            Some(EmbeddedApp::Name(_)) => typing::has_selection(ctx, name_field_id()),
+            _ if self.has_name_field() => typing::has_selection(ctx, name_field_id()),
             Some(EmbeddedApp::Editor(_)) => typing::has_selection(ctx, Editor::text_id()),
             _ => false,
         }
     }
+}
+
+impl Filepad {
+    pub(super) fn has_name_field(&self) -> bool {
+        match self.app() {
+            Some(EmbeddedApp::Name(_)) => true,
+            Some(EmbeddedApp::Mover(mover)) => mover.is_asking(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn name_app_mut(&mut self) -> Option<&mut NameApp> {
+        match self.app_mut()? {
+            EmbeddedApp::Name(name) => Some(name),
+            EmbeddedApp::Mover(mover) => mover.asking(),
+            _ => None,
+        }
+    }
+}
+
+fn edit_name(
+    ctx: &egui::Context,
+    name: &mut NameApp,
+    meta: Meta,
+    clipboard: &mut Clipboard,
+) -> Edited {
+    let edited = typing::edit(ctx, name_field_id(), &mut name.text, meta, clipboard, true);
+    if edited == Edited::Changed {
+        name.error = None;
+    }
+    edited
 }
 
 pub(super) fn hint(shown: bool, keys_focused: bool, hidden: &'static str) -> &'static str {

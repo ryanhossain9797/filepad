@@ -5,9 +5,11 @@ use egui::{Key, RichText, Ui, ViewportCommand};
 use super::keyboard::hint;
 use super::{Filepad, Overlay, Screen, Session, display_name};
 use crate::embedded::editor::Editor;
+use crate::embedded::mover::Mover;
+use crate::embedded::mover::Phase;
 use crate::embedded::terminal::Terminal;
 use crate::embedded::{self, Control, EmbeddedApp, KeyboardPanel, NameApp, Purpose, Strip};
-use crate::files::jobs::Job;
+use crate::files::operation::Operation;
 use crate::files::ops;
 use crate::input::Input;
 use crate::ui::keyboard::Meta;
@@ -35,6 +37,7 @@ impl Filepad {
         self.keyboard.set_meta(match &app {
             EmbeddedApp::Terminal => Meta::TERMINAL,
             EmbeddedApp::Name(name) if name.is_password() => Meta::PASSWORD,
+            EmbeddedApp::Mover(_) => Meta::PASSWORD,
             _ => Meta::TEXT,
         });
         self.screen = Screen::App(Box::new(Session {
@@ -79,6 +82,7 @@ impl Filepad {
                 self.open(self.cwd.clone(), Some(&player.path));
                 self.notice = self.notice.take().or(notice);
             }
+            EmbeddedApp::Mover(_) => self.reload(),
             EmbeddedApp::Name(_) => {
                 self.egui_ctx.data_mut(|data| {
                     data.remove::<egui::text_edit::TextEditState>(name_field_id());
@@ -97,7 +101,33 @@ impl Filepad {
         }
     }
 
+    pub(super) fn start(&mut self, operation: Operation) {
+        self.leave_select_mode();
+        let mover = Mover::start(operation, &self.egui_ctx);
+        self.open_app(EmbeddedApp::Mover(mover));
+    }
+
+    fn mover_back(&mut self) {
+        let Some(EmbeddedApp::Mover(mover)) = self.app_mut() else {
+            return;
+        };
+        match &mover.phase {
+            Phase::Running => mover.ask_to_cancel(),
+            Phase::Confirming => mover.keep_going(),
+            Phase::Asking(_) => mover.answer(true),
+            Phase::Stopping => {}
+            Phase::Ended(_) => self.close_app(),
+        }
+        if let Some(session) = self.session_mut() {
+            session.control = 0;
+        }
+    }
+
     pub(super) fn request_close(&mut self) {
+        if matches!(self.app(), Some(EmbeddedApp::Mover(_))) {
+            self.mover_back();
+            return;
+        }
         if let Some(session) = self.session_mut()
             && let EmbeddedApp::Editor(editor) = &mut session.app
             && editor.is_dirty()
@@ -136,6 +166,11 @@ impl Filepad {
         let Some(session) = self.session() else {
             return;
         };
+        if matches!(&session.app, EmbeddedApp::Mover(mover) if !mover.shown())
+            || session.app.controls().is_empty()
+        {
+            return;
+        }
         let confirming = matches!(&session.app, EmbeddedApp::Editor(e) if e.confirming_close);
         let terminal = matches!(session.app, EmbeddedApp::Terminal);
         let controls = session.app.controls();
@@ -175,18 +210,27 @@ impl Filepad {
                 self.submit_name();
             }
             Control::Reveal | Control::Conceal => {
-                if let Some(EmbeddedApp::Name(NameApp {
+                if let Some(NameApp {
                     purpose: Purpose::Password { reveal, .. },
                     ..
-                })) = self.app_mut()
+                }) = self.name_app_mut()
                 {
                     *reveal = control == Control::Reveal;
                 }
             }
+            Control::Stop => {
+                if let Some(EmbeddedApp::Mover(mover)) = self.app_mut() {
+                    mover.stop();
+                }
+            }
+            Control::KeepGoing | Control::Skip => self.mover_back(),
             Control::Hide => self.close_app(),
             Control::Exit => {
                 self.close_app();
                 self.terminal.exit();
+            }
+            Control::Cancel if matches!(self.app(), Some(EmbeddedApp::Mover(_))) => {
+                self.mover_back();
             }
             Control::Cancel => {
                 let visible = self.settings.keyboard_visible;
@@ -215,6 +259,10 @@ impl Filepad {
     }
 
     pub(super) fn submit_name(&mut self) {
+        if let Some(EmbeddedApp::Mover(mover)) = self.app_mut() {
+            mover.answer(false);
+            return;
+        }
         let Some(EmbeddedApp::Name(app)) = self.app_mut() else {
             return;
         };
@@ -237,23 +285,12 @@ impl Filepad {
                     (path, text)
                 })
             }
-            Purpose::Password { locked, .. } => {
-                let job = Job::Extract {
-                    archives: vec![locked.archive.clone()],
-                    into: locked.into.clone(),
-                    conflict: locked.conflict,
-                    password: Some(app.text.clone()),
-                };
-                self.close_app();
-                self.jobs.submit(job);
-                return;
-            }
+            Purpose::Password { .. } => return,
             Purpose::Compress { items, .. } => match ops::available(&app.dir, &app.text) {
                 Ok(to) => {
                     let items = items.clone();
                     self.close_app();
-                    self.leave_select_mode();
-                    self.jobs.submit(Job::Compress { items, to });
+                    self.start(Operation::Compress { items, to });
                     return;
                 }
                 Err(why) => Err(why),
@@ -323,6 +360,10 @@ impl Filepad {
             EmbeddedApp::Name(name) => cancelled = name_field(ui, name),
             EmbeddedApp::Terminal => terminal.show(ui, true),
             EmbeddedApp::Editor(editor) => editor.show(ui),
+            EmbeddedApp::Mover(mover) => match mover.asking() {
+                Some(name) => cancelled = name_field(ui, name),
+                None => mover.show(ui),
+            },
             EmbeddedApp::Player(_) => {}
         });
         if let Some(press) = output.press {
@@ -338,6 +379,8 @@ impl Filepad {
                 session.keys_focused = false;
             }
             self.run_control(controls[i], ui);
+        } else if cancelled && matches!(self.app(), Some(EmbeddedApp::Mover(_))) {
+            self.mover_back();
         } else if cancelled {
             self.close_app();
         }
@@ -377,6 +420,16 @@ fn chrome(
             None,
         ),
         EmbeddedApp::Player(player) => (player.name.clone(), "", None),
+        EmbeddedApp::Mover(mover) => {
+            let hint = match &mover.phase {
+                Phase::Running => "A  Select    B  Cancel",
+                Phase::Confirming => "A  Select    B  Keep going",
+                Phase::Asking(_) => hint("A  Select    B  Skip    Start  Keyboard"),
+                Phase::Stopping => "",
+                Phase::Ended(_) => "A  Close    B  Close",
+            };
+            (mover.title.clone(), hint, mover.question())
+        }
     }
 }
 
@@ -418,8 +471,8 @@ pub(super) fn name_field(ui: &mut Ui, rename: &mut NameApp) -> bool {
             Purpose::Rename { name, .. } => {
                 ui.label(RichText::new(format!("Currently {name}")).weak());
             }
-            Purpose::Password { locked, .. } => {
-                let name = locked.archive.file_name().unwrap_or_default().display();
+            Purpose::Password { archive, .. } => {
+                let name = archive.file_name().unwrap_or_default().display();
                 ui.label(RichText::new(format!("{name} is password-protected")).weak());
             }
             _ => {}

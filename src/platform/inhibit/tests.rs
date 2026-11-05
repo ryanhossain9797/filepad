@@ -115,7 +115,7 @@ fn portal(
 fn portal_checks_an_early_response_and_releases_its_request() {
     let bus = Bus::new();
     let (_server, requests, closes) = portal(&bus, Some(0));
-    let lease = Lease::portal(bus.connect()).unwrap();
+    let lease = Lease::portal(bus.connect(), Hold::Playback).unwrap();
     assert_eq!(
         requests.recv_timeout(WAIT).unwrap(),
         (String::new(), 12, REASON.into())
@@ -186,7 +186,7 @@ fn screensaver_stays_inhibited_when_portal_rejects_or_never_responds() {
         let bus = Bus::new();
         let (_portal, requests, closes) = portal(&bus, response);
         let (_screensaver, events) = screensaver(&bus, "/org/freedesktop/ScreenSaver", 7);
-        let leases = acquire(|| Ok(bus.connect())).unwrap();
+        let leases = acquire(Hold::Playback, || Ok(bus.connect())).unwrap();
         assert_eq!(leases.len(), 1);
         assert_eq!(requests.recv_timeout(WAIT).unwrap().1, 12);
         closes.recv_timeout(WAIT).unwrap();
@@ -206,16 +206,16 @@ fn screensaver_stays_inhibited_when_portal_rejects_or_never_responds() {
 #[test]
 fn either_service_can_protect_playback_on_its_own() {
     let bus = Bus::new();
-    assert!(acquire(|| Ok(bus.connect())).is_none());
+    assert!(acquire(Hold::Playback, || Ok(bus.connect())).is_none());
     let (_portal, _requests, closes) = portal(&bus, Some(0));
-    let leases = acquire(|| Ok(bus.connect())).unwrap();
+    let leases = acquire(Hold::Playback, || Ok(bus.connect())).unwrap();
     assert_eq!(leases.len(), 1);
     drop(leases);
     closes.recv_timeout(WAIT).unwrap();
 
     let bus = Bus::new();
     let (_screensaver, events) = screensaver(&bus, "/org/freedesktop/ScreenSaver", 1);
-    let leases = acquire(|| Ok(bus.connect())).unwrap();
+    let leases = acquire(Hold::Playback, || Ok(bus.connect())).unwrap();
     assert_eq!(leases.len(), 1);
     assert!(matches!(
         events.recv_timeout(WAIT).unwrap(),
@@ -234,7 +234,9 @@ fn worker_releases_both_services_on_pause_and_owner_drop() {
     let (_portal, requests, closes) = portal(&bus, Some(0));
     let (_screensaver, events) = screensaver(&bus, "/org/freedesktop/ScreenSaver", 9);
     let (state, receiver) = mpsc::channel();
-    let thread = std::thread::spawn(move || worker(&receiver, || acquire(|| Ok(bus.connect()))));
+    let thread = std::thread::spawn(move || {
+        worker(&receiver, || acquire(Hold::Playback, || Ok(bus.connect())));
+    });
     state.send(true).unwrap();
     requests.recv_timeout(WAIT).unwrap();
     assert!(matches!(
@@ -332,4 +334,20 @@ fn a_failed_request_can_be_retried_after_pause_and_resume() {
     );
     drop(state);
     thread.join().unwrap();
+}
+
+#[test]
+fn a_file_task_holds_off_suspend_only() {
+    let bus = Bus::new();
+    let (_portal, requests, closes) = portal(&bus, Some(0));
+    let (_screensaver, events) = screensaver(&bus, "/org/freedesktop/ScreenSaver", 3);
+    let leases = acquire(Hold::Suspend, || Ok(bus.connect())).unwrap();
+    assert_eq!(leases.len(), 1);
+    assert_eq!(
+        requests.recv_timeout(WAIT).unwrap(),
+        (String::new(), 4, WORKING.into())
+    );
+    assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Empty));
+    drop(leases);
+    closes.recv_timeout(WAIT).unwrap();
 }
