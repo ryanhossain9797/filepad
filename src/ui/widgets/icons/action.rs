@@ -19,10 +19,19 @@ pub(in crate::ui::widgets) fn paint_action(
             paint_plus_badge(painter, rect, &fade);
         }
         ActionIcon::Terminal => paint_terminal_window(painter, rect, &fade),
+        ActionIcon::EmptyTrash => {
+            paint_can(painter, rect, &fade);
+            paint_badge(painter, rect, RED, &fade, |painter, c, r, white| {
+                let stroke = Stroke::new(2.5, white);
+                let arm = r * 0.4;
+                painter.line_segment([c - vec2(arm, arm), c + vec2(arm, arm)], stroke);
+                painter.line_segment([c + vec2(-arm, arm), c + vec2(arm, -arm)], stroke);
+            });
+        }
         ActionIcon::Paste => paint_clipboard_board(painter, rect, &fade),
         ActionIcon::Eject => {
             paint_drive(painter, rect, &fade);
-            paint_badge(painter, rect, &fade, |painter, c, r, white| {
+            paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {
                 painter.add(egui::Shape::convex_polygon(
                     vec![
                         pos2(c.x, c.y - r * 0.55),
@@ -43,7 +52,7 @@ pub(in crate::ui::widgets) fn paint_action(
         }
         ActionIcon::Extract => {
             paint_file(painter, rect, FileType::Archive, &fade);
-            paint_badge(painter, rect, &fade, |painter, c, r, white| {
+            paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {
                 let stroke = Stroke::new(2.5, white);
                 painter.line_segment([pos2(c.x, c.y + r * 0.5), pos2(c.x, c.y - r * 0.5)], stroke);
                 painter.line(
@@ -81,21 +90,55 @@ fn paint_drive(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32
     );
 }
 
+const GREEN: Color32 = Color32::from_rgb(0x5B, 0xBF, 0x6A);
+const RED: Color32 = Color32::from_rgb(0xE5, 0x5B, 0x5B);
+
+fn paint_can(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32) {
+    let grey = fade(Color32::from_rgb(0x5A, 0x63, 0x70));
+    let light = fade(Color32::from_gray(0xC8));
+    let lid = Rect::from_min_max(
+        rect.lerp_inside(vec2(0.14, 0.1)),
+        rect.lerp_inside(vec2(0.86, 0.2)),
+    );
+    let handle = Rect::from_min_max(
+        rect.lerp_inside(vec2(0.38, 0.02)),
+        rect.lerp_inside(vec2(0.62, 0.12)),
+    );
+    painter.rect_filled(handle, CornerRadius::same(2), light);
+    painter.rect_filled(lid, CornerRadius::same(2), light);
+    let body = Rect::from_min_max(
+        rect.lerp_inside(vec2(0.2, 0.24)),
+        rect.lerp_inside(vec2(0.8, 0.94)),
+    );
+    painter.rect_filled(body, CornerRadius::same(5), grey);
+    let stroke = Stroke::new(3.0, fade(Color32::from_rgb(0x78, 0x82, 0x90)));
+    for x in [0.36, 0.5, 0.64] {
+        painter.line_segment(
+            [
+                rect.lerp_inside(vec2(x, 0.34)),
+                rect.lerp_inside(vec2(x, 0.84)),
+            ],
+            stroke,
+        );
+    }
+}
+
 fn paint_badge(
     painter: &Painter,
     rect: Rect,
+    color: Color32,
     fade: &impl Fn(Color32) -> Color32,
     glyph: impl FnOnce(&Painter, Pos2, f32, Color32),
 ) {
     let r = rect.height() * 0.2;
     let c = pos2(rect.right() - r * 0.9, rect.bottom() - r * 0.9);
     painter.circle_filled(c, r + 2.0, fade(Color32::from_rgb(0x1B, 0x1B, 0x1B)));
-    painter.circle_filled(c, r, fade(Color32::from_rgb(0x5B, 0xBF, 0x6A)));
+    painter.circle_filled(c, r, fade(color));
     glyph(painter, c, r, fade(Color32::WHITE));
 }
 
 fn paint_plus_badge(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32) {
-    paint_badge(painter, rect, fade, |painter, c, r, white| {
+    paint_badge(painter, rect, GREEN, fade, |painter, c, r, white| {
         let stroke = Stroke::new(2.5, white);
         let arm = r * 0.5;
         painter.line_segment([pos2(c.x - arm, c.y), pos2(c.x + arm, c.y)], stroke);

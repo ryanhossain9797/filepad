@@ -1,5 +1,6 @@
 mod layout;
 mod storage;
+mod trash;
 
 use std::fs;
 use std::path::{Path, PathBuf};

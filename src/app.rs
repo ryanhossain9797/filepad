@@ -12,6 +12,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use ::trash::TrashItem;
 use egui::{Ui, ViewportCommand};
 
 use self::actions::Tile;
@@ -23,6 +24,7 @@ use crate::embedded::{EmbeddedApp, NameApp};
 use crate::files::entries::{Entry, Kind};
 use crate::files::jobs::{self, Jobs};
 use crate::files::listing::{Listed, Lister};
+use crate::files::trash;
 use crate::files::watch::Watch;
 use crate::input::Mapper;
 use crate::input::gamepad::Gamepads;
@@ -55,6 +57,7 @@ struct Listing {
     keep: Option<Keep>,
     since: Instant,
     focus: Focus,
+    trash: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -67,6 +70,7 @@ struct Keep {
 struct Place {
     label: &'static str,
     path: PathBuf,
+    trash: bool,
 }
 
 enum Screen {
@@ -95,6 +99,7 @@ pub struct Filepad {
     cwd: PathBuf,
     resolved_cwd: PathBuf,
     entries: Vec<Entry>,
+    trash: Option<Vec<TrashItem>>,
     notice: Option<Notice>,
     places: Vec<Place>,
     storage: Storage,
@@ -201,6 +206,7 @@ impl Filepad {
             resolved_cwd: home.clone(),
             focus: Focus::Sidebar,
             entries: Vec::new(),
+            trash: None,
             notice: None,
             grid_sel: 0,
             sidebar_sel: 0,
@@ -283,12 +289,28 @@ impl Filepad {
     }
 
     fn load_folder(&mut self, dir: PathBuf, select: Option<&Path>) {
-        self.request_listing(dir, select.map(Path::to_owned), None);
+        self.request_listing(dir, select.map(Path::to_owned), None, false);
     }
 
-    fn request_listing(&mut self, dir: PathBuf, select: Option<PathBuf>, keep: Option<Keep>) {
+    fn open_trash(&mut self) {
+        self.volume_open = None;
+        self.close_overlay();
+        self.request_listing(trash::home(), None, None, true);
+    }
+
+    fn request_listing(
+        &mut self,
+        dir: PathBuf,
+        select: Option<PathBuf>,
+        keep: Option<Keep>,
+        trash: bool,
+    ) {
         self.listings += 1;
-        self.lister.request(self.listings, dir.clone());
+        if trash {
+            self.lister.request_trash(self.listings);
+        } else {
+            self.lister.request(self.listings, dir.clone());
+        }
         self.listing = Some(Listing {
             id: self.listings,
             dir,
@@ -296,19 +318,28 @@ impl Filepad {
             keep,
             since: Instant::now(),
             focus: self.focus,
+            trash,
         });
         self.refresh_again = false;
     }
 
-    fn loading(&self) -> Option<&Path> {
+    fn loading_listing(&self) -> Option<&Listing> {
         self.listing
             .as_ref()
             .filter(|l| l.keep.is_none() && (!self.shown || l.since.elapsed() >= SPINNER_AFTER))
-            .map(|l| l.dir.as_path())
+    }
+
+    fn loading(&self) -> Option<&Path> {
+        self.loading_listing().map(|l| l.dir.as_path())
     }
 
     fn shown_path(&self) -> &Path {
         self.loading().unwrap_or(&self.cwd)
+    }
+
+    fn shows_trash(&self) -> bool {
+        self.loading_listing()
+            .map_or(self.trash.is_some(), |l| l.trash)
     }
 
     fn poll_listing(&mut self, ctx: &egui::Context) {
@@ -334,6 +365,7 @@ impl Filepad {
             select,
             keep,
             focus,
+            trash,
             ..
         } = listing;
         let moved_meanwhile = self.focus != focus;
@@ -345,7 +377,7 @@ impl Filepad {
             }
         };
         let mut entries = folder.entries;
-        if !self.settings.show_hidden {
+        if !self.settings.show_hidden && !trash {
             entries.retain(|e| !e.hidden);
         }
         let position = select
@@ -356,7 +388,7 @@ impl Filepad {
                     .position(|e| e.kind != Kind::Parent && &e.path == path)
             })
             .or_else(|| entries.iter().position(|e| e.kind != Kind::Parent));
-        if dir == self.cwd {
+        if dir == self.cwd && trash == self.trash.is_some() {
             let listed: HashSet<&PathBuf> = entries.iter().map(|e| &e.path).collect();
             self.selected.retain(|path| listed.contains(path));
         } else {
@@ -365,9 +397,14 @@ impl Filepad {
         }
         self.entries = entries;
         self.resolved_cwd = folder.resolved;
-        self.watch.follow(&dir);
+        self.watch
+            .follow(&if trash { dir.join("info") } else { dir.clone() });
         self.cwd = dir;
-        self.drive_here = self.current_volume().map(|volume| volume.id.clone());
+        self.trash = trash.then_some(folder.trashed);
+        self.drive_here = self
+            .current_volume()
+            .filter(|_| !trash)
+            .map(|volume| volume.id.clone());
         self.grid_sel = position.map_or_else(|| self.first_action(), |i| self.tile_of_entry(i));
         self.shown = true;
         if !moved_meanwhile {
@@ -387,6 +424,9 @@ impl Filepad {
     }
 
     fn go_up(&mut self) {
+        if self.shows_trash() {
+            return;
+        }
         let here = self.loading().unwrap_or(&self.cwd).to_path_buf();
         let Some(parent) = here.parent().map(Path::to_owned) else {
             return;
@@ -405,8 +445,8 @@ impl Filepad {
             }
             Some(Tile::Entry(entry)) => match entry.kind {
                 Kind::Parent => self.go_up(),
-                Kind::Folder => self.open(entry.path.clone(), None),
-                Kind::File => {
+                Kind::Folder if self.trash.is_none() => self.open(entry.path.clone(), None),
+                Kind::Folder | Kind::File => {
                     self.grid_sel = index;
                     self.open_popup();
                 }
@@ -542,7 +582,7 @@ impl Filepad {
             }
             None => {}
         }
-        if !self.cwd.is_dir() {
+        if self.trash.is_none() && !self.cwd.is_dir() {
             let mut dir = self.cwd.clone();
             while !dir.is_dir() && dir.pop() {}
             self.open(dir, None);
@@ -554,7 +594,7 @@ impl Filepad {
             scroll: self.scroll_to_sel,
         };
         let current = self.entry_at(self.grid_sel).map(|e| e.path.clone());
-        self.request_listing(self.cwd.clone(), current, Some(keep));
+        self.request_listing(self.cwd.clone(), current, Some(keep), self.trash.is_some());
     }
 }
 
@@ -634,6 +674,7 @@ fn display_name(path: &Path) -> String {
 fn places(home: &Path) -> Vec<Place> {
     let mut places = vec![
         Place {
+            trash: false,
             label: "Root",
             path: home
                 .ancestors()
@@ -645,6 +686,7 @@ fn places(home: &Path) -> Vec<Place> {
         Place {
             label: "Home",
             path: home.to_owned(),
+            trash: false,
         },
     ];
     let candidates = [
@@ -653,9 +695,18 @@ fn places(home: &Path) -> Vec<Place> {
     ];
     for (label, path) in candidates {
         if let Some(path) = path.filter(|p| p.is_dir() && p != home) {
-            places.push(Place { label, path });
+            places.push(Place {
+                label,
+                path,
+                trash: false,
+            });
         }
     }
+    places.push(Place {
+        label: "Trash",
+        path: trash::home(),
+        trash: true,
+    });
     places
 }
 

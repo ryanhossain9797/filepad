@@ -59,3 +59,22 @@ fn a_group_never_offers_single_item_actions() {
         ["Cut", "Copy", "Compress", "Extract", "Trash", "Delete"]
     );
 }
+
+#[test]
+fn trashed_items_offer_restore_and_delete() {
+    assert_eq!(labels(Applies::Trashed), ["Restore", "Delete"]);
+}
+
+#[test]
+fn a_confirmation_on_its_own_closes_when_cancelled() {
+    let mut popup = ItemPopup::confirm(Vec::new(), ItemAction::Delete);
+    assert!(matches!(popup.handle(Input::Back), Outcome::Close));
+    let mut popup = ItemPopup::confirm(Vec::new(), ItemAction::Delete);
+    assert!(matches!(popup.handle(Input::Confirm), Outcome::Close));
+    let mut popup = ItemPopup::confirm(Vec::new(), ItemAction::Delete);
+    popup.handle(Input::Right);
+    assert!(matches!(
+        popup.handle(Input::Confirm),
+        Outcome::Run(ItemAction::Delete)
+    ));
+}

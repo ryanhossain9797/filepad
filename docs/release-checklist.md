@@ -31,6 +31,7 @@ Run on a Steam Deck with the AppImage from the release build, before tagging. Au
 - [ ] Extract a `.7z`, a `.tar.gz`, a `.tar.xz` and a `.tar.zst` downloaded from the web (an emulator or mod release): each lands in one folder named after it, with executables still runnable.
 - [ ] Extract a password-protected zip and 7z (one made with 7-Zip's "Encrypt file names"): the password prompt opens, the on-screen keyboard types into it, Show reveals what was typed, a wrong password asks again, and Cancel leaves nothing behind.
 - [ ] Start a large copy to the SD card, press Up from the grid's top row and Cancel: the partial copy is removed and the top bar says it was cancelled. Queue two more jobs and use Cancel all.
+- [ ] Trash a file in Home and a folder on the SD card, then open Trash in the sidebar: both are listed, newest first, with where they came from. Restore puts each back; Delete and Empty trash remove them forever (Empty trash asks first). Check that Dolphin's Trash agrees in Desktop Mode.
 - [ ] Create, rename and delete files in the open folder from the terminal and from a desktop app: the grid updates within a moment and keeps the highlighted item.
 
 ## Steam and permissions
