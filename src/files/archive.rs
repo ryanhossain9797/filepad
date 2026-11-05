@@ -99,7 +99,6 @@ pub fn extract(
     dir: &Path,
     conflict: Conflict,
     password: Option<&str>,
-    claim: &mut dyn FnMut(&Path),
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<Extracted, Error> {
     let Some((format, stem)) = format_of(archive) else {
@@ -108,10 +107,9 @@ pub fn extract(
     let mut part_name = archive.file_name().unwrap_or_default().to_os_string();
     part_name.push(".filepad-part");
     let staging = ops::free_name(&dir.join(part_name));
-    claim(&staging);
     fs::create_dir(&staging)?;
     let result = unpack(format, archive, password, &staging, progress).and_then(|skipped| {
-        let folder = place(&staging, &stem, dir, conflict, claim, progress)?;
+        let folder = place(&staging, &stem, dir, conflict, progress)?;
         Ok(Extracted {
             folder,
             skipped_links: skipped.links,
@@ -143,7 +141,6 @@ fn place(
     stem: &OsStr,
     dir: &Path,
     conflict: Conflict,
-    claim: &mut dyn FnMut(&Path),
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<PathBuf, Error> {
     let entries: Vec<_> = fs::read_dir(staging)?.collect::<io::Result<_>>()?;
@@ -159,7 +156,6 @@ fn place(
     if folder == staging {
         return Err(taken());
     }
-    claim(&folder);
     match fs::symlink_metadata(&folder) {
         Ok(_) if !conflict.overwrites() => return Err(taken()),
         Ok(meta) if !meta.is_dir() => return Err(Clash::FileWithFolder.into()),

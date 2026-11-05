@@ -1,0 +1,234 @@
+use std::io::Write;
+use std::thread::JoinHandle;
+
+use super::*;
+use crate::embedded::mover::{Mover, Phase};
+use crate::files::operation::{Operation, State};
+use crate::files::ops::Conflict;
+use crate::platform::inhibit::Inhibitor;
+
+fn mover(pad: &Pad) -> Option<&Mover> {
+    match pad.app().app() {
+        Some(EmbeddedApp::Mover(mover)) => Some(mover),
+        _ => None,
+    }
+}
+
+fn slow_tar(home: &Path) {
+    let made = std::process::Command::new("mkfifo")
+        .arg(home.join("slow.tar"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+}
+
+fn extract(pad: &mut Pad, archive: &str) {
+    let operation = Operation::Extract {
+        archives: vec![pad.path(archive)],
+        into: pad.home.path().to_path_buf(),
+        conflict: Conflict::Fail,
+    };
+    pad.harness.state_mut().start(operation);
+}
+
+fn release(pad: &Pad) -> JoinHandle<()> {
+    let fifo = pad.path("slow.tar");
+    std::thread::spawn(move || {
+        let mut writer = fs::OpenOptions::new().write(true).open(fifo).unwrap();
+        writer.write_all(&[1; 600]).unwrap();
+    })
+}
+
+fn until_shown(pad: &mut Pad) {
+    pad.until(
+        "the Mover to show",
+        |app| matches!(app.app(), Some(EmbeddedApp::Mover(mover)) if mover.shown()),
+    );
+    pad.harness.run_steps(2);
+}
+
+fn until_ended(pad: &mut Pad) {
+    pad.until(
+        "the task to end",
+        |app| matches!(app.app(), Some(EmbeddedApp::Mover(mover)) if !mover.working()),
+    );
+    pad.harness.run_steps(2);
+}
+
+#[test]
+fn paste_runs_in_the_mover_and_comes_back_with_the_message_and_selection() {
+    let mut pad = Pad::new(folders);
+    pad.presses(&[A, Start, Right, A]);
+    assert!(pad.app().staged.is_some());
+    assert!(pad.app().app().is_none());
+    pad.presses(&[B, Right, A, Right, Right, Right, A]);
+    let tile = pad.app().grid_sel;
+    pad.press(A);
+    pad.until("the paste", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert_eq!(pad.notice().as_deref(), Some("Copied note.txt"));
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().grid_sel, tile);
+    assert!(pad.app().entries.iter().any(|e| e.name == "note.txt"));
+}
+
+#[test]
+fn a_quick_task_never_shows_the_mover() {
+    let mut pad = Pad::new(folders);
+    let beta = pad.path("beta");
+    pad.harness
+        .state_mut()
+        .start(Operation::Delete(vec![beta.clone()]));
+    pad.harness.step();
+    assert!(mover(&pad).is_none_or(|mover| !mover.shown()));
+    assert!(pad.harness.query_by_label("Home").is_some());
+    pad.until("the delete", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert_eq!(pad.notice().as_deref(), Some("Deleted beta"));
+    assert!(!beta.exists());
+}
+
+#[test]
+fn cancel_asks_first_and_then_shows_what_wasnt_done() {
+    let mut pad = Pad::new(slow_tar);
+    let (inhibit, held) = Inhibitor::recording();
+    pad.harness.state_mut().inhibit = Some(inhibit);
+    let browsing = (pad.app().focus, pad.app().grid_sel);
+    extract(&mut pad, "slow.tar");
+    until_shown(&mut pad);
+    assert_eq!(held.try_iter().collect::<Vec<_>>(), [true]);
+    assert_eq!(mover(&pad).unwrap().title, "Extracting slow.tar");
+
+    pad.presses(&[Down, Right, Left]);
+    assert_eq!((pad.app().focus, pad.app().grid_sel), browsing);
+    pad.press(B);
+    assert!(matches!(mover(&pad).unwrap().phase, Phase::Confirming));
+    assert_eq!(
+        mover(&pad).unwrap().question().as_deref(),
+        Some("Stop extracting? What's already done stays done")
+    );
+    pad.press(B);
+    assert!(matches!(mover(&pad).unwrap().phase, Phase::Running));
+    pad.presses(&[A, A]);
+    assert!(matches!(mover(&pad).unwrap().phase, Phase::Stopping));
+
+    let writer = release(&pad);
+    until_ended(&mut pad);
+    writer.join().unwrap();
+    let mover = mover(&pad).unwrap();
+    assert!(matches!(&mover.phase, Phase::Ended(why) if why == "Cancelled extracting slow.tar"));
+    assert_eq!(mover.items[0].1, State::Waiting);
+    assert_eq!(held.try_iter().collect::<Vec<_>>(), [false]);
+    assert!(!pad.path("slow").exists());
+    assert!(!pad.path("slow.tar.filepad-part").exists());
+    pad.press(A);
+    assert!(pad.app().app().is_none());
+}
+
+#[test]
+fn a_failure_stays_on_the_mover_with_each_items_state() {
+    let mut pad = Pad::new(slow_tar);
+    let (inhibit, held) = Inhibitor::recording();
+    pad.harness.state_mut().inhibit = Some(inhibit);
+    extract(&mut pad, "slow.tar");
+    until_shown(&mut pad);
+    let writer = release(&pad);
+    until_ended(&mut pad);
+    writer.join().unwrap();
+    let mover = mover(&pad).unwrap();
+    assert!(
+        matches!(&mover.phase, Phase::Ended(why) if why.starts_with("Couldn't extract slow.tar"))
+    );
+    assert!(matches!(mover.items[0].1, State::Failed(_)));
+    assert_eq!(held.try_iter().collect::<Vec<_>>(), [true, false]);
+    assert!(pad.harness.query_by_label("Close").is_some());
+    pad.press(B);
+    assert!(pad.app().app().is_none());
+}
+
+fn password_prompt(pad: &Pad) -> Option<(bool, Option<String>)> {
+    match &mover(pad)?.phase {
+        Phase::Asking(name) => Some((name.revealed(), name.error.clone())),
+        _ => None,
+    }
+}
+
+fn type_password(pad: &mut Pad, text: &str) {
+    if let Some(name) = pad.harness.state_mut().name_app_mut() {
+        name.text = text.to_owned();
+    }
+}
+
+fn secret_zip(home: &Path) {
+    let options = zip::write::SimpleFileOptions::default()
+        .with_aes_encryption(zip::AesMode::Aes256, "hunter2");
+    let mut zip = zip::ZipWriter::new(fs::File::create(home.join("secret.zip")).unwrap());
+    zip.start_file("a.txt", options).unwrap();
+    zip.write_all(b"hidden").unwrap();
+    zip.finish().unwrap();
+}
+
+fn until_asked(pad: &mut Pad) {
+    pad.until(
+        "the password prompt",
+        |app| matches!(app.app(), Some(EmbeddedApp::Mover(mover)) if mover.is_asking()),
+    );
+    pad.harness.run_steps(2);
+}
+
+#[test]
+fn a_locked_archive_is_asked_about_inside_the_mover_until_the_password_is_right() {
+    let mut pad = Pad::new(secret_zip);
+    extract(&mut pad, "secret.zip");
+    until_asked(&mut pad);
+    assert_eq!(password_prompt(&pad), Some((false, None)));
+    assert!(pad.app().keyboard_shown());
+
+    pad.presses(&[B, Right, A]);
+    assert_eq!(password_prompt(&pad), Some((true, None)));
+    pad.presses(&[Left, Left]);
+
+    type_password(&mut pad, "nope");
+    pad.press(A);
+    pad.until("the prompt to come back", |app| {
+        matches!(app.app(), Some(EmbeddedApp::Mover(mover))
+            if matches!(&mover.phase, Phase::Asking(name) if name.error.is_some()))
+    });
+    assert_eq!(
+        password_prompt(&pad),
+        Some((false, Some("Wrong password, try again".to_owned())))
+    );
+    assert!(!pad.path("secret").exists());
+
+    type_password(&mut pad, "hunter2");
+    pad.press(A);
+    pad.until("the extraction", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Extracted secret.zip into secret")
+    );
+    assert_eq!(
+        fs::read_to_string(pad.path("secret/a.txt")).unwrap(),
+        "hidden"
+    );
+}
+
+#[test]
+fn skip_leaves_a_locked_archive_out() {
+    let mut pad = Pad::new(secret_zip);
+    extract(&mut pad, "secret.zip");
+    until_asked(&mut pad);
+    pad.presses(&[B, B]);
+    pad.until("the task to finish", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Nothing extracted (1 left out without a password)")
+    );
+    assert!(!pad.path("secret").exists());
+}

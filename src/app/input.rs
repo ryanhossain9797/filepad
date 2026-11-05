@@ -27,14 +27,6 @@ impl Filepad {
         inputs
     }
 
-    pub(super) fn run_job_control(&self, index: usize) {
-        if index == 0 {
-            self.jobs.cancel();
-        } else {
-            self.jobs.cancel_all();
-        }
-    }
-
     pub(super) fn apply(&mut self, input: Input, ui: &Ui) {
         self.landing = false;
         if matches!(self.screen, Screen::App(_)) {
@@ -68,21 +60,8 @@ impl Filepad {
         let last_row = self.sidebar_rows() - 1;
 
         match (self.focus, input) {
-            (Focus::Jobs, Input::Down | Input::Back) => self.focus = Focus::Grid,
-            (Focus::Jobs, Input::Left) => self.job_sel = 0,
-            (Focus::Jobs, Input::Right) => {
-                self.job_sel = usize::from(self.jobs.queued() > 0);
-            }
-            (Focus::Jobs, Input::Confirm) => self.run_job_control(self.job_sel),
-            (Focus::Jobs, _) => {}
             (Focus::Grid, Input::Left) if self.loading().is_some() => self.focus = Focus::Sidebar,
             (Focus::Grid, input) if self.loading().is_some() && input != Input::Back => {}
-            (Focus::Grid, Input::Up)
-                if self.jobs.is_busy() && self.layout().row(self.grid_sel) == 0 =>
-            {
-                self.focus = Focus::Jobs;
-                self.job_sel = 0;
-            }
             (Focus::Grid, Input::Menu) => self.open_popup(),
             (_, Input::Back) if self.select_mode => self.leave_select_mode(),
             (_, Input::Back) => self.go_up(),

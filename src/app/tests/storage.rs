@@ -179,7 +179,7 @@ fn removal_closes_paste_before_a_queued_confirm_can_overwrite_home() {
     pad.press(A);
     assert!(!pad.stage_popup_open());
     assert!(pad.app().staged.is_some());
-    assert!(!pad.app().jobs.is_busy());
+    assert!(!matches!(pad.app().app(), Some(EmbeddedApp::Mover(_))));
     assert_eq!(
         fs::read_to_string(pad.path("note.txt")).unwrap(),
         "valuable home file"
@@ -216,10 +216,7 @@ fn a_mount_reply_closes_the_old_folders_item_and_paste_popups() {
 }
 
 #[test]
-fn refresh_and_completed_jobs_preserve_pending_mount_navigation() {
-    use crate::files::jobs::Job;
-    use crate::files::ops::Conflict;
-
+fn refresh_preserves_pending_mount_navigation() {
     let mut pad = Pad::new(folders);
     let (storage, requests, events) = Storage::recording();
     pad.harness.state_mut().storage = storage;
@@ -230,13 +227,7 @@ fn refresh_and_completed_jobs_preserve_pending_mount_navigation() {
     pad.harness.state_mut().reload();
     pad.harness.state_mut().toggle_hidden();
     assert_eq!(pad.app().volume_open.as_ref(), Some(&request));
-    let pairs = vec![(pad.path("alpha/note.txt"), pad.path("copy.txt"))];
-    pad.harness.state_mut().jobs.submit(Job::Copy {
-        pairs,
-        conflict: Conflict::Fail,
-    });
-    pad.until("copy and its directory refresh", |app| !app.jobs.is_busy());
-    assert_eq!(fs::read_to_string(pad.path("copy.txt")).unwrap(), "hello\n");
+    pad.settle();
     assert_eq!(pad.app().volume_open.as_ref(), Some(&request));
     events
         .send(Event::Mounted(request, Ok(pad.path("beta"))))
@@ -624,27 +615,6 @@ fn the_grid_tile_removes_the_drive_being_browsed_and_failures_are_shown() {
     assert_eq!(
         pad.notice().as_deref(),
         Some("Couldn't remove USB Games safely: target is busy")
-    );
-}
-
-#[test]
-fn no_drive_is_removed_while_any_job_runs() {
-    let mut pad = Pad::new(folders);
-    let (storage, _, releases, _events) = Storage::recording_releases();
-    pad.harness.state_mut().storage = storage;
-    let mount = pad.path("alpha");
-    update(
-        &mut pad,
-        vec![volume("usb", "USB Games", Some(mount.clone()))],
-    );
-    let mut jobs = crate::files::jobs::Jobs::without_worker();
-    jobs.submit(crate::files::jobs::Job::Delete(vec![pad.path("beta")]));
-    pad.harness.state_mut().jobs = jobs;
-    pad.harness.state_mut().remove_safely("usb");
-    assert!(releases.try_recv().is_err());
-    assert_eq!(
-        pad.notice().as_deref(),
-        Some("Wait for the current job to finish before removing USB Games")
     );
 }
 

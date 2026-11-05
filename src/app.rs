@@ -8,7 +8,7 @@ mod storage;
 mod view;
 mod zoom;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -18,17 +18,17 @@ use egui::{Ui, ViewportCommand};
 use self::actions::Tile;
 use self::staging::Staged;
 use crate::dev::Tools;
+use crate::embedded::EmbeddedApp;
 use crate::embedded::player::{Video, engine::Event};
 use crate::embedded::terminal::Terminal;
-use crate::embedded::{EmbeddedApp, NameApp};
 use crate::files::entries::{Entry, Kind};
-use crate::files::jobs::{self, Jobs};
 use crate::files::listing::{Listed, Lister};
 use crate::files::trash;
 use crate::files::watch::Watch;
 use crate::input::Mapper;
 use crate::input::gamepad::Gamepads;
 use crate::platform::clipboard::Clipboard;
+use crate::platform::inhibit::{Hold, Inhibitor};
 use crate::platform::steam_client::{self, Steam};
 use crate::platform::storage::{MountRequest, Storage};
 use crate::settings::Settings;
@@ -45,7 +45,6 @@ const SIDEBAR_WIDTH: f32 = 240.0;
 enum Focus {
     Sidebar,
     Grid,
-    Jobs,
 }
 
 const SPINNER_AFTER: Duration = Duration::from_millis(150);
@@ -113,14 +112,12 @@ pub struct Filepad {
     cols: usize,
     scroll_to_sel: bool,
     landing: bool,
-    job_sel: usize,
     viewport_height: f32,
     scale: Scale,
     dev: Tools,
     screen: Screen,
     staged: Option<Staged>,
-    jobs: Jobs,
-    locked: VecDeque<jobs::Locked>,
+    inhibit: Option<Inhibitor>,
     watch: Watch,
     lister: Lister,
     steam: Option<Steam>,
@@ -168,6 +165,7 @@ impl Filepad {
             fit_to_output,
         );
         app.storage = Storage::spawn(cc.egui_ctx.clone());
+        app.inhibit = Inhibitor::new(Hold::Suspend);
         if let Some(problem) = problem {
             app.show_error(problem);
         }
@@ -216,14 +214,12 @@ impl Filepad {
             cols: 1,
             scroll_to_sel: false,
             landing: true,
-            job_sel: 0,
             viewport_height: 0.0,
             scale: Scale::new(fit_to_output),
             dev: Tools::from_env(),
             screen: Screen::Browser(Overlay::None),
             staged: None,
-            jobs: Jobs::spawn(cc.egui_ctx.clone()),
-            locked: VecDeque::new(),
+            inhibit: None,
             watch: Watch::new(cc.egui_ctx.clone()),
             lister: Lister::spawn(cc.egui_ctx.clone()),
             steam: steam_client::steam().cloned(),
@@ -518,33 +514,25 @@ impl Filepad {
         }
     }
 
-    fn poll_jobs(&mut self) {
-        let finished = self.jobs.poll();
-        if finished.is_empty() {
-            return;
-        }
-        for done in finished {
-            self.locked.extend(done.locked);
-            match done.result {
-                Ok(text) if text.is_empty() => {}
-                Ok(text) => self.show_info(text),
-                Err(err @ jobs::Error::Cancelled(_)) => self.show_info(err.to_string()),
-                Err(err) => self.show_error(err),
-            }
-        }
-        self.reload();
-        if !self.jobs.is_busy() && self.focus == Focus::Jobs {
-            self.focus = Focus::Grid;
-        }
-        self.job_sel = self.job_sel.min(usize::from(self.jobs.queued() > 0));
-    }
-
-    fn ask_for_password(&mut self) {
-        if matches!(self.screen, Screen::Browser(Overlay::None))
-            && self.volume_open.is_none()
-            && let Some(locked) = self.locked.pop_front()
+    fn poll_mover(&mut self) {
+        let mut finished = None;
+        let mut working = false;
+        if let Some(session) = self.session_mut()
+            && let EmbeddedApp::Mover(mover) = &mut session.app
         {
-            self.open_app(EmbeddedApp::Name(NameApp::password(locked)));
+            finished = mover.poll();
+            working = mover.working() && finished.is_none();
+            let last = mover.controls().len().saturating_sub(1);
+            session.control = session.control.min(last);
+        }
+        if let Some(inhibit) = &mut self.inhibit {
+            inhibit.set_active(working);
+        }
+        if let Some(text) = finished {
+            self.close_app();
+            if !text.is_empty() {
+                self.show_info(text);
+            }
         }
     }
 
@@ -565,11 +553,9 @@ impl Filepad {
             session.control = 0;
             session.quit_after_close = true;
             self.show_error(why);
-        } else if self.jobs.is_busy() {
+        } else if matches!(self.app(), Some(EmbeddedApp::Mover(mover)) if mover.working()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.show_error(
-                "Wait for the current job to finish, or cancel it from the top bar, before quitting",
-            );
+            self.show_error("Wait for this to finish, or cancel it, before quitting");
         }
     }
 
@@ -602,8 +588,7 @@ impl eframe::App for Filepad {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.scale
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
-        self.poll_jobs();
-        self.ask_for_password();
+        self.poll_mover();
         self.poll_listing(ctx);
         if self.watch.take_changed() {
             self.reload();
@@ -628,9 +613,10 @@ impl eframe::App for Filepad {
             self.apply(input, ui);
         }
 
+        let mover_hidden = matches!(self.app(), Some(EmbeddedApp::Mover(mover)) if !mover.shown());
         match &self.screen {
-            Screen::App(_) => self.app_view(ui, frame),
-            Screen::Browser(_) => {
+            Screen::App(_) if !mover_hidden => self.app_view(ui, frame),
+            _ => {
                 self.sidebar(ui);
                 self.top_bar(ui);
                 self.grid(ui);

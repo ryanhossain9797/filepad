@@ -1,16 +1,15 @@
 use egui::{Align, Color32, FontId, RichText, Ui, Vec2, ViewportCommand, vec2};
 
 use super::actions::Tile;
-use super::{Filepad, Focus, GAP, Overlay, SIDEBAR_WIDTH, VERSION};
+use super::{Filepad, Focus, GAP, Overlay, SIDEBAR_WIDTH, Screen, VERSION};
 use crate::files::entries::{self, Entry, Kind};
 use crate::files::trash;
 use crate::ui::popup::ZoomPopup;
-use crate::ui::widgets::{self, Highlight, Icon, Marquee, TILE};
+use crate::ui::widgets::{self, Highlight, Marquee, TILE};
 
 impl Filepad {
     pub(super) fn top_bar(&self, ui: &mut Ui) {
         let (name, detail) = self.highlighted();
-        let mut clicked = None;
         egui::Panel::top("path")
             .frame(widgets::card(ui))
             .show_separator_line(false)
@@ -40,26 +39,15 @@ impl Filepad {
                             .salt("name"),
                     );
                     ui.add_space(8.0);
-                    clicked = self.status_lines(ui, &detail, fade);
+                    self.status_lines(ui, &detail, fade);
                 });
                 ui.add_space(6.0);
             });
-        if let Some(index) = clicked {
-            self.run_job_control(index);
-        }
     }
 
     pub(super) fn highlighted(&self) -> (String, String) {
         match self.focus {
             Focus::Grid if self.loading().is_some() => ("Loading…".to_owned(), String::new()),
-            Focus::Jobs if self.job_sel == 1 => (
-                "Cancel all".to_owned(),
-                "A stops the running job and drops the queued ones".to_owned(),
-            ),
-            Focus::Jobs => (
-                "Cancel".to_owned(),
-                "A stops the running job and removes what it partly wrote".to_owned(),
-            ),
             Focus::Grid => match self.tile(self.grid_sel) {
                 Some(Tile::Entry(e)) => (e.name.clone(), self.detail(e)),
                 Some(Tile::Action(action)) => self.action_detail(action),
@@ -116,50 +104,14 @@ impl Filepad {
         }
     }
 
-    pub(super) fn status_lines(&self, ui: &mut Ui, detail: &str, fade: Color32) -> Option<usize> {
-        let mut clicked = None;
-        let status = self.jobs.status();
-        let strong = ui.visuals().strong_text_color();
-        let weak = ui.visuals().weak_text_color();
-        if let Some(status) = &status {
-            match status.fraction {
-                Some(fraction) => {
-                    ui.add(
-                        egui::ProgressBar::new(fraction)
-                            .desired_width(160.0)
-                            .show_percentage(),
-                    );
-                }
-                None => {
-                    ui.add(egui::Spinner::new().size(14.0));
-                }
-            }
-            ui.add_space(8.0);
-            let focused = self.focus == Focus::Jobs;
-            let mut controls = vec![(0, "Cancel")];
-            if self.jobs.queued() > 0 {
-                controls.push((1, "Cancel all"));
-            }
-            for (index, label) in controls {
-                let highlighted = focused && self.job_sel == index;
-                if widgets::bar_button(ui, (Icon::Clear, label), highlighted).clicked() {
-                    clicked = Some(index);
-                }
-            }
-            ui.add_space(8.0);
-            ui.add(Marquee::new(&status.text, widgets::body(ui), strong, fade).salt("job"));
+    pub(super) fn status_lines(&self, ui: &mut Ui, detail: &str, fade: Color32) {
+        if let Some(notice) = &self.notice {
+            let color = widgets::notice_color(ui, notice.is_error);
+            ui.add(Marquee::new(&notice.text, widgets::body(ui), color, fade).salt("notice"));
+        } else {
+            let weak = ui.visuals().weak_text_color();
+            ui.add(Marquee::new(detail, widgets::body(ui), weak, fade).salt("detail"));
         }
-        match &self.notice {
-            Some(notice) => {
-                let color = widgets::notice_color(ui, notice.is_error);
-                ui.add(Marquee::new(&notice.text, widgets::body(ui), color, fade).salt("notice"));
-            }
-            None if status.is_none() => {
-                ui.add(Marquee::new(detail, widgets::body(ui), weak, fade).salt("detail"));
-            }
-            None => {}
-        }
-        clicked
     }
 
     pub(super) fn sidebar_rows(&self) -> usize {
@@ -181,6 +133,9 @@ impl Filepad {
     }
 
     fn sidebar_clicks(&mut self, clicked: Option<usize>, menu: Option<usize>, ctx: &egui::Context) {
+        if matches!(self.screen, Screen::App(_)) {
+            return;
+        }
         for (i, menu) in [(clicked, false), (menu, true)]
             .into_iter()
             .filter_map(|(row, menu)| Some((row?, menu)))
@@ -201,6 +156,9 @@ impl Filepad {
         [clicked, double_clicked, right_clicked]: [Option<usize>; 3],
         ctx: &egui::Context,
     ) {
+        if matches!(self.screen, Screen::App(_)) {
+            return;
+        }
         if let Some(i) = clicked.or(double_clicked).or(right_clicked) {
             self.notice = None;
             self.focus = Focus::Grid;

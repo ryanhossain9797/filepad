@@ -132,9 +132,6 @@ impl Filepad {
 
     pub(super) fn run_action(&mut self, action: Action, ctx: &Context) {
         match action {
-            Action::NewFile | Action::NewFolder if self.jobs.is_inside_pending(&self.cwd) => {
-                self.show_info("Wait for the current job to finish before adding here");
-            }
             Action::NewFile | Action::NewFolder => {
                 self.leave_select_mode();
                 let folder = action == Action::NewFolder;
@@ -153,10 +150,6 @@ impl Filepad {
                     self.entries.iter().map(|e| e.path.clone()).collect();
                 if everything.is_empty() {
                     self.show_info("The Trash is already empty");
-                } else if let Some(busy) =
-                    self.entries.iter().find(|e| self.jobs.is_pending(&e.path))
-                {
-                    self.show_info(format!("Still working on {}", busy.name));
                 } else {
                     self.leave_select_mode();
                     let popup = ItemPopup::confirm(everything, ItemAction::Delete);
