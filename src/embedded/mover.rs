@@ -87,6 +87,7 @@ impl Mover {
                         item.1 = state;
                     }
                 }
+                Event::Password { .. } if matches!(self.phase, Phase::Stopping) => {}
                 Event::Password { index, wrong } => {
                     let archive = self.archives.get(index).cloned().unwrap_or_default();
                     self.phase = Phase::Asking(NameApp::password(archive, wrong));

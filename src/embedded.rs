@@ -34,18 +34,7 @@ impl EmbeddedApp {
                 Purpose::Compress { .. } => {
                     &[Control::Compress, Control::Cancel, Control::Keyboard]
                 }
-                Purpose::Password { reveal: false, .. } => &[
-                    Control::Extract,
-                    Control::Reveal,
-                    Control::Cancel,
-                    Control::Keyboard,
-                ],
-                Purpose::Password { reveal: true, .. } => &[
-                    Control::Extract,
-                    Control::Conceal,
-                    Control::Cancel,
-                    Control::Keyboard,
-                ],
+                Purpose::Password { .. } => &[Control::Cancel],
             },
             EmbeddedApp::Terminal => &[Control::Hide, Control::Exit, Control::Keyboard],
             EmbeddedApp::Editor(editor) if editor.confirming_close => {
@@ -199,10 +188,6 @@ impl NameApp {
 
     pub fn revealed(&self) -> bool {
         matches!(self.purpose, Purpose::Password { reveal: true, .. })
-    }
-
-    pub fn is_password(&self) -> bool {
-        matches!(self.purpose, Purpose::Password { .. })
     }
 
     pub fn title(&self) -> String {
