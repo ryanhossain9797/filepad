@@ -15,6 +15,7 @@ pub enum ItemAction {
     MakeExecutable,
     Compress,
     Extract,
+    Restore,
     Trash,
     Delete,
 }
@@ -31,6 +32,7 @@ impl ItemAction {
             ItemAction::MakeExecutable => (Icon::MakeExecutable, "Make executable"),
             ItemAction::Compress => (Icon::Compress, "Compress"),
             ItemAction::Extract => (Icon::Extract, "Extract"),
+            ItemAction::Restore => (Icon::Restore, "Restore"),
             ItemAction::Trash => (Icon::Trash, "Trash"),
             ItemAction::Delete => (Icon::Delete, "Delete"),
         }
@@ -72,6 +74,7 @@ pub enum Applies {
     File(FileActions),
     Folder,
     Many { archives: bool },
+    Trashed,
 }
 
 pub struct ItemPopup {
@@ -81,6 +84,7 @@ pub struct ItemPopup {
     confirming: Option<ItemAction>,
     confirm_selected: bool,
     follow_selection: bool,
+    only_confirm: bool,
 }
 
 impl ItemPopup {
@@ -90,14 +94,17 @@ impl ItemPopup {
     }
 
     pub fn new(targets: Vec<PathBuf>, applies: Applies) -> Self {
+        if let Applies::Trashed = applies {
+            return Self::with(targets, vec![ItemAction::Restore, ItemAction::Delete]);
+        }
         let file = match applies {
             Applies::File(file) => Some(file),
-            Applies::Folder | Applies::Many { .. } => None,
+            Applies::Folder | Applies::Many { .. } | Applies::Trashed => None,
         };
         let archives = match applies {
             Applies::File(file) => file.archive,
             Applies::Many { archives } => archives,
-            Applies::Folder => false,
+            Applies::Folder | Applies::Trashed => false,
         };
         let one = !matches!(applies, Applies::Many { .. });
         let actions = [
@@ -118,6 +125,18 @@ impl ItemPopup {
         .into_iter()
         .flatten()
         .collect();
+        Self::with(targets, actions)
+    }
+
+    pub fn confirm(targets: Vec<PathBuf>, action: ItemAction) -> Self {
+        Self {
+            confirming: Some(action),
+            only_confirm: true,
+            ..Self::with(targets, vec![action])
+        }
+    }
+
+    fn with(targets: Vec<PathBuf>, actions: Vec<ItemAction>) -> Self {
         Self {
             targets,
             actions,
@@ -125,6 +144,7 @@ impl ItemPopup {
             confirming: None,
             confirm_selected: false,
             follow_selection: true,
+            only_confirm: false,
         }
     }
 
@@ -157,6 +177,9 @@ impl ItemPopup {
             (Some(_), Input::Right) => self.confirm_selected = true,
             (Some(action), Input::Confirm) if self.confirm_selected => {
                 return Outcome::Run(action);
+            }
+            (Some(_), Input::Confirm | Input::Back) if self.only_confirm => {
+                return Outcome::Close;
             }
             (Some(_), Input::Confirm | Input::Back) => self.confirming = None,
 
@@ -204,6 +227,7 @@ impl ItemPopup {
                     Some(prompt),
                 );
                 match clicked {
+                    Some(0) if self.only_confirm => outcome = Outcome::Close,
                     Some(0) => {
                         self.confirming = None;
                         self.follow_selection = true;

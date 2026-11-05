@@ -3,6 +3,7 @@ use egui::{Align, Color32, FontId, RichText, Ui, Vec2, ViewportCommand, vec2};
 use super::actions::Tile;
 use super::{Filepad, Focus, GAP, Overlay, SIDEBAR_WIDTH, VERSION};
 use crate::files::entries::{self, Entry, Kind};
+use crate::files::trash;
 use crate::ui::popup::ZoomPopup;
 use crate::ui::widgets::{self, Highlight, Icon, Marquee, TILE};
 
@@ -18,7 +19,11 @@ impl Filepad {
                 let weak = ui.visuals().weak_text_color();
                 let strong = ui.visuals().strong_text_color();
                 ui.add_space(6.0);
-                let path = self.shown_path().display().to_string();
+                let path = if self.shows_trash() {
+                    "Trash".to_owned()
+                } else {
+                    self.shown_path().display().to_string()
+                };
                 ui.add(
                     Marquee::new(&path, FontId::proportional(15.0), weak, fade)
                         .show_end()
@@ -56,14 +61,19 @@ impl Filepad {
                 "A stops the running job and removes what it partly wrote".to_owned(),
             ),
             Focus::Grid => match self.tile(self.grid_sel) {
-                Some(Tile::Entry(e)) => (e.name.clone(), detail(e)),
+                Some(Tile::Entry(e)) => (e.name.clone(), self.detail(e)),
                 Some(Tile::Action(action)) => self.action_detail(action),
                 None => (String::new(), String::new()),
             },
             Focus::Sidebar => match self.sidebar_row(self.sidebar_sel) {
                 SidebarRow::Place(i) => {
                     let place = &self.places[i];
-                    (place.label.to_owned(), place.path.display().to_string())
+                    let detail = if place.trash {
+                        "What you moved to Trash, to restore or delete forever".to_owned()
+                    } else {
+                        place.path.display().to_string()
+                    };
+                    (place.label.to_owned(), detail)
                 }
                 SidebarRow::Volume(i) => {
                     let volume = &self.storage.volumes()[i];
@@ -201,9 +211,9 @@ impl Filepad {
                 self.activate(i, ctx);
             }
         } else if let Some(i) = clicked
-            && self
-                .entry_at(i)
-                .is_none_or(|entry| entry.kind != Kind::File)
+            && self.entry_at(i).is_none_or(|entry| {
+                entry.kind == Kind::Parent || (entry.kind == Kind::Folder && self.trash.is_none())
+            })
         {
             self.activate(i, ctx);
         }
@@ -232,6 +242,7 @@ impl Filepad {
 
     pub(super) fn run_sidebar(&mut self, index: usize, ctx: &egui::Context) {
         match self.sidebar_row(index) {
+            SidebarRow::Place(i) if self.places[i].trash => self.open_trash(),
             SidebarRow::Place(i) => {
                 let path = self.places[i].path.clone();
                 self.open(path, None);
@@ -438,11 +449,22 @@ impl Filepad {
     }
 }
 
-pub(super) fn detail(entry: &Entry) -> String {
-    match entry.kind {
-        Kind::Parent => entry.path.display().to_string(),
-        Kind::Folder => "Folder".to_owned(),
-        Kind::File => entries::format_size(entry.size),
+impl Filepad {
+    pub(super) fn detail(&self, entry: &Entry) -> String {
+        let kind = match entry.kind {
+            Kind::Parent => return entry.path.display().to_string(),
+            Kind::Folder => "Folder".to_owned(),
+            Kind::File => entries::format_size(entry.size),
+        };
+        let from = self
+            .trash
+            .iter()
+            .flatten()
+            .find(|item| trash::key(item) == entry.path);
+        match from {
+            Some(item) => format!("{kind} · from {}", item.original_parent.display()),
+            None => kind,
+        }
     }
 }
 
