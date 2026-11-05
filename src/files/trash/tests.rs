@@ -94,3 +94,28 @@ fn restoring_over_something_new_says_what_is_in_the_way() {
         },
     );
 }
+
+#[test]
+fn what_already_left_the_trash_is_skipped() {
+    in_own_trash(
+        "files::trash::tests::what_already_left_the_trash_is_skipped",
+        |home| {
+            fs::write(home.join("a.txt"), "a").unwrap();
+            fs::write(home.join("b.txt"), "b").unwrap();
+            ::trash::delete_all([home.join("a.txt"), home.join("b.txt")]).unwrap();
+            let (_, items) = listed_from(home);
+            let gone: Vec<_> = items
+                .iter()
+                .filter(|i| i.name == "a.txt")
+                .cloned()
+                .collect();
+            restore(gone).unwrap();
+
+            purge(&items).unwrap();
+            assert!(listed_from(home).0.is_empty());
+            restore(items).unwrap();
+            assert_eq!(fs::read_to_string(home.join("a.txt")).unwrap(), "a");
+            assert!(!home.join("b.txt").exists());
+        },
+    );
+}

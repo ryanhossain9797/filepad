@@ -78,10 +78,6 @@ impl Filepad {
         }
     }
 
-    fn trashed_paths(&self) -> Vec<PathBuf> {
-        self.entries.iter().map(|e| e.path.clone()).collect()
-    }
-
     pub(super) fn first_action(&self) -> usize {
         self.parents()
     }
@@ -99,7 +95,7 @@ impl Filepad {
             Action::EmptyTrash => (
                 ActionIcon::EmptyTrash,
                 "Empty trash".to_owned(),
-                !self.trashed_paths().is_empty(),
+                !self.entries.is_empty(),
             ),
         }
     }
@@ -109,7 +105,7 @@ impl Filepad {
             Action::NewFile => "Create an empty file in this folder",
             Action::NewFolder => "Create a folder in this folder",
             Action::Terminal => "A shell in this folder. It keeps running when hidden",
-            Action::EmptyTrash if self.trashed_paths().is_empty() => "The Trash is empty",
+            Action::EmptyTrash if self.entries.is_empty() => "The Trash is empty",
             Action::EmptyTrash => "Delete everything in the Trash forever",
             Action::Clipboard => match &self.staged {
                 Some(staged) => return (staged.title(), staged.detail()),
@@ -153,9 +149,14 @@ impl Filepad {
                 self.show_info("Nothing to paste yet: Cut, Copy or Extract something first");
             }
             Action::EmptyTrash => {
-                let everything = self.trashed_paths();
+                let everything: Vec<PathBuf> =
+                    self.entries.iter().map(|e| e.path.clone()).collect();
                 if everything.is_empty() {
                     self.show_info("The Trash is already empty");
+                } else if let Some(busy) =
+                    self.entries.iter().find(|e| self.jobs.is_pending(&e.path))
+                {
+                    self.show_info(format!("Still working on {}", busy.name));
                 } else {
                     self.leave_select_mode();
                     let popup = ItemPopup::confirm(everything, ItemAction::Delete);
