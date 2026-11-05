@@ -254,3 +254,65 @@ fn a_locked_archive_left_without_a_password_is_skipped() {
     assert!(matches!(ran.states[0], State::Skipped(_)));
     assert!(!tmp.path().join("locked").exists());
 }
+
+struct StopAfterFirst {
+    stopped: bool,
+    log: Vec<String>,
+}
+
+impl super::Report for StopAfterFirst {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn item(&mut self, index: usize, state: State) {
+        self.stopped |= index == 0 && !matches!(state, State::Working);
+        self.log.push(format!("{index} {state:?}"));
+    }
+
+    fn password(&mut self, index: usize, _: bool) -> Option<String> {
+        self.log.push(format!("{index} asked"));
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopped
+    }
+}
+
+fn stopping() -> StopAfterFirst {
+    StopAfterFirst {
+        stopped: false,
+        log: Vec::new(),
+    }
+}
+
+#[test]
+fn stop_takes_effect_between_items_of_a_rename_only_move() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("to")).unwrap();
+    let pairs = ["a", "b"].map(|n| {
+        fs::write(tmp.path().join(n), n).unwrap();
+        (tmp.path().join(n), tmp.path().join("to").join(n))
+    });
+    let mut report = stopping();
+    let result = Operation::Move {
+        pairs: pairs.to_vec(),
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    assert!(matches!(result, Err(Error::Cancelled(_))), "{result:?}");
+    assert_eq!(report.log, ["0 Working", "0 Done"]);
+    assert!(tmp.path().join("to/a").exists());
+    assert!(tmp.path().join("b").exists());
+}
+
+#[test]
+fn stop_ends_an_extract_before_asking_for_passwords() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut report = stopping();
+    let result = locked_and_open(tmp.path()).run(&mut report);
+    assert!(matches!(result, Err(Error::Cancelled(_))), "{result:?}");
+    assert_eq!(report.log, ["0 Working", "0 Locked"]);
+    assert!(!tmp.path().join("open").exists());
+}

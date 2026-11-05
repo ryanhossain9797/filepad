@@ -36,7 +36,6 @@ impl Filepad {
         self.keyboard.reset();
         self.keyboard.set_meta(match &app {
             EmbeddedApp::Terminal => Meta::TERMINAL,
-            EmbeddedApp::Name(name) if name.is_password() => Meta::PASSWORD,
             EmbeddedApp::Mover(_) => Meta::PASSWORD,
             _ => Meta::TEXT,
         });

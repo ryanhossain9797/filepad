@@ -119,6 +119,10 @@ impl Report for Worker {
         let answer = self.asked.recv().ok().flatten();
         answer.filter(|_| !self.cancelled())
     }
+
+    fn stopped(&self) -> bool {
+        self.cancelled()
+    }
 }
 
 pub(super) fn guarded(

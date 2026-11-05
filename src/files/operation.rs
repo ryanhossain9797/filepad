@@ -77,6 +77,7 @@ pub trait Report {
     fn bytes(&mut self, done: u64, total: u64) -> io::Result<()>;
     fn item(&mut self, index: usize, state: State);
     fn password(&mut self, index: usize, wrong: bool) -> Option<String>;
+    fn stopped(&self) -> bool;
 }
 
 pub enum Operation {
@@ -284,9 +285,7 @@ fn one_by_one<T>(
     mut act: impl FnMut(&T) -> Result<(), Error>,
 ) -> Result<(), Error> {
     for (i, item) in items.iter().enumerate() {
-        if report.bytes(0, 0).is_err() {
-            return Err(Error::Cancelled(String::new()));
-        }
+        go_on(report)?;
         report.item(i, State::Working);
         match act(item) {
             Ok(()) => report.item(i, State::Done),
@@ -295,6 +294,13 @@ fn one_by_one<T>(
                 return Err(err);
             }
         }
+    }
+    Ok(())
+}
+
+fn go_on(report: &dyn Report) -> Result<(), Error> {
+    if report.stopped() {
+        return Err(Error::Cancelled(String::new()));
     }
     Ok(())
 }
@@ -313,6 +319,7 @@ fn transfer(
     let mut total = copy.then(|| sizes(pairs));
     let (mut done, mut skipped, mut renamed) = (0, 0, Vec::new());
     for (i, (from, wanted)) in pairs.iter().enumerate() {
+        go_on(report)?;
         report.item(i, State::Working);
         let to = destination(wanted, conflict, &mut renamed);
         let result = {
@@ -438,6 +445,7 @@ fn extract_all(
     let mut outcome = Extracted::default();
     let mut locked = Vec::new();
     for (i, path) in archives.iter().enumerate() {
+        go_on(report)?;
         report.item(i, State::Working);
         match extract(path, None, report) {
             Err(archive::Error::NeedsPassword | archive::Error::WrongPassword) => {
@@ -451,7 +459,9 @@ fn extract_all(
         let path = &archives[i];
         let mut wrong = false;
         loop {
+            go_on(report)?;
             let Some(password) = report.password(i, wrong) else {
+                go_on(report)?;
                 report.item(i, State::Skipped("Left out without a password".to_owned()));
                 outcome.skipped += 1;
                 break;
