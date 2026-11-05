@@ -168,6 +168,7 @@ impl Filepad {
     }
 
     pub(super) fn poll_storage(&mut self) {
+        let mut changed = false;
         loop {
             let selected = self.sidebar_row(self.sidebar_sel);
             let selected_id = if let SidebarRow::Volume(index) = selected {
@@ -178,6 +179,7 @@ impl Filepad {
             let Some(update) = self.storage.poll() else {
                 break;
             };
+            changed = true;
             let volumes = self.storage.volumes();
             let footer = self.places.len() + volumes.len();
             self.sidebar_sel = match selected {
@@ -231,6 +233,9 @@ impl Filepad {
                     Err(why) => self.show_error(format!("Couldn't mount drive: {why}")),
                 }
             }
+        }
+        if changed && self.trash.is_some() {
+            self.reload();
         }
     }
 }

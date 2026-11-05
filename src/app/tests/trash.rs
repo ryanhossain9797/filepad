@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::actions::{Action, Tile};
 use crate::files::trash::tests::in_own_trash;
+use crate::platform::storage::{Event, Volume};
 
 fn open_trash(pad: &mut Pad) {
     let trash = pad.app().places.iter().position(|p| p.trash).unwrap();
@@ -66,6 +67,32 @@ fn trash_lists_restores_and_empties() {
             pad.until("the trash to empty", |app| app.entries.is_empty());
             assert!(!pad.path("keep.txt").exists());
             assert_eq!(pad.notice().as_deref(), Some("Deleted keep.txt"));
+        },
+    );
+}
+
+#[test]
+fn trash_refreshes_when_drives_change() {
+    in_own_trash(
+        "app::tests::trash::trash_refreshes_when_drives_change",
+        |_| {
+            let mut pad = Pad::new(|home| fs::write(home.join("late.txt"), "late").unwrap());
+            open_trash(&mut pad);
+            assert!(pad.app().shows_trash() && pad.app().entries.is_empty());
+
+            ::trash::delete(pad.path("late.txt")).unwrap();
+            pad.harness
+                .state_mut()
+                .storage
+                .inject(Event::Changed(vec![Volume {
+                    id: "sd".into(),
+                    label: "SD Card".into(),
+                    mount: None,
+                    drive: "sd".into(),
+                }]));
+            pad.until("the trash to list it", |app| {
+                app.entries.iter().any(|e| e.name == "late.txt")
+            });
         },
     );
 }

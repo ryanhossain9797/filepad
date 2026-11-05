@@ -42,12 +42,18 @@ fn entry(item: &TrashItem) -> Entry {
     }
 }
 
-pub fn restore(items: Vec<TrashItem>) -> Result<(), String> {
+pub fn restore(mut items: Vec<TrashItem>) -> Result<(), String> {
+    items.retain(still_trashed);
     os_limited::restore_all(items).map_err(|error| describe(&error))
 }
 
 pub fn purge(items: &[TrashItem]) -> Result<(), String> {
-    os_limited::purge_all(items).map_err(|error| describe(&error))
+    let left = items.iter().filter(|item| still_trashed(item));
+    os_limited::purge_all(left).map_err(|error| describe(&error))
+}
+
+fn still_trashed(item: &TrashItem) -> bool {
+    Path::new(&item.id).exists()
 }
 
 fn describe(error: &Error) -> String {
