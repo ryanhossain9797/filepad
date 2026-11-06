@@ -125,12 +125,6 @@ impl Filepad {
             ));
             return;
         }
-        if self.jobs.is_busy() {
-            self.show_error(format!(
-                "Wait for the current job to finish before removing {label}"
-            ));
-            return;
-        }
         let mounts: Vec<PathBuf> = std::iter::once(&volume)
             .chain(self.drive_mates(&volume))
             .filter_map(|v| v.mount.clone())

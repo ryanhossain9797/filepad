@@ -1,4 +1,5 @@
 pub mod editor;
+pub mod mover;
 pub mod player;
 pub mod terminal;
 pub mod typing;
@@ -8,8 +9,8 @@ use std::path::PathBuf;
 use egui::{FontId, Ui};
 
 use self::editor::Editor;
+use self::mover::Mover;
 use self::player::Player;
-use crate::files::jobs::Locked;
 use crate::files::ops;
 use crate::ui::keyboard::{self, Keyboard, Meta, Press};
 use crate::ui::widgets::{self, Icon, Marquee};
@@ -19,6 +20,7 @@ pub enum EmbeddedApp {
     Terminal,
     Editor(Editor),
     Player(Player),
+    Mover(Mover),
 }
 
 impl EmbeddedApp {
@@ -32,18 +34,7 @@ impl EmbeddedApp {
                 Purpose::Compress { .. } => {
                     &[Control::Compress, Control::Cancel, Control::Keyboard]
                 }
-                Purpose::Password { reveal: false, .. } => &[
-                    Control::Extract,
-                    Control::Reveal,
-                    Control::Cancel,
-                    Control::Keyboard,
-                ],
-                Purpose::Password { reveal: true, .. } => &[
-                    Control::Extract,
-                    Control::Conceal,
-                    Control::Cancel,
-                    Control::Keyboard,
-                ],
+                Purpose::Password { .. } => &[Control::Cancel],
             },
             EmbeddedApp::Terminal => &[Control::Hide, Control::Exit, Control::Keyboard],
             EmbeddedApp::Editor(editor) if editor.confirming_close => {
@@ -51,6 +42,7 @@ impl EmbeddedApp {
             }
             EmbeddedApp::Editor(_) => &[Control::Save, Control::Close, Control::Keyboard],
             EmbeddedApp::Player(_) => &[],
+            EmbeddedApp::Mover(mover) => mover.controls(),
         }
     }
 }
@@ -70,6 +62,9 @@ pub enum Control {
     Save,
     Discard,
     Keyboard,
+    Stop,
+    KeepGoing,
+    Skip,
 }
 
 impl Control {
@@ -88,6 +83,9 @@ impl Control {
             Control::Save => (Icon::Save, "Save"),
             Control::Discard => (Icon::Clear, "Discard"),
             Control::Keyboard => (Icon::Keyboard, "Keyboard"),
+            Control::Stop => (Icon::Clear, "Stop"),
+            Control::KeepGoing => (Icon::Check, "Keep going"),
+            Control::Skip => (Icon::Back, "Skip"),
         }
     }
 }
@@ -97,7 +95,7 @@ pub enum Purpose {
     NewFile,
     NewFolder,
     Compress { items: Vec<PathBuf>, title: String },
-    Password { locked: Locked, reveal: bool },
+    Password { archive: PathBuf, reveal: bool },
 }
 
 pub struct NameApp {
@@ -175,21 +173,21 @@ impl NameApp {
         }
     }
 
-    pub fn password(locked: Locked) -> Self {
+    pub fn password(archive: PathBuf, wrong: bool) -> Self {
         Self {
             select_chars: None,
             text: String::new(),
-            dir: locked.into.clone(),
-            error: locked.wrong.then(|| "Wrong password, try again".to_owned()),
+            dir: archive.parent().map_or_default(PathBuf::from),
+            error: wrong.then(|| "Wrong password, try again".to_owned()),
             purpose: Purpose::Password {
-                locked,
+                archive,
                 reveal: false,
             },
         }
     }
 
-    pub fn is_password(&self) -> bool {
-        matches!(self.purpose, Purpose::Password { .. })
+    pub fn revealed(&self) -> bool {
+        matches!(self.purpose, Purpose::Password { reveal: true, .. })
     }
 
     pub fn title(&self) -> String {
@@ -198,9 +196,9 @@ impl NameApp {
             Purpose::NewFile => format!("New file · {}", self.dir.display()),
             Purpose::NewFolder => format!("New folder · {}", self.dir.display()),
             Purpose::Compress { title, .. } => format!("Compress · {title}"),
-            Purpose::Password { locked, .. } => format!(
+            Purpose::Password { archive, .. } => format!(
                 "Password · {}",
-                locked.archive.file_name().unwrap_or_default().display()
+                archive.file_name().unwrap_or_default().display()
             ),
         }
     }

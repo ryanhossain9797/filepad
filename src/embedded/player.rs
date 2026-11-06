@@ -12,7 +12,7 @@ use glow::HasContext;
 use self::controls::{Action, Controls, Menu};
 use self::engine::{Command, Engine, Event, State, Target, Track, TrackKind};
 use self::mpv::Mpv;
-use crate::platform::inhibit::Inhibitor;
+use crate::platform::inhibit::{Hold, Inhibitor};
 use crate::settings::Settings;
 
 use self::mpv::GetProcAddress;
@@ -113,7 +113,7 @@ impl Player {
             volume,
         )?;
         let mut player = Self::with_engine(Box::new(engine), path, name);
-        player.inhibit = Inhibitor::new();
+        player.inhibit = Inhibitor::new(Hold::Playback);
         Ok(player)
     }
 

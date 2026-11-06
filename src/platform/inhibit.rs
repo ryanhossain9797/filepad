@@ -10,8 +10,24 @@ use zbus::{
 const DESTINATION: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const REASON: &str = "Filepad is playing media";
+const WORKING: &str = "Filepad is working on files";
 const TIMEOUT: Duration = Duration::from_secs(3);
 const SCREENSAVER: &str = "org.freedesktop.ScreenSaver";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hold {
+    Playback,
+    Suspend,
+}
+
+impl Hold {
+    fn portal(self) -> (u32, &'static str) {
+        match self {
+            Hold::Playback => (4 | 8, REASON),
+            Hold::Suspend => (4, WORKING),
+        }
+    }
+}
 
 pub struct Inhibitor {
     sender: Sender<bool>,
@@ -19,18 +35,18 @@ pub struct Inhibitor {
 }
 
 impl Inhibitor {
-    pub fn new() -> Option<Self> {
+    pub fn new(hold: Hold) -> Option<Self> {
         if !cfg!(target_os = "linux") {
             return None;
         }
         let (sender, receiver) = mpsc::channel();
         let thread = std::thread::Builder::new()
-            .name("playback-inhibit".into())
+            .name("inhibit".into())
             .spawn(move || {
-                worker(&receiver, || acquire(connect));
+                worker(&receiver, || acquire(hold, connect));
             });
         if let Err(why) = thread {
-            eprintln!("Filepad couldn't start playback inhibition: {why}");
+            eprintln!("Filepad couldn't start sleep inhibition: {why}");
             return None;
         }
         Some(Self {
@@ -85,17 +101,19 @@ fn connect() -> zbus::Result<Connection> {
     )
 }
 
-fn acquire(connect: impl Fn() -> zbus::Result<Connection>) -> Option<Vec<Lease>> {
+fn acquire(hold: Hold, connect: impl Fn() -> zbus::Result<Connection>) -> Option<Vec<Lease>> {
     let mut leases = Vec::new();
-    for (name, acquire) in [
-        ("screensaver", Lease::screensaver as fn(_) -> _),
-        ("idle/suspend portal", Lease::portal as fn(_) -> _),
-    ] {
-        match connect().and_then(acquire) {
-            Ok(lease) => leases.push(lease),
-            Err(why) => eprintln!("Filepad couldn't inhibit {name}: {why}"),
-        }
+    let mut keep = |name: &str, lease: zbus::Result<Lease>| match lease {
+        Ok(lease) => leases.push(lease),
+        Err(why) => eprintln!("Filepad couldn't inhibit {name}: {why}"),
+    };
+    if hold == Hold::Playback {
+        keep("screensaver", connect().and_then(Lease::screensaver));
     }
+    keep(
+        "idle/suspend portal",
+        connect().and_then(|connection| Lease::portal(connection, hold)),
+    );
     (!leases.is_empty()).then_some(leases)
 }
 
@@ -110,7 +128,8 @@ struct Lease {
 }
 
 impl Lease {
-    fn portal(connection: Connection) -> zbus::Result<Self> {
+    fn portal(connection: Connection, hold: Hold) -> zbus::Result<Self> {
+        let (flags, reason) = hold.portal();
         let mut lease = Self {
             connection,
             handle: None,
@@ -125,7 +144,7 @@ impl Lease {
                     .build()?;
                 let mut responses =
                     MessageStream::for_match_rule(rule, &lease.connection, None).await?;
-                let options = HashMap::from([("reason", Variant::from(REASON))]);
+                let options = HashMap::from([("reason", Variant::from(reason))]);
                 let handle: OwnedObjectPath = lease
                     .connection
                     .call_method(
@@ -133,7 +152,7 @@ impl Lease {
                         PATH,
                         Some("org.freedesktop.portal.Inhibit"),
                         "Inhibit",
-                        &("", 4_u32 | 8_u32, options),
+                        &("", flags, options),
                     )
                     .await?
                     .body()

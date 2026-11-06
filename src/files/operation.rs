@@ -1,0 +1,528 @@
+mod task;
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use ::trash::TrashItem;
+
+pub use self::task::{Event, Task};
+use crate::files::archive;
+use crate::files::entries;
+use crate::files::ops::{self, Conflict};
+use crate::files::trash;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Couldn't remove {subject}: {source}")]
+    Trash {
+        subject: String,
+        source: ::trash::Error,
+    },
+    #[error("Couldn't remove {name}: {source}")]
+    Delete { name: String, source: io::Error },
+    #[error("Couldn't restore {subject}: {why}")]
+    Restore { subject: String, why: String },
+    #[error("Couldn't delete {subject}: {why}")]
+    Purge { subject: String, why: String },
+    #[error("Couldn't copy {name}: {source}")]
+    Copy { name: String, source: io::Error },
+    #[error("Couldn't move {name}: {source}")]
+    Move { name: String, source: io::Error },
+    #[error("Couldn't compress {subject}: {source}")]
+    Compress {
+        subject: String,
+        source: archive::Error,
+    },
+    #[error("Couldn't extract {name}: {source}")]
+    Extract {
+        name: String,
+        source: archive::Error,
+    },
+    #[error("Couldn't finish writing to {folder}: {source}")]
+    Sync { folder: String, source: io::Error },
+    #[error(
+        "Something went wrong inside Filepad while working on {subject}, so it stopped and may have left a partial copy"
+    )]
+    Crashed { subject: String },
+    #[error("Cancelled {0}")]
+    Cancelled(String),
+    #[error("Extracted {done} of {total}. {first}{}", more_failed(*.more))]
+    SomeExtracted {
+        done: usize,
+        total: usize,
+        first: Box<Error>,
+        more: usize,
+    },
+}
+
+fn more_failed(more: usize) -> String {
+    match more {
+        0 => String::new(),
+        n => format!(" (+{n} more failed)"),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    Waiting,
+    Working,
+    Done,
+    As(String),
+    Locked,
+    Skipped(String),
+    Failed(String),
+}
+
+pub trait Report {
+    fn bytes(&mut self, done: u64, total: u64) -> io::Result<()>;
+    fn item(&mut self, index: usize, state: State);
+    fn password(&mut self, index: usize, wrong: bool) -> Option<String>;
+    fn stopped(&self) -> bool;
+}
+
+pub enum Operation {
+    Trash(Vec<PathBuf>),
+    Delete(Vec<PathBuf>),
+    Restore(Vec<TrashItem>),
+    Purge(Vec<TrashItem>),
+    Copy {
+        pairs: Vec<(PathBuf, PathBuf)>,
+        conflict: Conflict,
+    },
+    Move {
+        pairs: Vec<(PathBuf, PathBuf)>,
+        conflict: Conflict,
+    },
+    Extract {
+        archives: Vec<PathBuf>,
+        into: PathBuf,
+        conflict: Conflict,
+    },
+    Compress {
+        items: Vec<PathBuf>,
+        to: PathBuf,
+    },
+}
+
+impl Operation {
+    pub fn items(&self) -> Vec<String> {
+        match self {
+            Operation::Trash(paths) | Operation::Delete(paths) => {
+                paths.iter().map(|p| name(p)).collect()
+            }
+            Operation::Restore(items) | Operation::Purge(items) => items
+                .iter()
+                .map(|item| item.name.to_string_lossy().into_owned())
+                .collect(),
+            Operation::Copy { pairs, .. } | Operation::Move { pairs, .. } => {
+                pairs.iter().map(|(from, _)| name(from)).collect()
+            }
+            Operation::Extract { archives, .. } => archives.iter().map(|p| name(p)).collect(),
+            Operation::Compress { to, .. } => vec![name(to)],
+        }
+    }
+
+    fn subject(&self) -> String {
+        match self {
+            Operation::Compress { items, .. } => {
+                subject_of(&items.iter().map(|p| name(p)).collect::<Vec<_>>())
+            }
+            _ => subject_of(&self.items()),
+        }
+    }
+
+    pub fn title(&self) -> String {
+        let subject = self.subject();
+        match self {
+            Operation::Trash(_) => format!("Moving {subject} to Trash"),
+            Operation::Delete(_) => format!("Deleting {subject}"),
+            Operation::Purge(_) => format!("Deleting {subject} forever"),
+            Operation::Restore(_) => format!("Restoring {subject}"),
+            Operation::Copy { pairs, .. } => format!("Copying {subject} to {}", into(pairs)),
+            Operation::Move { pairs, .. } => format!("Moving {subject} to {}", into(pairs)),
+            Operation::Extract { .. } => format!("Extracting {subject}"),
+            Operation::Compress { to, .. } => format!("Compressing {subject} into {}", name(to)),
+        }
+    }
+
+    pub fn verb(&self) -> &'static str {
+        match self {
+            Operation::Trash(_) => "moving to Trash",
+            Operation::Delete(_) | Operation::Purge(_) => "deleting",
+            Operation::Restore(_) => "restoring",
+            Operation::Copy { .. } => "copying",
+            Operation::Move { .. } => "moving",
+            Operation::Extract { .. } => "extracting",
+            Operation::Compress { .. } => "compressing",
+        }
+    }
+
+    fn cancelled(&self) -> Error {
+        Error::Cancelled(format!("{} {}", self.verb(), self.subject()))
+    }
+
+    pub fn run(&self, report: &mut dyn Report) -> Result<String, Error> {
+        let result = self.work(report);
+        let Some(folder) = self.writes_into() else {
+            return result;
+        };
+        match ops::sync_folder(folder) {
+            Err(source) if result.is_ok() => Err(Error::Sync {
+                folder: name(folder),
+                source,
+            }),
+            _ => result,
+        }
+    }
+
+    fn writes_into(&self) -> Option<&Path> {
+        match self {
+            Operation::Trash(_)
+            | Operation::Delete(_)
+            | Operation::Restore(_)
+            | Operation::Purge(_) => None,
+            Operation::Copy { pairs, .. } | Operation::Move { pairs, .. } => {
+                pairs.first().and_then(|(_, to)| to.parent())
+            }
+            Operation::Extract { into, .. } => Some(into),
+            Operation::Compress { to, .. } => to.parent(),
+        }
+    }
+
+    fn work(&self, report: &mut dyn Report) -> Result<String, Error> {
+        let subject = self.subject();
+        match self {
+            Operation::Trash(paths) => {
+                one_by_one(paths, report, |path| {
+                    ops::trash(std::slice::from_ref(path)).map_err(|source| Error::Trash {
+                        subject: name(path),
+                        source,
+                    })
+                })?;
+                Ok(format!("Moved {subject} to Trash"))
+            }
+            Operation::Delete(paths) => {
+                one_by_one(paths, report, |path| {
+                    ops::delete_permanently(path).map_err(|source| Error::Delete {
+                        name: name(path),
+                        source,
+                    })
+                })?;
+                Ok(format!("Deleted {subject}"))
+            }
+            Operation::Restore(items) => {
+                one_by_one(items, report, |item| {
+                    trash::restore(vec![item.clone()]).map_err(|why| Error::Restore {
+                        subject: item.name.to_string_lossy().into_owned(),
+                        why,
+                    })
+                })?;
+                Ok(format!("Restored {subject}"))
+            }
+            Operation::Purge(items) => {
+                one_by_one(items, report, |item| {
+                    trash::purge(std::slice::from_ref(item)).map_err(|why| Error::Purge {
+                        subject: item.name.to_string_lossy().into_owned(),
+                        why,
+                    })
+                })?;
+                Ok(format!("Deleted {subject}"))
+            }
+            Operation::Copy { pairs, conflict } => transfer(pairs, *conflict, true, report)
+                .map(|note| format!("Copied {subject}{note}")),
+            Operation::Move { pairs, conflict } => transfer(pairs, *conflict, false, report)
+                .map(|note| format!("Moved {subject}{note}")),
+            Operation::Extract {
+                archives,
+                into,
+                conflict,
+            } => extract_all(archives, into, *conflict, report),
+            Operation::Compress { items, to } => {
+                report.item(0, State::Working);
+                let total = items.iter().map(|i| ops::size_of(i).unwrap_or(0)).sum();
+                let mut done = 0;
+                let result = archive::compress(items, to, &mut |n| {
+                    done += n;
+                    report.bytes(done, total)
+                });
+                match result {
+                    Ok(skipped) => {
+                        report.item(0, State::Done);
+                        Ok(format!(
+                            "Compressed {subject} into {}{}",
+                            name(to),
+                            ops::skipped_note(skipped)
+                        ))
+                    }
+                    Err(source) => {
+                        report.item(0, State::Failed(source.to_string()));
+                        Err(Error::Compress { subject, source })
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Error {
+    pub fn reason(&self) -> String {
+        match self {
+            Error::Trash { source, .. } => source.to_string(),
+            Error::Delete { source, .. }
+            | Error::Copy { source, .. }
+            | Error::Move { source, .. }
+            | Error::Sync { source, .. } => source.to_string(),
+            Error::Restore { why, .. } | Error::Purge { why, .. } => why.clone(),
+            Error::Compress { source, .. } | Error::Extract { source, .. } => source.to_string(),
+            other => other.to_string(),
+        }
+    }
+}
+
+fn one_by_one<T>(
+    items: &[T],
+    report: &mut dyn Report,
+    mut act: impl FnMut(&T) -> Result<(), Error>,
+) -> Result<(), Error> {
+    for (i, item) in items.iter().enumerate() {
+        go_on(report)?;
+        report.item(i, State::Working);
+        match act(item) {
+            Ok(()) => report.item(i, State::Done),
+            Err(err) => {
+                report.item(i, State::Failed(err.reason()));
+                return Err(err);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn go_on(report: &dyn Report) -> Result<(), Error> {
+    if report.stopped() {
+        return Err(Error::Cancelled(String::new()));
+    }
+    Ok(())
+}
+
+fn transfer(
+    pairs: &[(PathBuf, PathBuf)],
+    conflict: Conflict,
+    copy: bool,
+    report: &mut dyn Report,
+) -> Result<String, Error> {
+    let sizes = |rest: &[(PathBuf, PathBuf)]| -> u64 {
+        rest.iter()
+            .map(|(from, _)| ops::size_of(from).unwrap_or(0))
+            .sum()
+    };
+    let mut total = copy.then(|| sizes(pairs));
+    let (mut done, mut skipped, mut renamed) = (0, 0, Vec::new());
+    for (i, (from, wanted)) in pairs.iter().enumerate() {
+        go_on(report)?;
+        report.item(i, State::Working);
+        let to = destination(wanted, conflict, &mut renamed);
+        let result = {
+            let mut progress = |n: u64| {
+                let total = *total.get_or_insert_with(|| done + sizes(&pairs[i..]));
+                done += n;
+                report.bytes(done, total)
+            };
+            if copy {
+                ops::copy(from, &to, conflict.overwrites(), &mut progress)
+            } else {
+                ops::move_to(from, &to, conflict.overwrites(), &mut progress)
+            }
+        };
+        match result {
+            Ok(n) => {
+                skipped += n;
+                let state = if to == *wanted {
+                    State::Done
+                } else {
+                    State::As(name(&to))
+                };
+                report.item(i, state);
+            }
+            Err(source) => {
+                report.item(i, State::Failed(source.to_string()));
+                let name = name(from);
+                return Err(if copy {
+                    Error::Copy { name, source }
+                } else {
+                    Error::Move { name, source }
+                });
+            }
+        }
+    }
+    Ok(format!(
+        "{}{}",
+        renamed_note(&renamed, pairs.len()),
+        ops::skipped_note(skipped)
+    ))
+}
+
+#[derive(Default)]
+struct Extracted<'a> {
+    folders: Vec<(&'a Path, PathBuf)>,
+    failures: Vec<Error>,
+    skipped: usize,
+    links: usize,
+    special: usize,
+}
+
+impl<'a> Extracted<'a> {
+    fn record(
+        &mut self,
+        index: usize,
+        path: &'a Path,
+        result: Result<archive::Extracted, archive::Error>,
+        report: &mut dyn Report,
+    ) {
+        match result {
+            Ok(out) => {
+                self.links += out.skipped_links;
+                self.special += out.skipped_special;
+                report.item(index, State::As(name(&out.folder)));
+                self.folders.push((path, out.folder));
+            }
+            Err(source) => {
+                report.item(index, State::Failed(source.to_string()));
+                self.failures.push(Error::Extract {
+                    name: name(path),
+                    source,
+                });
+            }
+        }
+    }
+
+    fn finish(self) -> Result<String, Error> {
+        let mut notes = match self.links {
+            0 => String::new(),
+            1 => " (skipped 1 link)".to_owned(),
+            n => format!(" (skipped {n} links)"),
+        } + &ops::skipped_note(self.special);
+        if self.skipped > 0 {
+            notes = format!("{notes} ({} left out without a password)", self.skipped);
+        }
+        let attempted = self.folders.len() + self.failures.len();
+        let mut failures = self.failures.into_iter();
+        let Some(first) = failures.next() else {
+            return Ok(match self.folders.as_slice() {
+                [] => format!("Nothing extracted{notes}"),
+                [(path, folder)] => {
+                    format!("Extracted {} into {}{notes}", name(path), name(folder))
+                }
+                many => format!("Extracted {} archives{notes}", many.len()),
+            });
+        };
+        if self.folders.is_empty() && failures.len() == 0 {
+            return Err(first);
+        }
+        Err(Error::SomeExtracted {
+            done: self.folders.len(),
+            total: attempted,
+            first: Box::new(first),
+            more: failures.len(),
+        })
+    }
+}
+
+fn extract_all(
+    archives: &[PathBuf],
+    into: &Path,
+    conflict: Conflict,
+    report: &mut dyn Report,
+) -> Result<String, Error> {
+    let total: u64 = archives.iter().map(|a| archive::size_of(a, None)).sum();
+    let mut done = 0;
+    let mut extract = |path: &Path, password: Option<&str>, report: &mut dyn Report| {
+        archive::extract(path, into, conflict, password, &mut |n| {
+            done += n;
+            report.bytes(done, total.max(done))
+        })
+    };
+    let mut outcome = Extracted::default();
+    let mut locked = Vec::new();
+    for (i, path) in archives.iter().enumerate() {
+        go_on(report)?;
+        report.item(i, State::Working);
+        match extract(path, None, report) {
+            Err(archive::Error::NeedsPassword | archive::Error::WrongPassword) => {
+                report.item(i, State::Locked);
+                locked.push(i);
+            }
+            result => outcome.record(i, path, result, report),
+        }
+    }
+    for i in locked {
+        let path = &archives[i];
+        let mut wrong = false;
+        loop {
+            go_on(report)?;
+            let Some(password) = report.password(i, wrong) else {
+                go_on(report)?;
+                report.item(i, State::Skipped("Left out without a password".to_owned()));
+                outcome.skipped += 1;
+                break;
+            };
+            report.item(i, State::Working);
+            match extract(path, Some(&password), report) {
+                Err(archive::Error::NeedsPassword | archive::Error::WrongPassword) => {
+                    report.item(i, State::Locked);
+                    wrong = true;
+                }
+                result => {
+                    outcome.record(i, path, result, report);
+                    break;
+                }
+            }
+        }
+    }
+    outcome.finish()
+}
+
+fn subject_of(names: &[String]) -> String {
+    match names {
+        [one] => one.clone(),
+        many => entries::items(many.len()),
+    }
+}
+
+fn into(pairs: &[(PathBuf, PathBuf)]) -> String {
+    pairs
+        .first()
+        .and_then(|(_, to)| to.parent())
+        .map(|dir| match dir.file_name() {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => dir.display().to_string(),
+        })
+        .unwrap_or_default()
+}
+
+fn destination(to: &Path, conflict: Conflict, renamed: &mut Vec<PathBuf>) -> PathBuf {
+    if conflict != Conflict::Rename {
+        return to.to_owned();
+    }
+    let free = ops::free_name(to);
+    if free != to {
+        renamed.push(free.clone());
+    }
+    free
+}
+
+fn renamed_note(renamed: &[PathBuf], total: usize) -> String {
+    match renamed {
+        [] => String::new(),
+        [one] if total == 1 => format!(" as {}", name(one)),
+        many => format!(" ({} renamed)", many.len()),
+    }
+}
+
+fn name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests;
