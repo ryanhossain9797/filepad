@@ -101,3 +101,21 @@ fn crc32(bytes: &[u8]) -> u32 {
     }
     !crc
 }
+
+#[test]
+fn a_pipe_is_refused_without_opening_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("pipe.png");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (send, decoded) = std::sync::mpsc::channel();
+    std::thread::spawn(move || send.send(decode(&path, 4096).err()));
+    let err = decoded
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("decoding a pipe blocked")
+        .unwrap();
+    assert!(matches!(err, Error::NotAFile), "{err:?}");
+}

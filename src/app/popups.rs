@@ -96,7 +96,7 @@ impl Filepad {
         };
         let targets = entries_at(&self.entries, &popup.targets);
         let header = match targets.as_slice() {
-            [one] => Header::One(one, detail),
+            [one] => Header::One(one, detail, self.thumbnails.get(one)),
             many => Header::Many(many.len(), detail),
         };
         let outcome = popup.show(ui.ctx(), &header);

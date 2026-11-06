@@ -44,8 +44,9 @@ where
             .spawn(move || {
                 while let Some(key) = worker.next() {
                     let output = render(&key);
+                    let sent = send.send((key, output));
                     worker.lock().working = None;
-                    if send.send((key, output)).is_err() {
+                    if sent.is_err() {
                         return;
                     }
                     ctx.request_repaint();

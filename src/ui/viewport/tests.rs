@@ -82,3 +82,15 @@ fn rotation_swaps_the_sides_and_resets_to_fit() {
     }
     assert_eq!(viewport.turns(), 0);
 }
+
+#[test]
+fn a_larger_view_pulls_the_pan_back_inside_the_content() {
+    let wide = space(4000, 2000);
+    let mut viewport = Viewport::default();
+    viewport.actual_size(&wide);
+    viewport.pan_by(vec2(0.0, 10_000.0), &wide);
+    assert_eq!(viewport.pan(), vec2(0.0, 750.0));
+    let taller = Space::new(4000, 2000, vec2(1000.0, 1800.0), 1.0);
+    viewport.fit_view(&taller);
+    assert_eq!(viewport.pan(), vec2(0.0, 100.0));
+}

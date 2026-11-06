@@ -13,6 +13,8 @@ const MAX_ALLOC: u64 = 512 << 20;
 pub enum Error {
     #[error("it's too large to view")]
     TooLarge,
+    #[error("it isn't a regular file")]
+    NotAFile,
     #[error("{0}")]
     Io(#[from] io::Error),
     #[error("it isn't a readable image ({0})")]
@@ -46,6 +48,9 @@ pub fn decode(path: &Path, max_side: u32) -> Result<Picture, Error> {
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_ALLOC);
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(Error::NotAFile);
+    }
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     reader.limits(limits);
     let mut decoder = reader.into_decoder()?;

@@ -280,6 +280,7 @@ impl Viewer {
                 let space = Space::new(*width, *height, view.size(), ui.ctx().pixels_per_point());
                 let texture = texture.id();
                 self.space = Some(space);
+                self.viewport.fit_view(&space);
                 if response.dragged() {
                     self.viewport.pan_by(response.drag_delta(), &space);
                 }
