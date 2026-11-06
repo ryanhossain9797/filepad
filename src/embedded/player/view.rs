@@ -32,7 +32,7 @@ impl Player {
                 ui.vertical_centered(|ui| {
                     let (art, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
                     widgets::audio_art(ui, art);
-                    if !self.controls.visible {
+                    if !self.controls.bar.visible {
                         ui.add_space(size * 0.15);
                         ui.add(
                             Marquee::new(
@@ -74,7 +74,7 @@ impl Player {
         if let Some(remaining) = self.controls.tick(now) {
             ctx.request_repaint_after(Duration::from_secs_f64(remaining));
         }
-        if !self.controls.visible {
+        if !self.controls.bar.visible {
             ctx.set_cursor_icon(egui::CursorIcon::None);
             return;
         }

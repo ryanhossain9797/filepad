@@ -19,7 +19,7 @@ const OPTION_GAP: f32 = 10.0;
 const FADE_SECONDS: f32 = 0.12;
 
 pub enum Header<'a> {
-    One(&'a Entry, String),
+    One(&'a Entry, String, Option<egui::TextureHandle>),
     Many(usize, String),
 }
 
@@ -52,8 +52,8 @@ fn modal(ctx: &egui::Context, id: egui::Id, help: &str, contents: impl FnOnce(&m
 
 fn draw_header(ui: &mut Ui, header: &Header) {
     let (title, detail) = match header {
-        Header::One(entry, detail) => {
-            widgets::tile(ui, entry, Highlight::None, None);
+        Header::One(entry, detail, thumbnail) => {
+            widgets::tile(ui, entry, Highlight::None, None, thumbnail.as_ref());
             (entry.name.clone(), detail)
         }
         Header::Many(count, detail) => {

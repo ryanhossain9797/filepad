@@ -56,6 +56,10 @@ pub enum Icon {
     Reveal,
     Conceal,
     Eject,
+    View,
+    Previous,
+    Next,
+    Rotate,
 }
 
 pub(super) fn paint_checkbox(

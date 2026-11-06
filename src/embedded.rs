@@ -3,6 +3,7 @@ pub mod mover;
 pub mod player;
 pub mod terminal;
 pub mod typing;
+pub mod viewer;
 
 use std::path::PathBuf;
 
@@ -11,6 +12,7 @@ use egui::{FontId, Ui};
 use self::editor::Editor;
 use self::mover::Mover;
 use self::player::Player;
+use self::viewer::Viewer;
 use crate::files::ops;
 use crate::ui::keyboard::{self, Keyboard, Meta, Press};
 use crate::ui::widgets::{self, Icon, Marquee};
@@ -21,6 +23,7 @@ pub enum EmbeddedApp {
     Editor(Editor),
     Player(Player),
     Mover(Mover),
+    Viewer(Viewer),
 }
 
 impl EmbeddedApp {
@@ -43,6 +46,7 @@ impl EmbeddedApp {
             EmbeddedApp::Editor(_) => &[Control::Save, Control::Close, Control::Keyboard],
             EmbeddedApp::Player(_) => &[],
             EmbeddedApp::Mover(mover) => mover.controls(),
+            EmbeddedApp::Viewer(viewer) => viewer.controls(),
         }
     }
 }
@@ -65,6 +69,11 @@ pub enum Control {
     Stop,
     KeepGoing,
     Skip,
+    Previous,
+    Next,
+    Fit,
+    Actual,
+    Rotate,
 }
 
 impl Control {
@@ -86,6 +95,11 @@ impl Control {
             Control::Stop => (Icon::Clear, "Stop"),
             Control::KeepGoing => (Icon::Check, "Keep going"),
             Control::Skip => (Icon::Back, "Skip"),
+            Control::Previous => (Icon::Previous, "Previous"),
+            Control::Next => (Icon::Next, "Next"),
+            Control::Fit => (Icon::ZoomOut, "Fit"),
+            Control::Actual => (Icon::ZoomReset, "100%"),
+            Control::Rotate => (Icon::Rotate, "Rotate"),
         }
     }
 }

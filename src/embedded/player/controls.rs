@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use super::engine::{Command, State};
 use crate::input::Input;
+use crate::ui::autohide::AutoHide;
 use crate::ui::layout::Layout;
 
 pub const SEEK_STEP: f64 = 10.0;
@@ -10,7 +11,6 @@ const HELD_STEPS: [(Duration, f64); 3] = [
     (Duration::from_millis(1000), 60.0),
     (Duration::from_millis(500), 30.0),
 ];
-pub const HIDE_AFTER: f64 = 3.0;
 pub const BUTTONS: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,50 +32,47 @@ pub enum Action {
 }
 
 pub struct Controls {
-    pub visible: bool,
+    pub bar: AutoHide,
     pub button: usize,
     pub seek: bool,
     pub menu: Option<Menu>,
     pub selected: usize,
     pub follow: bool,
     pub held: Duration,
-    last_activity: Option<f64>,
 }
 
 impl Default for Controls {
     fn default() -> Self {
         Self {
-            visible: true,
+            bar: AutoHide::default(),
             button: 0,
             seek: false,
             menu: None,
             selected: 0,
             follow: true,
             held: Duration::ZERO,
-            last_activity: None,
         }
     }
 }
 
 impl Controls {
     pub fn touch(&mut self, now: f64) {
-        self.last_activity = Some(now);
+        self.bar.touch(now);
     }
 
     pub fn reveal(&mut self, now: f64) {
-        if !self.visible {
+        if !self.bar.visible {
             self.button = 0;
             self.seek = false;
             self.menu = None;
             self.selected = 0;
             self.follow = true;
         }
-        self.visible = true;
-        self.touch(now);
+        self.bar.show(now);
     }
 
     pub fn hide(&mut self) {
-        self.visible = false;
+        self.bar.hide();
         self.button = 0;
         self.seek = false;
         self.menu = None;
@@ -83,16 +80,14 @@ impl Controls {
     }
 
     pub fn tick(&mut self, now: f64) -> Option<f64> {
-        if !self.visible || self.menu == Some(Menu::Tracks) {
+        if !self.bar.visible || self.menu == Some(Menu::Tracks) {
             return None;
         }
-        let remaining = HIDE_AFTER - (now - *self.last_activity.get_or_insert(now));
-        if remaining <= 0.0 {
+        let remaining = self.bar.tick(now);
+        if remaining.is_none() {
             self.hide();
-            None
-        } else {
-            Some(remaining)
         }
+        remaining
     }
 
     pub fn activate(&mut self) -> Action {
@@ -116,7 +111,7 @@ impl Controls {
         tracks: &Layout,
     ) -> Action {
         if input == Input::Back {
-            return if self.visible {
+            return if self.bar.visible {
                 self.hide();
                 Action::Ignore
             } else {
@@ -127,14 +122,14 @@ impl Controls {
         self.touch(now);
         self.follow = true;
         if input == Input::Menu {
-            if self.visible {
+            if self.bar.visible {
                 self.hide();
             } else {
                 self.reveal(now);
             }
             return Action::Ignore;
         }
-        if !self.visible {
+        if !self.bar.visible {
             if input == Input::Confirm {
                 if !state.paused {
                     self.reveal(now);

@@ -83,6 +83,14 @@ Use the release AppImage without installing mpv. Run it with `FILEPAD_MPV_DIAGNO
 - [ ] The terminal starts and can launch other apps; `LD_LIBRARY_PATH` has not been introduced by Filepad.
 - [ ] Release assets include `Filepad-media-sources-x86_64.tar.xz` alongside `Filepad-x86_64.AppImage`. New ARM packages are paused.
 
+## Images, Gaming Mode
+
+- [ ] A folder of phone photos shows thumbnails within a few seconds without the grid stuttering; reopening it shows them at once (they're cached in `~/.cache/thumbnails/normal`).
+- [ ] A large phone photo (12 MP or more, taken in portrait) opens with View the right way up, quickly, and sharp at 100%.
+- [ ] In a folder of mixed images, Left/Right (controls hidden) step through them in grid order, "First image"/"Last image" at the ends; a broken file shows its error and Right moves on.
+- [ ] The right stick zooms; zoomed in, the D-pad and left stick pan and B returns to Fit, then closes the viewer with the last image selected. Rotate turns the view and resets on the next image.
+- [ ] Start hides and shows the controls, and they hide themselves after three idle seconds.
+
 ## Gaming Mode, docked to a TV
 
 - [ ] Filepad fills the TV and the text is readable.
