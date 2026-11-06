@@ -11,11 +11,12 @@ A file browser you drive with a game controller, made for the Steam Deck's Gamin
 - **Archives:** extract zip, 7z and tar (`.tar`, `.gz`, `.xz`, `.bz2`, `.zst`), asking for the password of an encrypted zip or 7z, and compress to zip.
 - **One operation at a time:** copying, moving, extracting and deleting run in front of everything, with progress, speed, time left and what happened to each item, and the Deck is kept from sleeping until they finish.
 - **Text editor** for config files and notes, with safe saves that never leave a file half-written.
+- **Image viewer** for PNG, JPEG, GIF, WebP, BMP, TIFF and ICO, stepping through the folder's images with zoom, pan and rotation, and phone photos the right way up.
 - **Media player** for video and audio, with seeking, volume, audio and subtitle selection, a fullscreen toggle, and playback sleep inhibition. See [player controls](docs/player.md).
 - **Built-in terminal** that follows the folder you're browsing.
 - **USB drives and SD cards** in the sidebar, updated when connected or removed. Select a drive to mount it if needed and browse its files, and press Start on it (or use the tile inside it) to remove it safely.
 - **Folder actions in their own grid rows:** Back, New file, New folder, Terminal and Paste stay above the files and folders.
-- **Icons by file type**, hidden files on or off, and the setting remembered.
+- **Thumbnails** for images in the grid, shared with other Linux apps through the standard thumbnail cache, and **icons by file type** for everything else. Hidden files on or off, and the setting remembered.
 - **Zoom from 50% to 200%**, remembered for each display, with native-resolution fullscreen rendering in Gaming Mode.
 - **Steam Input aware:** it follows Steam's controller ignore lists, so presses don't double up.
 - **One self-contained AppImage** per architecture (x86_64 and aarch64), with nothing else to install.

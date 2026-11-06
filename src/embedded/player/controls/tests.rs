@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::autohide::HIDE_AFTER;
 
 fn state(paused: bool) -> State {
     State {
@@ -20,7 +21,7 @@ fn hiding_resets_focus_and_directional_reveal_does_not_seek() {
         ui.handle(Input::Right, 1.0, state(false), &Layout::new(1, 0, 1)),
         Action::Ignore
     );
-    assert!(ui.visible);
+    assert!(ui.bar.visible);
     assert_eq!(ui.button, 0);
     assert!(!ui.seek);
     assert_eq!(ui.menu, None);
@@ -35,13 +36,13 @@ fn hidden_a_reveals_on_pause_but_keeps_resuming_hidden() {
         ui.handle(Input::Confirm, 1.0, state(false), &Layout::new(1, 0, 1)),
         Action::Run(Command::TogglePause)
     );
-    assert!(ui.visible);
+    assert!(ui.bar.visible);
     ui.hide();
     assert_eq!(
         ui.handle(Input::Confirm, 2.0, state(true), &Layout::new(1, 0, 1)),
         Action::Run(Command::TogglePause)
     );
-    assert!(!ui.visible);
+    assert!(!ui.bar.visible);
 }
 
 #[test]
@@ -51,13 +52,13 @@ fn auto_hide_hides_paused_volume_and_start_reveals_default_focus() {
     ui.menu = Some(Menu::Volume);
     assert!(ui.tick(3.99).is_some());
     assert!(ui.tick(4.0).is_none());
-    assert!(!ui.visible);
+    assert!(!ui.bar.visible);
     assert_eq!(ui.menu, None);
     ui.handle(Input::Menu, 5.0, state(true), &Layout::new(1, 0, 1));
-    assert!(ui.visible);
+    assert!(ui.bar.visible);
     assert_eq!(ui.button, 0);
     ui.handle(Input::Menu, 5.1, state(true), &Layout::new(1, 0, 1));
-    assert!(!ui.visible);
+    assert!(!ui.bar.visible);
 }
 
 #[test]
@@ -70,7 +71,7 @@ fn b_hides_all_visible_ui_then_exits_when_already_hidden() {
         ui.handle(Input::Back, 0.0, state(false), &Layout::new(1, 0, 1)),
         Action::Ignore
     );
-    assert!(!ui.visible);
+    assert!(!ui.bar.visible);
     assert_eq!(ui.menu, None);
     assert_eq!(
         ui.handle(Input::Back, 0.1, state(false), &Layout::new(1, 0, 1)),
@@ -115,7 +116,7 @@ fn b_at_the_auto_hide_deadline_still_hides_the_visible_controls() {
         controls.handle(Input::Back, HIDE_AFTER, state(false), &Layout::new(1, 0, 1)),
         Action::Ignore
     );
-    assert!(!controls.visible);
+    assert!(!controls.bar.visible);
 }
 
 #[test]
@@ -150,13 +151,13 @@ fn track_picker_stays_visible_for_reading_until_explicitly_hidden() {
     };
     controls.touch(0.0);
     assert_eq!(controls.tick(60.0), None);
-    assert!(controls.visible);
+    assert!(controls.bar.visible);
     assert_eq!(controls.menu, Some(Menu::Tracks));
     assert_eq!(
         controls.handle(Input::Back, 60.0, state(false), &Layout::new(1, 0, 1)),
         Action::Ignore
     );
-    assert!(!controls.visible);
+    assert!(!controls.bar.visible);
 }
 
 #[test]

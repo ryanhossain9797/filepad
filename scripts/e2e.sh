@@ -97,6 +97,9 @@ sys.exit(0 if vivid / count > float(sys.argv[2]) else 1)
 ' "$shot" "$1"
 }
 
+bars=$root/tests/data/bars.png
+scenario viewer "right right start $W a $W $W $W" 'video_shown 0.3' "cp '$bars' ."
+
 clip=$root/tests/data/clip.mp4
 scenario player "right right start $W a $W $W $W" 'video_shown 0.15' "cp '$clip' ."
 scenario player_controls "right right start $W a $W a $W right $W" 'video_shown 0.15' \

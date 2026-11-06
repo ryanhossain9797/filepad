@@ -83,7 +83,7 @@ impl Staged {
 
     pub fn header(&self) -> Header<'_> {
         match self.items.as_slice() {
-            [one] => Header::One(one, self.detail()),
+            [one] => Header::One(one, self.detail(), None),
             items => Header::Many(items.len(), self.detail()),
         }
     }

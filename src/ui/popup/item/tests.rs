@@ -19,6 +19,7 @@ fn a_file_offers_what_its_contents_allow_in_order() {
     let file = FileActions {
         archive: true,
         playable: true,
+        viewable: true,
         add_to_steam: true,
         make_executable: true,
     };
@@ -26,6 +27,7 @@ fn a_file_offers_what_its_contents_allow_in_order() {
         labels(Applies::File(file)),
         [
             "Play",
+            "View",
             "Add to Steam",
             "Cut",
             "Copy",
