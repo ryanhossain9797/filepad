@@ -86,15 +86,7 @@ fn compress_then_extract_gives_the_files_back() {
 
     let dest = tmp.path().join("out");
     fs::create_dir(&dest).unwrap();
-    let extracted = extract(
-        &archive,
-        &dest,
-        Conflict::Fail,
-        None,
-        &mut |_| {},
-        &mut |_| Ok(()),
-    )
-    .unwrap();
+    let extracted = extract(&archive, &dest, Conflict::Fail, None, &mut |_| Ok(())).unwrap();
     assert_eq!(extracted.folder, dest.join("photos"));
     assert_eq!(extracted.skipped_links, 1);
     assert_eq!(extracted.skipped_special, 0);
@@ -132,15 +124,7 @@ fn a_loose_archive_extracts_into_a_folder_named_after_it() {
     let tmp = tempfile::tempdir().unwrap();
     let archive = tmp.path().join("notes.zip");
     zip_of(&archive, &[("one.txt", "1"), ("two.txt", "2")]);
-    let extracted = extract(
-        &archive,
-        tmp.path(),
-        Conflict::Fail,
-        None,
-        &mut |_| {},
-        &mut |_| Ok(()),
-    )
-    .unwrap();
+    let extracted = extract(&archive, tmp.path(), Conflict::Fail, None, &mut |_| Ok(())).unwrap();
     assert_eq!(extracted.folder, tmp.path().join("notes"));
     assert_eq!(read(&tmp.path().join("notes/two.txt")), "2");
 }
@@ -152,17 +136,7 @@ fn extract_without_overwrite_leaves_an_existing_folder_alone() {
     zip_of(&archive, &[("one.txt", "new")]);
     fs::create_dir(tmp.path().join("notes")).unwrap();
     write(&tmp.path().join("notes/one.txt"), "old");
-    assert!(
-        extract(
-            &archive,
-            tmp.path(),
-            Conflict::Fail,
-            None,
-            &mut |_| {},
-            &mut |_| Ok(())
-        )
-        .is_err()
-    );
+    assert!(extract(&archive, tmp.path(), Conflict::Fail, None, &mut |_| Ok(())).is_err());
     assert_eq!(read(&tmp.path().join("notes/one.txt")), "old");
 }
 
@@ -174,14 +148,9 @@ fn extract_with_overwrite_replaces_files_and_keeps_the_rest() {
     fs::create_dir(tmp.path().join("notes")).unwrap();
     write(&tmp.path().join("notes/one.txt"), "old");
     write(&tmp.path().join("notes/mine.txt"), "mine");
-    extract(
-        &archive,
-        tmp.path(),
-        Conflict::Overwrite,
-        None,
-        &mut |_| {},
-        &mut |_| Ok(()),
-    )
+    extract(&archive, tmp.path(), Conflict::Overwrite, None, &mut |_| {
+        Ok(())
+    })
     .unwrap();
     assert_eq!(read(&tmp.path().join("notes/one.txt")), "new");
     assert_eq!(read(&tmp.path().join("notes/mine.txt")), "mine");
@@ -194,15 +163,7 @@ fn path_traversal_entries_are_ignored() {
     fs::create_dir(&inside).unwrap();
     let archive = inside.join("evil.zip");
     zip_of(&archive, &[("../escaped.txt", "x"), ("ok.txt", "ok")]);
-    extract(
-        &archive,
-        &inside,
-        Conflict::Fail,
-        None,
-        &mut |_| {},
-        &mut |_| Ok(()),
-    )
-    .unwrap();
+    extract(&archive, &inside, Conflict::Fail, None, &mut |_| Ok(())).unwrap();
     assert!(!tmp.path().join("escaped.txt").exists());
     assert!(!inside.join("escaped.txt").exists());
     assert_eq!(read(&inside.join("evil/ok.txt")), "ok");
@@ -218,17 +179,7 @@ fn a_symlink_in_the_destination_cant_redirect_files() {
     symlink(&elsewhere, dest.join("notes/sub")).unwrap();
     let archive = tmp.path().join("notes.zip");
     zip_of(&archive, &[("notes/sub/b.txt", "b")]);
-    assert!(
-        extract(
-            &archive,
-            &dest,
-            Conflict::Overwrite,
-            None,
-            &mut |_| {},
-            &mut |_| Ok(())
-        )
-        .is_err()
-    );
+    assert!(extract(&archive, &dest, Conflict::Overwrite, None, &mut |_| Ok(())).is_err());
     assert!(!elsewhere.join("b.txt").exists());
 }
 
@@ -237,17 +188,7 @@ fn a_failed_extraction_removes_the_folder_it_created() {
     let tmp = tempfile::tempdir().unwrap();
     let archive = tmp.path().join("broken.zip");
     zip_of(&archive, &[("x", "file"), ("x/y", "under a file")]);
-    assert!(
-        extract(
-            &archive,
-            tmp.path(),
-            Conflict::Fail,
-            None,
-            &mut |_| {},
-            &mut |_| Ok(())
-        )
-        .is_err()
-    );
+    assert!(extract(&archive, tmp.path(), Conflict::Fail, None, &mut |_| Ok(())).is_err());
     assert!(!tmp.path().join("broken").exists());
 }
 
@@ -264,7 +205,6 @@ fn extract_with_rename_uses_a_free_folder_name() {
         tmp.path(),
         Conflict::Rename,
         None,
-        &mut |_| {},
         &mut |_| Ok(()),
     )
     .unwrap();
@@ -274,47 +214,6 @@ fn extract_with_rename_uses_a_free_folder_name() {
         "alpha"
     );
     assert!(!source.join("photos").exists());
-}
-
-#[test]
-fn the_destination_is_claimed_before_anything_is_written() {
-    let tmp = tempfile::tempdir().unwrap();
-    fs::create_dir(tmp.path().join("notes")).unwrap();
-    let archive = tmp.path().join("notes.zip");
-    zip_of(&archive, &[("one.txt", "1")]);
-    let mut claimed = Vec::new();
-    extract(
-        &archive,
-        tmp.path(),
-        Conflict::Rename,
-        None,
-        &mut |folder| claimed.push((folder.to_path_buf(), folder.exists())),
-        &mut |_| Ok(()),
-    )
-    .unwrap();
-    let staging = tmp.path().join("notes.zip.filepad-part");
-    assert_eq!(
-        claimed,
-        [
-            (staging.clone(), false),
-            (tmp.path().join("notes (2)"), false)
-        ]
-    );
-
-    let mut claimed = Vec::new();
-    extract(
-        &archive,
-        tmp.path(),
-        Conflict::Overwrite,
-        None,
-        &mut |folder| claimed.push((folder.to_path_buf(), folder.join("one.txt").exists())),
-        &mut |_| Ok(()),
-    )
-    .unwrap();
-    assert_eq!(
-        claimed,
-        [(staging, false), (tmp.path().join("notes"), false)]
-    );
 }
 
 #[test]
@@ -333,15 +232,7 @@ fn extracted_files_keep_the_time_stored_in_the_zip() {
     compress(&[source], &archive, &mut |_| Ok(())).unwrap();
     let dest = tmp.path().join("out");
     fs::create_dir(&dest).unwrap();
-    let extracted = extract(
-        &archive,
-        &dest,
-        Conflict::Fail,
-        None,
-        &mut |_| {},
-        &mut |_| Ok(()),
-    )
-    .unwrap();
+    let extracted = extract(&archive, &dest, Conflict::Fail, None, &mut |_| Ok(())).unwrap();
     let modified = fs::metadata(extracted.folder.join("notes.txt"))
         .unwrap()
         .modified()
@@ -365,15 +256,7 @@ fn the_utc_extended_timestamp_wins_over_the_local_dos_time() {
     zip.finish().unwrap();
     let dest = tmp.path().join("out");
     fs::create_dir(&dest).unwrap();
-    let extracted = extract(
-        &archive,
-        &dest,
-        Conflict::Fail,
-        None,
-        &mut |_| {},
-        &mut |_| Ok(()),
-    )
-    .unwrap();
+    let extracted = extract(&archive, &dest, Conflict::Fail, None, &mut |_| Ok(())).unwrap();
     let modified = fs::metadata(extracted.folder.join("notes.txt"))
         .unwrap()
         .modified()
@@ -404,14 +287,7 @@ fn compress_writes_the_utc_extended_timestamp() {
 }
 
 fn quietly(archive: &Path, dir: &Path, password: Option<&str>) -> Result<Extracted, Error> {
-    extract(
-        archive,
-        dir,
-        Conflict::Fail,
-        password,
-        &mut |_| {},
-        &mut |_| Ok(()),
-    )
+    extract(archive, dir, Conflict::Fail, password, &mut |_| Ok(()))
 }
 
 fn tar_bytes(entries: &[(&str, &str)]) -> Vec<u8> {
@@ -513,17 +389,10 @@ fn tar_progress_follows_the_compressed_bytes_read() {
     let bytes = gzip(&tar_bytes(&[("docs/a.txt", &"x".repeat(100_000))]));
     fs::write(&archive, &bytes).unwrap();
     let mut done = 0;
-    extract(
-        &archive,
-        tmp.path(),
-        Conflict::Fail,
-        None,
-        &mut |_| {},
-        &mut |n| {
-            done += n;
-            Ok(())
-        },
-    )
+    extract(&archive, tmp.path(), Conflict::Fail, None, &mut |n| {
+        done += n;
+        Ok(())
+    })
     .unwrap();
     assert_eq!(done, bytes.len() as u64);
     assert_eq!(super::size_of(&archive, None), bytes.len() as u64);
@@ -747,14 +616,9 @@ fn an_archive_naming_its_own_staging_folder_cant_lose_its_files() {
     let tmp = tempfile::tempdir().unwrap();
     let archive = tmp.path().join("x.tar");
     fs::write(&archive, tar_bytes(&[("x.tar.filepad-part/a.txt", "a")])).unwrap();
-    let result = extract(
-        &archive,
-        tmp.path(),
-        Conflict::Overwrite,
-        None,
-        &mut |_| {},
-        &mut |_| Ok(()),
-    );
+    let result = extract(&archive, tmp.path(), Conflict::Overwrite, None, &mut |_| {
+        Ok(())
+    });
     assert!(matches!(result, Err(Error::Taken(_))));
 }
 
@@ -766,17 +630,10 @@ fn tar_progress_reaches_the_end_of_padded_records() {
     let archive = tmp.path().join("docs.tar");
     fs::write(&archive, &bytes).unwrap();
     let mut done = 0;
-    extract(
-        &archive,
-        tmp.path(),
-        Conflict::Fail,
-        None,
-        &mut |_| {},
-        &mut |n| {
-            done += n;
-            Ok(())
-        },
-    )
+    extract(&archive, tmp.path(), Conflict::Fail, None, &mut |n| {
+        done += n;
+        Ok(())
+    })
     .unwrap();
     assert_eq!(done, 40_960);
 }

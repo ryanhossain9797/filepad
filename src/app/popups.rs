@@ -10,7 +10,7 @@ use crate::embedded::{EmbeddedApp, NameApp};
 use crate::files::archive;
 use crate::files::entries::{self, Entry, Kind};
 use crate::files::file_type::FileType;
-use crate::files::jobs::Job;
+use crate::files::operation::Operation;
 use crate::files::ops::{self, Conflict};
 use crate::files::trash;
 use crate::platform::steam_client;
@@ -40,10 +40,6 @@ impl Filepad {
     pub(super) fn open_popup(&mut self) {
         let targets = self.popup_targets();
         if targets.is_empty() {
-            return;
-        }
-        if let Some(busy) = targets.iter().find(|path| self.jobs.is_pending(path)) {
-            self.show_info(format!("Still working on {}", display_name(busy)));
             return;
         }
         let entries = entries_at(&self.entries, &targets);
@@ -125,11 +121,10 @@ impl Filepad {
             .cloned()
             .collect();
         match action {
-            ItemAction::Restore => self.jobs.submit(Job::Restore(items)),
-            ItemAction::Delete => self.jobs.submit(Job::Purge(items)),
+            ItemAction::Restore => self.start(Operation::Restore(items)),
+            ItemAction::Delete => self.start(Operation::Purge(items)),
             _ => {}
         }
-        self.leave_select_mode();
     }
 
     fn run(&mut self, action: ItemAction, targets: Vec<PathBuf>) {
@@ -157,14 +152,8 @@ impl Filepad {
                 self.staged = Some(staged);
                 self.leave_select_mode();
             }
-            (ItemAction::Trash, _) => {
-                self.jobs.submit(Job::Trash(targets));
-                self.leave_select_mode();
-            }
-            (ItemAction::Delete, _) => {
-                self.jobs.submit(Job::Delete(targets));
-                self.leave_select_mode();
-            }
+            (ItemAction::Trash, _) => self.start(Operation::Trash(targets)),
+            (ItemAction::Delete, _) => self.start(Operation::Delete(targets)),
             (ItemAction::Compress, items) => {
                 let (title, single_file) = match items {
                     [one] => (one.name.clone(), one.kind == Kind::File),
@@ -266,18 +255,14 @@ impl Filepad {
         let Some(staged) = &self.staged else {
             return;
         };
-        if let Some(busy) = staged.items.iter().find(|e| self.jobs.is_pending(&e.path)) {
-            self.show_info(format!("Still working on {}", busy.name));
-            return;
-        }
-        self.jobs.submit(Job::Extract {
+        let operation = Operation::Extract {
             archives: staged.items.iter().map(|e| e.path.clone()).collect(),
             into: self.cwd.clone(),
             conflict,
-            password: None,
-        });
+        };
         self.unstage();
         self.focus = Focus::Grid;
+        self.start(operation);
     }
 
     pub(super) fn paste(&mut self, conflict: Conflict) {
@@ -285,10 +270,6 @@ impl Filepad {
             return;
         };
         let is_copy = staged.op == StageOp::Copy;
-        if let Some(busy) = staged.items.iter().find(|e| self.jobs.is_pending(&e.path)) {
-            self.show_info(format!("Still working on {}", busy.name));
-            return;
-        }
         if staged.from_dir == self.cwd && !(is_copy && conflict == Conflict::Rename) {
             self.show_info(format!("{} already here", staged.title()));
             return;
@@ -316,14 +297,14 @@ impl Filepad {
             ));
             return;
         }
-        self.jobs.submit(if is_copy {
-            Job::Copy { pairs, conflict }
-        } else {
-            Job::Move { pairs, conflict }
-        });
         if !is_copy {
             self.unstage();
         }
         self.focus = Focus::Grid;
+        self.start(if is_copy {
+            Operation::Copy { pairs, conflict }
+        } else {
+            Operation::Move { pairs, conflict }
+        });
     }
 }
