@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::files::file_type::FileType;
 use crate::platform::fs as native;
@@ -20,6 +21,7 @@ pub struct Entry {
     pub kind: Kind,
     pub file_type: FileType,
     pub size: u64,
+    pub modified: Option<SystemTime>,
 }
 
 pub fn load_dir(dir: &Path) -> io::Result<Vec<Entry>> {
@@ -34,6 +36,7 @@ pub fn load_dir(dir: &Path) -> io::Result<Vec<Entry>> {
                 kind: Kind::Parent,
                 file_type: FileType::Other,
                 size: 0,
+                modified: None,
             },
         );
     }
@@ -59,7 +62,8 @@ fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
                 } else {
                     Kind::File
                 },
-                size: meta.map_or(0, |m| m.len()),
+                size: meta.as_ref().map_or(0, fs::Metadata::len),
+                modified: meta.and_then(|m| m.modified().ok()),
             }
         })
         .collect();

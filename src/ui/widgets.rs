@@ -21,6 +21,7 @@ pub const OPTION_TILE: Vec2 = vec2(104.0, 92.0);
 
 const OPTION_ICON: f32 = 34.0;
 const ICON_HEIGHT: f32 = 96.0;
+const THUMBNAIL: Vec2 = vec2(134.0, 92.0);
 pub const SIDEBAR_ROW_HEIGHT: f32 = 48.0;
 const HIDDEN_OPACITY: f32 = 0.45;
 const CHECK_SIZE: f32 = 22.0;
@@ -47,6 +48,7 @@ pub fn tile(
     entry: &Entry,
     highlight: Highlight,
     check: Option<bool>,
+    thumbnail: Option<&egui::TextureHandle>,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(TILE, Sense::click());
     response.widget_info(|| {
@@ -68,10 +70,21 @@ pub fn tile(
         pos2(rect.center().x, rect.top() + ICON_HEIGHT / 2.0 + 8.0),
         vec2(72.0, 64.0),
     );
-    match entry.kind {
-        Kind::Parent => paint_back_arrow(painter, icon_rect),
-        Kind::Folder => paint_folder(painter, icon_rect, fade),
-        Kind::File => paint_file(painter, icon_rect, entry.file_type, fade),
+    match (entry.kind, thumbnail) {
+        (Kind::Parent, _) => paint_back_arrow(painter, icon_rect),
+        (Kind::Folder, _) => paint_folder(painter, icon_rect, fade),
+        (Kind::File, Some(texture)) => {
+            let bounds = Rect::from_center_size(
+                pos2(rect.center().x, rect.top() + 8.0 + ICON_HEIGHT / 2.0),
+                THUMBNAIL,
+            );
+            let size = texture.size_vec2();
+            let scale = (bounds.width() / size.x).min(bounds.height() / size.y);
+            let shown = Rect::from_center_size(bounds.center(), size * scale);
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            painter.image(texture.id(), shown, uv, fade(Color32::WHITE));
+        }
+        (Kind::File, None) => paint_file(painter, icon_rect, entry.file_type, fade),
     }
 
     let text_color = fade(if highlight == Highlight::Focused {

@@ -2,6 +2,7 @@ mod layout;
 mod mover;
 mod storage;
 mod trash;
+mod viewer;
 
 use std::fs;
 use std::path::{Path, PathBuf};

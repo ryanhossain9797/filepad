@@ -1,17 +1,19 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use egui::Ui;
 
 use super::staging::{StageOp, Staged};
 use super::{Filepad, Focus, Overlay, Screen, display_name, entries_at};
 use crate::embedded::editor::Editor;
+use crate::embedded::viewer::{self, Viewer};
 use crate::embedded::{EmbeddedApp, NameApp};
 use crate::files::archive;
 use crate::files::entries::{self, Entry, Kind};
 use crate::files::file_type::FileType;
 use crate::files::operation::Operation;
 use crate::files::ops::{self, Conflict};
+use crate::files::picture;
 use crate::files::trash;
 use crate::platform::steam_client;
 use crate::ui::popup::{
@@ -48,6 +50,7 @@ impl Filepad {
             [one] if one.kind == Kind::File => Applies::File(FileActions {
                 archive: archive::is_archive(&one.path),
                 playable: matches!(one.file_type, FileType::Video | FileType::Audio),
+                viewable: one.file_type == FileType::Image && picture::viewable(&one.path),
                 add_to_steam: self.steam.is_some() && steam_client::can_add(&one.path),
                 make_executable: ops::can_make_executable(&one.path),
             }),
@@ -127,6 +130,25 @@ impl Filepad {
         }
     }
 
+    fn open_viewer(&mut self, path: &Path) {
+        let images: Vec<viewer::Image> = self
+            .entries
+            .iter()
+            .filter(|e| {
+                e.kind == Kind::File && e.file_type == FileType::Image && picture::viewable(&e.path)
+            })
+            .map(|e| viewer::Image {
+                path: e.path.clone(),
+                name: e.name.clone(),
+                size: e.size,
+            })
+            .collect();
+        let index = images.iter().position(|i| i.path == path).unwrap_or(0);
+        self.leave_select_mode();
+        let viewer = Viewer::open(images, index, &self.egui_ctx);
+        self.open_app(EmbeddedApp::Viewer(viewer));
+    }
+
     fn run(&mut self, action: ItemAction, targets: Vec<PathBuf>) {
         if self.trash.is_some() {
             self.run_in_trash(action, &targets);
@@ -202,6 +224,7 @@ impl Filepad {
                     Err(why) => self.show_error(format!("Can't play {}: {why}", one.name)),
                 }
             }
+            (ItemAction::View, [one]) => self.open_viewer(&one.path),
             (ItemAction::Edit, [one]) => match Editor::open(&one.path, one.name.clone()) {
                 Ok(editor) => {
                     self.leave_select_mode();
@@ -214,6 +237,7 @@ impl Filepad {
                 | ItemAction::AddToSteam
                 | ItemAction::MakeExecutable
                 | ItemAction::Play
+                | ItemAction::View
                 | ItemAction::Edit
                 | ItemAction::Restore,
                 _,

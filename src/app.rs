@@ -36,6 +36,7 @@ use crate::ui::keyboard::{Keyboard, Press};
 use crate::ui::layout::Layout;
 use crate::ui::popup::{DrivePopup, ItemPopup, StagePopup, ZoomPopup};
 use crate::ui::scale::Scale;
+use crate::ui::thumbnails::Thumbnails;
 
 pub const VERSION: &str = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
 const GAP: f32 = 12.0;
@@ -132,6 +133,7 @@ pub struct Filepad {
     settings: Settings,
     egui_ctx: egui::Context,
     video: Video,
+    thumbnails: Thumbnails,
 }
 
 struct Notice {
@@ -166,6 +168,10 @@ impl Filepad {
         );
         app.storage = Storage::spawn(cc.egui_ctx.clone());
         app.inhibit = Inhibitor::new(Hold::Suspend);
+        app.thumbnails = Thumbnails::new(
+            &cc.egui_ctx,
+            dirs::cache_dir().map(|cache| cache.join("thumbnails")),
+        );
         if let Some(problem) = problem {
             app.show_error(problem);
         }
@@ -234,6 +240,7 @@ impl Filepad {
             settings,
             egui_ctx: cc.egui_ctx.clone(),
             video: Video::new(cc),
+            thumbnails: Thumbnails::new(&cc.egui_ctx, None),
         };
         app.open(home, None);
         app

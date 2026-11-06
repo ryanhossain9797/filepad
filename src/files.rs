@@ -4,5 +4,8 @@ pub mod file_type;
 pub mod listing;
 pub mod operation;
 pub mod ops;
+pub mod picture;
+pub mod render;
+pub mod thumbnail;
 pub mod trash;
 pub mod watch;

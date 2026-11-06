@@ -322,6 +322,7 @@ impl Filepad {
                     ui.centered_and_justified(|ui| ui.add(egui::Spinner::new().size(32.0)));
                     return;
                 }
+                self.thumbnails.begin(&self.cwd);
                 ui.spacing_mut().item_spacing = vec2(GAP, GAP);
                 let width = ui.available_width() - ui.spacing().scroll.bar_width;
                 let cols = (((width + GAP) / (TILE.x + GAP)).floor() as usize).max(1);
@@ -377,7 +378,18 @@ impl Filepad {
                                         let check = (self.select_mode
                                             && entry.kind != Kind::Parent)
                                             .then(|| self.selected.contains(&entry.path));
-                                        widgets::tile(ui, entry, highlight, check)
+                                        let thumbnail = self
+                                            .trash
+                                            .is_none()
+                                            .then(|| self.thumbnails.get(entry))
+                                            .flatten();
+                                        widgets::tile(
+                                            ui,
+                                            entry,
+                                            highlight,
+                                            check,
+                                            thumbnail.as_ref(),
+                                        )
                                     }
                                     Some(Tile::Action(action)) => {
                                         let (icon, label, enabled) = self.action_option(action);
@@ -402,6 +414,7 @@ impl Filepad {
                     ui.ctx().request_repaint();
                 }
 
+                self.thumbnails.end();
                 self.grid_clicks([clicked, double_clicked, right_clicked], ui.ctx());
             });
     }

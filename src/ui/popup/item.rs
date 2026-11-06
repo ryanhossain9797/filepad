@@ -7,6 +7,7 @@ use crate::ui::widgets::Icon;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ItemAction {
     Play,
+    View,
     AddToSteam,
     Cut,
     Copy,
@@ -24,6 +25,7 @@ impl ItemAction {
     fn option(self) -> (Icon, &'static str) {
         match self {
             ItemAction::Play => (Icon::Play, "Play"),
+            ItemAction::View => (Icon::View, "View"),
             ItemAction::AddToSteam => (Icon::Library, "Add to Steam"),
             ItemAction::Cut => (Icon::Cut, "Cut"),
             ItemAction::Copy => (Icon::Copy, "Copy"),
@@ -65,6 +67,7 @@ const CANCEL: (Icon, &str) = (Icon::Back, "Cancel");
 pub struct FileActions {
     pub archive: bool,
     pub playable: bool,
+    pub viewable: bool,
     pub add_to_steam: bool,
     pub make_executable: bool,
 }
@@ -109,6 +112,7 @@ impl ItemPopup {
         let one = !matches!(applies, Applies::Many { .. });
         let actions = [
             file.filter(|f| f.playable).map(|_| ItemAction::Play),
+            file.filter(|f| f.viewable).map(|_| ItemAction::View),
             file.filter(|f| f.add_to_steam)
                 .map(|_| ItemAction::AddToSteam),
             Some(ItemAction::Cut),
