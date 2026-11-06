@@ -183,3 +183,23 @@ fn thumbnails_replace_the_icons_of_images_it_can_read() {
     assert!(pad.app().thumbnails.get(&b).is_none());
     assert!(pad.app().thumbnails.get(&entry(&pad, "photos")).is_none());
 }
+
+#[test]
+fn a_pipe_named_like_an_image_doesnt_hold_up_the_other_thumbnails() {
+    let mut pad = Pad::new(|home| {
+        let made = std::process::Command::new("mkfifo")
+            .arg(home.join("a.png"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        picture(home, "b.png", 300, 200);
+    });
+    let b = pad
+        .app()
+        .entries
+        .iter()
+        .find(|e| e.name == "b.png")
+        .cloned()
+        .unwrap();
+    pad.until("b's thumbnail", |app| app.thumbnails.get(&b).is_some());
+}

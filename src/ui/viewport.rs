@@ -117,6 +117,12 @@ impl Viewport {
         Rect::from_center_size(view.center() + self.pan, size)
     }
 
+    pub fn fit_view(&mut self, space: &Space) {
+        if self.zoomed() {
+            self.clamp(space);
+        }
+    }
+
     pub fn paint(&self, painter: &Painter, texture: TextureId, view: Rect, space: &Space) {
         let rect = self.rect(view, space);
         let corners = [
