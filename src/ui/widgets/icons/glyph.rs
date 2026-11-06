@@ -36,10 +36,58 @@ pub(in crate::ui::widgets) fn paint_icon(
         Icon::Reveal => paint_eye(painter, rect, color, false),
         Icon::Conceal => paint_eye(painter, rect, color, true),
         Icon::Eject => paint_eject(painter, rect, color),
+        Icon::View => paint_frame(painter, rect, color),
+        Icon::Previous => paint_chevron(painter, rect, color, false),
+        Icon::Next => paint_chevron(painter, rect, color, true),
+        Icon::Rotate => paint_rotate(painter, rect, color),
         Icon::Pause | Icon::Volume | Icon::Audio | Icon::Tracks | Icon::Fullscreen | Icon::Hide => {
             super::player::paint_icon(painter, rect, icon);
         }
     }
+}
+
+fn paint_frame(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(2.0, color);
+    let at = |x: f32, y: f32| rect.lerp_inside(vec2(x, y));
+    let frame = Rect::from_min_max(at(0.08, 0.18), at(0.92, 0.82));
+    painter.rect_stroke(frame, CornerRadius::same(2), stroke, StrokeKind::Inside);
+    painter.add(egui::Shape::convex_polygon(
+        vec![at(0.18, 0.74), at(0.42, 0.42), at(0.62, 0.74)],
+        color,
+        Stroke::NONE,
+    ));
+    painter.circle_filled(at(0.7, 0.36), rect.width() * 0.07, color);
+}
+
+fn paint_chevron(painter: &Painter, rect: Rect, color: Color32, forward: bool) {
+    let stroke = Stroke::new(3.0, color);
+    let (tip, tail) = if forward { (0.68, 0.34) } else { (0.32, 0.66) };
+    let at = |x: f32, y: f32| rect.lerp_inside(vec2(x, y));
+    painter.line_segment([at(tail, 0.18), at(tip, 0.5)], stroke);
+    painter.line_segment([at(tip, 0.5), at(tail, 0.82)], stroke);
+}
+
+fn paint_rotate(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(2.5, color);
+    let center = rect.center();
+    let radius = rect.width().min(rect.height()) * 0.34;
+    let point = |turn: f32| {
+        let angle = turn * std::f32::consts::TAU;
+        center + vec2(angle.cos(), angle.sin()) * radius
+    };
+    let arc: Vec<Pos2> = (0..=20).map(|i| point(0.6 + i as f32 * 0.035)).collect();
+    let end = *arc.last().unwrap_or(&center);
+    painter.add(egui::Shape::line(arc, stroke));
+    let head = radius * 0.5;
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            end + vec2(-head, -head * 0.2),
+            end + vec2(head * 0.6, -head * 0.2),
+            end + vec2(-head * 0.2, head * 0.9),
+        ],
+        color,
+        Stroke::NONE,
+    ));
 }
 
 fn paint_eject(painter: &Painter, rect: Rect, color: Color32) {

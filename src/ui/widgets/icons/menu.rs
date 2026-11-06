@@ -47,6 +47,7 @@ pub(in crate::ui::widgets) fn paint_menu_icon(
             }
         }
         Icon::Play => paint_icon(p, r, icon, GREEN, background),
+        Icon::View => paint_file(p, r, FileType::Image, |c| c),
         Icon::Library => paint_icon(p, r, icon, BLUE, background),
         Icon::Back => paint_icon(p, r, icon, BLUE, background),
         Icon::Clear => paint_icon(p, r, icon, CORAL, background),

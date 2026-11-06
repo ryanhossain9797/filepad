@@ -53,7 +53,7 @@ fn modal(ctx: &egui::Context, id: egui::Id, help: &str, contents: impl FnOnce(&m
 fn draw_header(ui: &mut Ui, header: &Header) {
     let (title, detail) = match header {
         Header::One(entry, detail) => {
-            widgets::tile(ui, entry, Highlight::None, None);
+            widgets::tile(ui, entry, Highlight::None, None, None);
             (entry.name.clone(), detail)
         }
         Header::Many(count, detail) => {

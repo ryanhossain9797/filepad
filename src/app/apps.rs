@@ -82,6 +82,13 @@ impl Filepad {
                 self.notice = self.notice.take().or(notice);
             }
             EmbeddedApp::Mover(_) => self.reload(),
+            EmbeddedApp::Viewer(viewer) => {
+                if let Some(path) = viewer.path() {
+                    let notice = self.notice.take();
+                    self.open(self.cwd.clone(), Some(path));
+                    self.notice = self.notice.take().or(notice);
+                }
+            }
             EmbeddedApp::Name(_) => {
                 self.egui_ctx.data_mut(|data| {
                     data.remove::<egui::text_edit::TextEditState>(name_field_id());
@@ -157,6 +164,13 @@ impl Filepad {
     pub(super) fn app_input(&mut self, input: Input, ui: &Ui) {
         if let Some(EmbeddedApp::Player(player)) = self.app_mut() {
             let close = player.handle(input, ui.ctx());
+            if close {
+                self.close_app();
+            }
+            return;
+        }
+        if let Some(EmbeddedApp::Viewer(viewer)) = self.app_mut() {
+            let close = viewer.handle(input, ui.input(|i| i.time));
             if close {
                 self.close_app();
             }
@@ -254,6 +268,11 @@ impl Filepad {
             }
             Control::Discard => self.close_app_and_finish_quit(ui),
             Control::Keyboard => self.set_keyboard_visible(!self.settings.keyboard_visible),
+            Control::Previous
+            | Control::Next
+            | Control::Fit
+            | Control::Actual
+            | Control::Rotate => {}
         }
     }
 
@@ -321,8 +340,49 @@ impl Filepad {
         true
     }
 
+    fn viewer_view(&mut self, ui: &mut Ui) -> bool {
+        let Screen::App(session) = &mut self.screen else {
+            return false;
+        };
+        let EmbeddedApp::Viewer(viewer) = &mut session.app else {
+            return false;
+        };
+        let now = ui.input(|i| i.time);
+        viewer.update(ui.ctx());
+        if let Some(remaining) = viewer.strip.tick(now) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        }
+        if !viewer.strip.visible {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| viewer.show(ui, now));
+            return true;
+        }
+        let controls = viewer.controls();
+        let title = viewer.title();
+        let strip = Strip {
+            controls,
+            selected: Some(viewer.control),
+            hint: viewer.hint(),
+            notice: self
+                .notice
+                .as_ref()
+                .map(|n| (n.text.as_str(), n.is_error))
+                .or(viewer.edge.map(|edge| (edge, false))),
+        };
+        let output = embedded::frame(ui, &title, strip, None, |ui| viewer.show(ui, now));
+        if let Some(i) = output.control {
+            viewer.control = i;
+            if viewer.run(controls[i], now) {
+                self.close_app();
+            }
+        }
+        true
+    }
+
     pub(super) fn app_view(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
-        if self.player_view(ui, frame) {
+        if self.player_view(ui, frame) || self.viewer_view(ui) {
             return;
         }
         if let Some(press) = self.session_mut().and_then(|s| s.pending_press.take()) {
@@ -363,7 +423,7 @@ impl Filepad {
                 Some(name) => cancelled = name_field(ui, name),
                 None => mover.show(ui),
             },
-            EmbeddedApp::Player(_) => {}
+            EmbeddedApp::Player(_) | EmbeddedApp::Viewer(_) => {}
         });
         if let Some(press) = output.press {
             if let Some(session) = self.session_mut() {
@@ -419,6 +479,7 @@ fn chrome(
             None,
         ),
         EmbeddedApp::Player(player) => (player.name.clone(), "", None),
+        EmbeddedApp::Viewer(viewer) => (viewer.title(), viewer.hint(), None),
         EmbeddedApp::Mover(mover) => {
             let hint = match &mover.phase {
                 Phase::Running => "A  Select    B  Cancel",

@@ -145,7 +145,7 @@ fn controller_selects_track_ids_not_list_offsets_and_can_disable_subtitles() {
     assert!(!player.subtitles.iter().any(|t| t.selected));
     assert!(player.audio[1].selected);
     assert!(!player.handle(Input::Back, &ctx));
-    assert!(!player.controls.visible);
+    assert!(!player.controls.bar.visible);
     assert!(player.handle(Input::Back, &ctx));
 }
 
@@ -720,7 +720,7 @@ fn track_picker_exposes_the_full_focused_title_without_mouse_hover() {
     };
     let start = title_x(&harness);
     harness.run_steps(240);
-    assert!(harness.state().controls.visible);
+    assert!(harness.state().controls.bar.visible);
     assert!(title_x(&harness) < start, "full title did not scroll");
     let ctx = harness.ctx.clone();
     harness.state_mut().handle(Input::Down, &ctx);
