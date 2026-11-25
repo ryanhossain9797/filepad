@@ -446,11 +446,8 @@ fn extract_all(
     let mut locked = Vec::new();
     for (i, path) in archives.iter().enumerate() {
         go_on(report)?;
-        if archive::first_part_of(path).is_some_and(|first| archives.contains(&first)) {
-            report.item(
-                i,
-                State::Skipped("Extracted with its first part".to_owned()),
-            );
+        if let Some(first) = archive::first_part_of(path).filter(|first| archives.contains(first)) {
+            report.item(i, State::Skipped(format!("Part of {}", name(&first))));
             continue;
         }
         report.item(i, State::Working);

@@ -344,7 +344,7 @@ fn every_part_of_a_rar_set_ticked_together_extracts_once() {
         ran.result.unwrap(),
         "Extracted multivol.part1.rar into multivol"
     );
-    let skipped = State::Skipped("Extracted with its first part".to_owned());
+    let skipped = State::Skipped("Part of multivol.part1.rar".to_owned());
     assert_eq!(
         ran.states,
         [State::As("multivol".to_owned()), skipped.clone(), skipped]
