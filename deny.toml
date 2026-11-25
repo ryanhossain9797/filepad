@@ -7,6 +7,7 @@ exclude-dev = true
 version = 2
 yanked = "deny"
 ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; it only comes in through the trash crate, which parses each .trashinfo's deletion date with it so Trash can list newest first, and there's no replacement yet" },
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained, not vulnerable; it only comes in through winit's Adwaita title bar (sctk-adwaita, ab_glyph) and has no upgrade yet" },
 ]
 
