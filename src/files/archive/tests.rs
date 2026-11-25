@@ -1006,3 +1006,57 @@ fn a_multi_part_set_is_named_without_its_part_number() {
     assert_eq!(stem("game.party"), "game.party");
     assert_eq!(stem(".part1"), ".part1");
 }
+
+#[test]
+fn solid_rars_extract_without_the_decoder_and_writer_waiting_on_each_other() {
+    let parts: Vec<String> = (1..=6)
+        .map(|n| format!("solid_multivol.part0{n}.rar"))
+        .collect();
+    let sets: [Vec<&str>; 3] = [
+        vec!["solid.rar"],
+        vec!["solid_rar300.rar"],
+        parts.iter().map(String::as_str).collect(),
+    ];
+    for set in sets {
+        let tmp = tempfile::tempdir().unwrap();
+        rar_fixture(tmp.path(), &set);
+        let (archive, dir) = (tmp.path().join(set[0]), tmp.path().to_path_buf());
+        let (send, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(quietly(&archive, &dir, None).map(|e| e.output));
+        });
+        let extracted = done
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap_or_else(|_| panic!("{}: extraction hung", set[0]))
+            .unwrap();
+        let files = fs::read_dir(&extracted).unwrap().count();
+        assert!(files > 1, "{}: {files} files", set[0]);
+    }
+}
+
+#[test]
+fn a_later_part_is_found_by_name_and_only_for_rars() {
+    let first = |name: &str| super::first_part_of(Path::new(name));
+    assert_eq!(first("dl/game.part2.rar"), Some("dl/game.part1.rar".into()));
+    assert_eq!(first("Game.PART03.RAR"), Some("Game.PART01.RAR".into()));
+    assert_eq!(first("game.part10.cbr"), Some("game.part01.cbr".into()));
+    for name in [
+        "game.part1.rar",
+        "game.part01.rar",
+        "game.part0.rar",
+        "game.rar",
+        "x.part2.zip",
+    ] {
+        assert_eq!(first(name), None, "{name}");
+    }
+}
+
+#[test]
+fn a_single_rar_named_like_a_part_keeps_its_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    rar_fixture(tmp.path(), &["multifile.rar"]);
+    let archive = tmp.path().join("notes.part2.rar");
+    fs::rename(tmp.path().join("multifile.rar"), &archive).unwrap();
+    let extracted = quietly(&archive, tmp.path(), None).unwrap();
+    assert_eq!(extracted.output, tmp.path().join("notes.part2"));
+}

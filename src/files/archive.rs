@@ -98,6 +98,17 @@ fn format_of(path: &Path) -> Option<(Format, OsString)> {
     })
 }
 
+pub fn first_part_of(path: &Path) -> Option<PathBuf> {
+    let (format, stem) = format_of(path)?;
+    if format != Format::Rar {
+        return None;
+    }
+    let name = path.file_name()?.as_encoded_bytes();
+    let suffix = &name[stem.len()..];
+    let first = rar::first_part_name(&stem, suffix)?;
+    Some(path.with_file_name(first))
+}
+
 pub fn is_archive(path: &Path) -> bool {
     format_of(path).is_some()
 }
@@ -130,24 +141,22 @@ pub fn extract(
     let Some((format, mut stem)) = format_of(archive) else {
         return Err(Error::NotArchive);
     };
-    if format == Format::Rar {
-        stem = rar::first_part_stem(&stem);
-    }
     let mut part_name = archive.file_name().unwrap_or_default().to_os_string();
     part_name.push(".filepad-part");
     let staging = ops::free_name(&dir.join(part_name));
     fs::create_dir(&staging)?;
-    let result = unpack(format, archive, password, &staging, &stem, progress).and_then(|skipped| {
-        let output = match format {
-            Format::Single(_) => place_file(&staging.join(&stem), &stem, dir, conflict)?,
-            _ => place(&staging, &stem, dir, conflict, progress)?,
-        };
-        Ok(Extracted {
-            output,
-            skipped_links: skipped.links,
-            skipped_special: skipped.special,
-        })
-    });
+    let result =
+        unpack(format, archive, password, &staging, &mut stem, progress).and_then(|skipped| {
+            let output = match format {
+                Format::Single(_) => place_file(&staging.join(&stem), &stem, dir, conflict)?,
+                _ => place(&staging, &stem, dir, conflict, progress)?,
+            };
+            Ok(Extracted {
+                output,
+                skipped_links: skipped.links,
+                skipped_special: skipped.special,
+            })
+        });
     let _ = fs::remove_dir_all(&staging);
     result
 }
@@ -157,14 +166,14 @@ fn unpack(
     archive: &Path,
     password: Option<&str>,
     staging: &Path,
-    stem: &OsStr,
+    stem: &mut OsString,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<Skipped, Error> {
     let mut sink = Sink::new(staging, progress);
     match format {
         Format::Zip => zip::extract(archive, password, &mut sink)?,
         Format::SevenZ => sevenz::extract(archive, password, &mut sink)?,
-        Format::Rar => rar::extract(archive, password, &mut sink)?,
+        Format::Rar => rar::extract(archive, password, stem, &mut sink)?,
         Format::Tar(compression) => tar::extract(archive, compression, &mut sink)?,
         Format::Single(compression) => {
             let name = Path::new(stem);
