@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 use std::rc::Rc;
@@ -9,6 +9,7 @@ use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use tar::{Archive, EntryType};
 
 use super::{Error, Sink, enclosed};
+use crate::platform::fs as native;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Compression {
@@ -17,20 +18,35 @@ pub(super) enum Compression {
     Xz,
     Bzip2,
     Zstd,
+    Lzip,
+    Lzma,
 }
 
-pub(super) fn extract(
-    archive: &Path,
-    compression: Compression,
-    sink: &mut Sink<'_>,
-) -> Result<(), Error> {
+impl Compression {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Compression::None => "tar",
+            Compression::Gzip => "gzip",
+            Compression::Xz => "xz",
+            Compression::Bzip2 => "bzip2",
+            Compression::Zstd => "zstd",
+            Compression::Lzip => "lzip",
+            Compression::Lzma => "LZMA",
+        }
+    }
+}
+
+fn counted(archive: &Path, sink: &mut Sink<'_>) -> io::Result<BufReader<Counted>> {
     let position = Rc::new(Cell::new(0));
     sink.measure_input(Rc::clone(&position));
-    let file = BufReader::new(Counted {
+    Ok(BufReader::new(Counted {
         inner: File::open(archive)?,
         position,
-    });
-    let stream: Box<dyn Read> = match compression {
+    }))
+}
+
+fn decompress(file: BufReader<Counted>, compression: Compression) -> io::Result<Box<dyn Read>> {
+    Ok(match compression {
         Compression::None => Box::new(file),
         Compression::Gzip => Box::new(flate2::bufread::MultiGzDecoder::new(file)),
         Compression::Xz => Box::new(lzma_rust2::XzReader::new(file, true)),
@@ -39,8 +55,38 @@ pub(super) fn extract(
             source: Some(file),
             frame: None,
         }),
-    };
+        Compression::Lzip => Box::new(lzma_rust2::LzipReader::new(file)),
+        Compression::Lzma => Box::new(lzma_rust2::LzmaReader::new_mem_limit(file, u32::MAX, None)?),
+    })
+}
+
+pub(super) fn extract_one(
+    archive: &Path,
+    compression: Compression,
+    name: &Path,
+    sink: &mut Sink<'_>,
+) -> Result<(), Error> {
+    let meta = fs::metadata(archive)?;
+    let unreadable = |err: io::Error| Error::Unreadable(compression.label(), err.to_string());
+    let mut stream = decompress(counted(archive, sink)?, compression).map_err(unreadable)?;
+    sink.file(name, &mut stream, native::mode(&meta), meta.modified().ok())
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::InvalidData
+            | io::ErrorKind::InvalidInput
+            | io::ErrorKind::UnexpectedEof => unreadable(err),
+            _ => err.into(),
+        })?;
+    sink.check()?;
+    Ok(())
+}
+
+pub(super) fn extract(
+    archive: &Path,
+    compression: Compression,
+    sink: &mut Sink<'_>,
+) -> Result<(), Error> {
     let unreadable = |err: io::Error| Error::Unreadable("tar", err.to_string());
+    let stream = decompress(counted(archive, sink)?, compression).map_err(unreadable)?;
     let mut tar = Archive::new(stream);
     for entry in tar.entries().map_err(unreadable)? {
         sink.check()?;
