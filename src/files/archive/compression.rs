@@ -6,6 +6,8 @@ use std::rc::Rc;
 
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 
+use super::Error;
+
 const LZMA_MEMORY_LIMIT_KB: u32 = 1600 << 10;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -47,11 +49,10 @@ impl Compression {
                 frame: None,
             }),
             Compression::Lzip => Box::new(lzma_rust2::LzipReader::new(file)),
-            Compression::Lzma => Box::new(lzma_rust2::LzmaReader::new_mem_limit(
-                file,
-                LZMA_MEMORY_LIMIT_KB,
-                None,
-            )?),
+            Compression::Lzma => Box::new(
+                lzma_rust2::LzmaReader::new_mem_limit(file, LZMA_MEMORY_LIMIT_KB, None)
+                    .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?,
+            ),
         })
     }
 }
@@ -61,6 +62,16 @@ pub(super) fn garbled(err: &io::Error) -> bool {
         err.kind(),
         io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof
     )
+}
+
+pub(super) fn blame(label: &'static str) -> impl Fn(io::Error) -> Error {
+    move |err| {
+        if garbled(&err) {
+            Error::Unreadable(label, err.to_string())
+        } else {
+            err.into()
+        }
+    }
 }
 
 struct Counted {

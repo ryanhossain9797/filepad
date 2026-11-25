@@ -13,8 +13,9 @@ pub(super) fn extract(
     sink: &mut Sink<'_>,
 ) -> Result<(), Error> {
     let unreadable = |err: io::Error| Error::Unreadable("tar", err.to_string());
+    let blame = compression::blame("tar");
     let position = sink.measure_input();
-    let stream = compression.open(archive, position).map_err(unreadable)?;
+    let stream = compression.open(archive, position).map_err(&blame)?;
     let mut tar = Archive::new(stream);
     for entry in tar.entries().map_err(unreadable)? {
         sink.check()?;
@@ -32,13 +33,7 @@ pub(super) fn extract(
                     .ok()
                     .map(|secs| UNIX_EPOCH + Duration::from_secs(secs));
                 sink.file(&relative, &mut entry, mode, modified)
-                    .map_err(|err| {
-                        if compression::garbled(&err) {
-                            unreadable(err)
-                        } else {
-                            err.into()
-                        }
-                    })?;
+                    .map_err(&blame)?;
             }
             EntryType::Symlink | EntryType::Link => sink.skip_link(),
             EntryType::Char | EntryType::Block | EntryType::Fifo => sink.skip_special(),
