@@ -38,7 +38,7 @@ sevenz-rust2 = { version = "0.24.2", default-features = false, features = ["aes2
 tar = { version = "0.4.46", default-features = false }
 thiserror = "2.0.21"
 toml = "1.1.8"
-trash = "5.2.9"
+trash = "5.4.0"
 winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
 zbus = { version = "6.0.0", default-features = false, features = ["comms", "default-rt"] }
 zip = { version = "9.1.0", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "ppmd"] }
