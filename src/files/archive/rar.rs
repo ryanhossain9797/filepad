@@ -5,7 +5,10 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rars::{Archive, ArchiveReadOptions, ArchiveReader, AttrSource, ErrorKind, ExtractedEntryMeta};
+use rars::{
+    Archive, ArchiveFamily, ArchiveReadOptions, ArchiveReader, AttrSource, ErrorKind,
+    ExtractedEntryMeta,
+};
 
 use super::{Error, Sink, enclosed};
 use crate::platform::fs as native;
@@ -18,22 +21,31 @@ fn options(password: Option<&str>) -> ArchiveReadOptions<'_> {
         .with_max_reader_workspace_bytes(WORKSPACE_LIMIT)
 }
 
-fn failure(err: &rars::Error, password: Option<&str>) -> Error {
-    match err.kind() {
-        ErrorKind::PasswordRequired if password.is_none() => Error::NeedsPassword,
-        ErrorKind::PasswordRequired | ErrorKind::BadPassword | ErrorKind::ChecksumMismatch
-            if password.is_some() =>
-        {
-            Error::WrongPassword
+#[derive(Clone, Copy)]
+enum Check {
+    PasswordVerified,
+    ChecksumOnly,
+}
+
+fn failure(err: &rars::Error, password: Option<&str>, check: Check) -> Error {
+    match (err.kind(), password, check) {
+        (ErrorKind::PasswordRequired, None, _) => Error::NeedsPassword,
+        (ErrorKind::PasswordRequired | ErrorKind::BadPassword, Some(_), _)
+        | (ErrorKind::ChecksumMismatch, Some(_), Check::ChecksumOnly) => Error::WrongPassword,
+        (ErrorKind::Io | ErrorKind::SourceChanged, _, _) => {
+            Error::Io(io::Error::other(err.to_string()))
         }
         _ => Error::Unreadable("RAR", err.to_string()),
     }
 }
 
+fn opening(password: Option<&str>) -> impl Fn(rars::Error) -> Error + '_ {
+    move |err| failure(&err, password, Check::PasswordVerified)
+}
+
 fn volumes(archive: &Path, password: Option<&str>) -> Result<Vec<Archive>, Error> {
     let open = |path: &Path| {
-        ArchiveReader::read_path_with_options(path, options(password))
-            .map_err(|err| failure(&err, password))
+        ArchiveReader::read_path_with_options(path, options(password)).map_err(opening(password))
     };
     let first = open(archive)?;
     if !first.is_volume() {
@@ -58,7 +70,7 @@ fn volumes(archive: &Path, password: Option<&str>) -> Result<Vec<Archive>, Error
 
 pub(super) fn size(archive: &Path, password: Option<&str>) -> u64 {
     volumes(archive, password)
-        .and_then(|set| rars::volume_members(&set).map_err(|err| failure(&err, password)))
+        .and_then(|set| rars::volume_members(&set).map_err(opening(password)))
         .map_or(0, |members| {
             members
                 .iter()
@@ -68,20 +80,44 @@ pub(super) fn size(archive: &Path, password: Option<&str>) -> u64 {
         })
 }
 
-pub(super) fn first_part_stem(stem: &OsStr) -> OsString {
+fn part_digits(stem: &OsStr) -> Option<(usize, usize)> {
     let bytes = stem.as_encoded_bytes();
-    let Some(dot) = bytes.iter().rposition(|&b| b == b'.') else {
-        return stem.to_owned();
-    };
+    let dot = bytes
+        .iter()
+        .rposition(|&b| b == b'.')
+        .filter(|&dot| dot > 0)?;
     let part = &bytes[dot + 1..];
     let numbered = part.len() > 4
         && part[..4].eq_ignore_ascii_case(b"part")
         && part[4..].iter().all(u8::is_ascii_digit);
-    if !numbered || dot == 0 {
+    numbered.then_some((dot, dot + 5))
+}
+
+pub(super) fn first_part_stem(stem: &OsStr) -> OsString {
+    let Some((dot, _)) = part_digits(stem) else {
         return stem.to_owned();
-    }
+    };
     // SAFETY: `dot` splits the stem's own encoded bytes right before an ASCII '.', which `from_encoded_bytes_unchecked` allows. ~keep
-    unsafe { OsStr::from_encoded_bytes_unchecked(&bytes[..dot]) }.to_owned()
+    unsafe { OsStr::from_encoded_bytes_unchecked(&stem.as_encoded_bytes()[..dot]) }.to_owned()
+}
+
+pub(super) fn first_part_name(stem: &OsStr, suffix: &[u8]) -> Option<OsString> {
+    let (_, digits) = part_digits(stem)?;
+    let bytes = stem.as_encoded_bytes();
+    let number = &bytes[digits..];
+    let later = std::str::from_utf8(number)
+        .ok()
+        .and_then(|n| n.parse::<u64>().ok())
+        .is_some_and(|n| n > 1);
+    if !later {
+        return None;
+    }
+    let mut name = bytes[..digits].to_vec();
+    name.extend(std::iter::repeat_n(b'0', number.len() - 1));
+    name.push(b'1');
+    name.extend_from_slice(suffix);
+    // SAFETY: the name is the stem's own bytes up to its ASCII digits, then ASCII digits and the suffix's own bytes, split only at ASCII characters. ~keep
+    Some(unsafe { OsString::from_encoded_bytes_unchecked(name) })
 }
 
 enum Item {
@@ -179,13 +215,23 @@ fn write_entries(items: &Receiver<Item>, sink: &mut Sink<'_>) -> Result<(), Erro
 pub(super) fn extract(
     archive: &Path,
     password: Option<&str>,
+    stem: &mut OsString,
     sink: &mut Sink<'_>,
 ) -> Result<(), Error> {
     let set = volumes(archive, password)?;
-    let members = rars::volume_members(&set).map_err(|err| failure(&err, password))?;
-    if password.is_none() && members.iter().any(|m| m.meta.is_encrypted) {
+    if set.len() > 1 || set[0].is_volume() {
+        *stem = first_part_stem(stem);
+    }
+    let members = rars::volume_members(&set).map_err(opening(password))?;
+    let encrypted = members.iter().any(|m| m.meta.is_encrypted);
+    if password.is_none() && encrypted {
         return Err(Error::NeedsPassword);
     }
+    let check = if encrypted && set[0].family() == ArchiveFamily::Rar15To40 {
+        Check::ChecksumOnly
+    } else {
+        Check::PasswordVerified
+    };
     let (send, items) = mpsc::sync_channel(0);
     thread::scope(|scope| {
         let decoder = thread::Builder::new()
@@ -209,7 +255,7 @@ pub(super) fn extract(
             .join()
             .unwrap_or(Err(rars::Error::InvalidHeader("the RAR decoder panicked")));
         written?;
-        decoded.map_err(|err| failure(&err, password))?;
+        decoded.map_err(|err| failure(&err, password, check))?;
         sink.check()?;
         Ok(())
     })
