@@ -327,11 +327,31 @@ fn zstd(data: &[u8]) -> Vec<u8> {
     ruzstd::encoding::compress_to_vec(data, ruzstd::encoding::CompressionLevel::Fastest)
 }
 
+fn lzip(data: &[u8]) -> Vec<u8> {
+    let mut writer =
+        lzma_rust2::LzipWriter::new(Vec::new(), lzma_rust2::LzipOptions::with_preset(1));
+    writer.write_all(data).unwrap();
+    writer.finish().unwrap()
+}
+
+fn lzma(data: &[u8]) -> Vec<u8> {
+    let options = lzma_rust2::LzmaOptions::with_preset(1);
+    let mut writer =
+        lzma_rust2::LzmaWriter::new_use_header(Vec::new(), &options, Some(data.len() as u64))
+            .unwrap();
+    writer.write_all(data).unwrap();
+    writer.finish().unwrap()
+}
+
 #[test]
 fn every_tar_flavour_extracts_with_modes_and_times() {
     let tar = tar_bytes(&[("docs/a.txt", "alpha"), ("docs/sub/b.txt", "beta")]);
-    let flavours: [(&str, Vec<u8>); 9] = [
+    let flavours: [(&str, Vec<u8>); 13] = [
         ("docs.tar", tar.clone()),
+        ("docs.tar.lz", lzip(&tar)),
+        ("docs.tlz", lzip(&tar)),
+        ("docs.tar.lzma", lzma(&tar)),
+        ("docs.cbt", tar.clone()),
         ("docs.tar.gz", gzip(&tar)),
         ("docs.tgz", gzip(&tar)),
         ("docs.tar.xz", xz(&tar)),
@@ -647,4 +667,121 @@ fn junk_after_a_tarball_doesnt_fail_it() {
     fs::write(&archive, bytes).unwrap();
     quietly(&archive, tmp.path(), None).unwrap();
     assert_eq!(read(&tmp.path().join("docs/a.txt")), "alpha");
+}
+
+#[test]
+fn comic_archives_extract_like_the_formats_they_are() {
+    let tmp = tempfile::tempdir().unwrap();
+    zip_of(&tmp.path().join("issue1.cbz"), &[("001.png", "page")]);
+    sevenz(&tmp.path().join("issue2.cb7"), None, false);
+    for name in ["issue1.cbz", "issue2.cb7"] {
+        assert!(is_archive(&tmp.path().join(name)), "{name}");
+        quietly(&tmp.path().join(name), tmp.path(), None).unwrap();
+    }
+    assert_eq!(read(&tmp.path().join("issue1/001.png")), "page");
+    assert_eq!(read(&tmp.path().join("music/sub/b.txt")), "beta");
+}
+
+fn single(tmp: &Path, name: &str, bytes: Vec<u8>) -> std::path::PathBuf {
+    let path = tmp.join(name);
+    fs::write(&path, bytes).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(at(1_600_000_000))
+        .unwrap();
+    path
+}
+
+#[test]
+fn a_single_compressed_file_comes_out_as_that_file() {
+    let text = "a line of the log\n".repeat(200);
+    let flavours: [(&str, Vec<u8>); 7] = [
+        ("log.txt.gz", gzip(text.as_bytes())),
+        ("log.txt.xz", xz(text.as_bytes())),
+        ("log.txt.bz2", bzip2(text.as_bytes())),
+        ("log.txt.zst", zstd(text.as_bytes())),
+        ("log.txt.lz", lzip(text.as_bytes())),
+        ("log.txt.lzma", lzma(text.as_bytes())),
+        ("log.txt.GZ", gzip(text.as_bytes())),
+    ];
+    for (name, bytes) in flavours {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = single(tmp.path(), name, bytes);
+        assert!(is_archive(&archive), "{name}");
+        let mut read_bytes = 0;
+        let extracted = extract(&archive, tmp.path(), Conflict::Fail, None, &mut |n| {
+            read_bytes += n;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(extracted.folder, tmp.path().join("log.txt"), "{name}");
+        assert_eq!(read(&extracted.folder), text, "{name}");
+        assert_eq!(read_bytes, fs::metadata(&archive).unwrap().len(), "{name}");
+        let meta = fs::metadata(&extracted.folder).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{name}");
+        assert_eq!(meta.modified().unwrap(), at(1_600_000_000), "{name}");
+        let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+        assert_eq!(left.len(), 2, "{name}: only the archive and the file");
+    }
+}
+
+#[test]
+fn a_single_file_follows_the_conflict_choice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = single(tmp.path(), "notes.gz", gzip(b"new"));
+    let notes = tmp.path().join("notes");
+    write(&notes, "old");
+    let err = quietly(&archive, tmp.path(), None).err().unwrap();
+    assert_eq!(err.to_string(), "something called notes is already here");
+    assert_eq!(read(&notes), "old");
+
+    let renamed = extract(
+        &archive,
+        tmp.path(),
+        Conflict::Rename,
+        None,
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(renamed.folder, tmp.path().join("notes (2)"));
+    assert_eq!(read(&renamed.folder), "new");
+
+    extract(&archive, tmp.path(), Conflict::Overwrite, None, &mut |_| {
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(read(&notes), "new");
+
+    fs::remove_file(&notes).unwrap();
+    fs::create_dir(&notes).unwrap();
+    let err = extract(&archive, tmp.path(), Conflict::Overwrite, None, &mut |_| {
+        Ok(())
+    })
+    .err()
+    .unwrap();
+    assert_eq!(err.to_string(), "can't replace a folder with a file");
+    assert!(notes.is_dir());
+}
+
+#[test]
+fn a_corrupt_compressed_file_fails_and_leaves_nothing_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut bytes = gzip(
+        "some text that is long enough to matter"
+            .repeat(50)
+            .as_bytes(),
+    );
+    let middle = bytes.len() / 2;
+    bytes.truncate(middle);
+    let archive = single(tmp.path(), "broken.txt.gz", bytes);
+    let err = quietly(&archive, tmp.path(), None).err().unwrap();
+    assert!(
+        err.to_string().starts_with("not a readable gzip archive"),
+        "{err}"
+    );
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert_eq!(left.len(), 1);
 }
