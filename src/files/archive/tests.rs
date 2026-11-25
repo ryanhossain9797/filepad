@@ -802,3 +802,30 @@ fn a_compressed_file_with_no_name_left_is_refused() {
     let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
     assert_eq!(left.len(), 1);
 }
+
+#[test]
+fn a_compressed_file_that_cant_be_opened_says_why_rather_than_blaming_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = single(tmp.path(), "locked.txt.gz", gzip(b"x"));
+    fs::set_permissions(&archive, fs::Permissions::from_mode(0o000)).unwrap();
+    let err = quietly(&archive, tmp.path(), None).err().unwrap();
+    assert!(
+        matches!(&err, Error::Io(io) if io.kind() == std::io::ErrorKind::PermissionDenied),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn an_lzma_header_asking_for_too_much_memory_is_unreadable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut header = vec![0x5D];
+    header.extend_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+    header.extend_from_slice(&u64::MAX.to_le_bytes());
+    header.extend_from_slice(&[0; 16]);
+    let archive = single(tmp.path(), "huge.lzma", header);
+    let err = quietly(&archive, tmp.path(), None).err().unwrap();
+    assert!(
+        err.to_string().starts_with("not a readable LZMA archive"),
+        "{err}"
+    );
+}

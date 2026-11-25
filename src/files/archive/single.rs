@@ -12,17 +12,11 @@ pub(super) fn extract(
     sink: &mut Sink<'_>,
 ) -> Result<(), Error> {
     let meta = fs::metadata(archive)?;
-    let unreadable = |err: std::io::Error| Error::Unreadable(compression.label(), err.to_string());
+    let blame = compression::blame(compression.label());
     let position = sink.measure_input();
-    let mut stream = compression.open(archive, position).map_err(unreadable)?;
+    let mut stream = compression.open(archive, position).map_err(&blame)?;
     sink.file(name, &mut stream, native::mode(&meta), meta.modified().ok())
-        .map_err(|err| {
-            if compression::garbled(&err) {
-                unreadable(err)
-            } else {
-                err.into()
-            }
-        })?;
+        .map_err(&blame)?;
     sink.check()?;
     Ok(())
 }
