@@ -87,7 +87,7 @@ fn compress_then_extract_gives_the_files_back() {
     let dest = tmp.path().join("out");
     fs::create_dir(&dest).unwrap();
     let extracted = extract(&archive, &dest, Conflict::Fail, None, &mut |_| Ok(())).unwrap();
-    assert_eq!(extracted.folder, dest.join("photos"));
+    assert_eq!(extracted.output, dest.join("photos"));
     assert_eq!(extracted.skipped_links, 1);
     assert_eq!(extracted.skipped_special, 0);
     assert_eq!(read(&dest.join("photos/a.txt")), "alpha");
@@ -125,7 +125,7 @@ fn a_loose_archive_extracts_into_a_folder_named_after_it() {
     let archive = tmp.path().join("notes.zip");
     zip_of(&archive, &[("one.txt", "1"), ("two.txt", "2")]);
     let extracted = extract(&archive, tmp.path(), Conflict::Fail, None, &mut |_| Ok(())).unwrap();
-    assert_eq!(extracted.folder, tmp.path().join("notes"));
+    assert_eq!(extracted.output, tmp.path().join("notes"));
     assert_eq!(read(&tmp.path().join("notes/two.txt")), "2");
 }
 
@@ -208,7 +208,7 @@ fn extract_with_rename_uses_a_free_folder_name() {
         &mut |_| Ok(()),
     )
     .unwrap();
-    assert_eq!(extracted.folder, tmp.path().join("photos (2)"));
+    assert_eq!(extracted.output, tmp.path().join("photos (2)"));
     assert_eq!(
         fs::read_to_string(tmp.path().join("photos (2)/a.txt")).unwrap(),
         "alpha"
@@ -233,7 +233,7 @@ fn extracted_files_keep_the_time_stored_in_the_zip() {
     let dest = tmp.path().join("out");
     fs::create_dir(&dest).unwrap();
     let extracted = extract(&archive, &dest, Conflict::Fail, None, &mut |_| Ok(())).unwrap();
-    let modified = fs::metadata(extracted.folder.join("notes.txt"))
+    let modified = fs::metadata(extracted.output.join("notes.txt"))
         .unwrap()
         .modified()
         .unwrap();
@@ -257,7 +257,7 @@ fn the_utc_extended_timestamp_wins_over_the_local_dos_time() {
     let dest = tmp.path().join("out");
     fs::create_dir(&dest).unwrap();
     let extracted = extract(&archive, &dest, Conflict::Fail, None, &mut |_| Ok(())).unwrap();
-    let modified = fs::metadata(extracted.folder.join("notes.txt"))
+    let modified = fs::metadata(extracted.output.join("notes.txt"))
         .unwrap()
         .modified()
         .unwrap();
@@ -367,7 +367,7 @@ fn every_tar_flavour_extracts_with_modes_and_times() {
         fs::write(&archive, bytes).unwrap();
         assert!(is_archive(&archive), "{name}");
         let extracted = quietly(&archive, tmp.path(), None).unwrap();
-        assert_eq!(extracted.folder, tmp.path().join("docs"), "{name}");
+        assert_eq!(extracted.output, tmp.path().join("docs"), "{name}");
         assert_eq!(read(&tmp.path().join("docs/sub/b.txt")), "beta", "{name}");
         let meta = fs::metadata(tmp.path().join("docs/a.txt")).unwrap();
         assert_eq!(meta.permissions().mode() & 0o777, 0o640, "{name}");
@@ -385,7 +385,7 @@ fn a_loose_tarball_gets_a_folder_named_without_its_whole_suffix() {
     )
     .unwrap();
     let extracted = quietly(&archive, tmp.path(), None).unwrap();
-    assert_eq!(extracted.folder, tmp.path().join("notes"));
+    assert_eq!(extracted.output, tmp.path().join("notes"));
     assert_eq!(read(&tmp.path().join("notes/two.txt")), "2");
 }
 
@@ -467,10 +467,17 @@ fn tar_links_and_devices_are_skipped_and_traversal_is_ignored() {
 fn a_corrupt_tarball_fails_and_leaves_nothing_behind() {
     let tmp = tempfile::tempdir().unwrap();
     let archive = tmp.path().join("broken.tar.gz");
-    let mut bytes = gzip(&tar_bytes(&[("a.txt", &"a".repeat(10_000))]));
-    bytes.truncate(bytes.len() / 2);
+    let noise: String = (0u32..60_000)
+        .map(|i| char::from(b'a' + (i.wrapping_mul(2_654_435_761) >> 27) as u8 % 26))
+        .collect();
+    let mut bytes = gzip(&tar_bytes(&[("a.txt", &noise)]));
+    bytes.truncate(bytes.len() * 3 / 4);
     fs::write(&archive, bytes).unwrap();
-    assert!(quietly(&archive, tmp.path(), None).is_err());
+    let err = quietly(&archive, tmp.path(), None).err().unwrap();
+    assert!(
+        err.to_string().starts_with("not a readable tar archive"),
+        "{err}"
+    );
     let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
     assert_eq!(left.len(), 1);
 }
@@ -504,7 +511,7 @@ fn a_7z_archive_extracts() {
     let archive = tmp.path().join("music.7z");
     sevenz(&archive, None, false);
     let extracted = quietly(&archive, tmp.path(), None).unwrap();
-    assert_eq!(extracted.folder, tmp.path().join("music"));
+    assert_eq!(extracted.output, tmp.path().join("music"));
     assert_eq!(read(&tmp.path().join("music/sub/b.txt")), "beta");
     assert_eq!(super::size_of(&archive, None), 9);
 }
@@ -717,10 +724,10 @@ fn a_single_compressed_file_comes_out_as_that_file() {
             Ok(())
         })
         .unwrap();
-        assert_eq!(extracted.folder, tmp.path().join("log.txt"), "{name}");
-        assert_eq!(read(&extracted.folder), text, "{name}");
+        assert_eq!(extracted.output, tmp.path().join("log.txt"), "{name}");
+        assert_eq!(read(&extracted.output), text, "{name}");
         assert_eq!(read_bytes, fs::metadata(&archive).unwrap().len(), "{name}");
-        let meta = fs::metadata(&extracted.folder).unwrap();
+        let meta = fs::metadata(&extracted.output).unwrap();
         assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{name}");
         assert_eq!(meta.modified().unwrap(), at(1_600_000_000), "{name}");
         let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
@@ -746,8 +753,8 @@ fn a_single_file_follows_the_conflict_choice() {
         &mut |_| Ok(()),
     )
     .unwrap();
-    assert_eq!(renamed.folder, tmp.path().join("notes (2)"));
-    assert_eq!(read(&renamed.folder), "new");
+    assert_eq!(renamed.output, tmp.path().join("notes (2)"));
+    assert_eq!(read(&renamed.output), "new");
 
     extract(&archive, tmp.path(), Conflict::Overwrite, None, &mut |_| {
         Ok(())
@@ -782,6 +789,16 @@ fn a_corrupt_compressed_file_fails_and_leaves_nothing_behind() {
         err.to_string().starts_with("not a readable gzip archive"),
         "{err}"
     );
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert_eq!(left.len(), 1);
+}
+
+#[test]
+fn a_compressed_file_with_no_name_left_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = single(tmp.path(), "..gz", gzip(b"x"));
+    let err = quietly(&archive, tmp.path(), None).err().unwrap();
+    assert!(matches!(err, Error::NotArchive), "{err:?}");
     let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
     assert_eq!(left.len(), 1);
 }
