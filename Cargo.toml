@@ -32,6 +32,7 @@ md-5 = "0.11.0"
 notify = { version = "8.2", default-features = false }
 png = "0.18.1"
 raw-window-handle = "0.6.2"
+rars = { version = "0.13.1", default-features = false, features = ["encryption"] }
 rsmpv = { version = "=0.2.1", features = ["render"] }
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 sevenz-rust2 = { version = "0.24.2", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd"] }
