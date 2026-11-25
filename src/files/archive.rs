@@ -1,4 +1,5 @@
 mod compression;
+mod rar;
 mod sevenz;
 mod single;
 mod tar;
@@ -30,6 +31,8 @@ pub enum Error {
     NeedsPassword,
     #[error("wrong password")]
     WrongPassword,
+    #[error("it's a later part of a multi-part archive, so extract its first part instead")]
+    LaterPart,
     #[error("something called {0} is already here")]
     Taken(String),
     #[error("{name}: {source}")]
@@ -46,6 +49,7 @@ pub enum Error {
 enum Format {
     Zip,
     SevenZ,
+    Rar,
     Tar(Compression),
     Single(Compression),
 }
@@ -53,6 +57,8 @@ enum Format {
 const SUFFIXES: &[(&str, Format)] = &[
     (".zip", Format::Zip),
     (".7z", Format::SevenZ),
+    (".rar", Format::Rar),
+    (".cbr", Format::Rar),
     (".tar", Format::Tar(Compression::None)),
     (".tar.gz", Format::Tar(Compression::Gzip)),
     (".tgz", Format::Tar(Compression::Gzip)),
@@ -92,6 +98,17 @@ fn format_of(path: &Path) -> Option<(Format, OsString)> {
     })
 }
 
+pub fn first_part_of(path: &Path) -> Option<PathBuf> {
+    let (format, stem) = format_of(path)?;
+    if format != Format::Rar {
+        return None;
+    }
+    let name = path.file_name()?.as_encoded_bytes();
+    let suffix = &name[stem.len()..];
+    let first = rar::first_part_name(&stem, suffix)?;
+    Some(path.with_file_name(first))
+}
+
 pub fn is_archive(path: &Path) -> bool {
     format_of(path).is_some()
 }
@@ -100,6 +117,7 @@ pub fn size_of(archive: &Path, password: Option<&str>) -> u64 {
     match format_of(archive) {
         Some((Format::Zip, _)) => zip::size(archive),
         Some((Format::SevenZ, _)) => sevenz::size(archive, password),
+        Some((Format::Rar, _)) => rar::size(archive, password),
         Some((Format::Tar(_) | Format::Single(_), _)) => {
             fs::metadata(archive).map_or(0, |meta| meta.len())
         }
@@ -120,24 +138,25 @@ pub fn extract(
     password: Option<&str>,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<Extracted, Error> {
-    let Some((format, stem)) = format_of(archive) else {
+    let Some((format, mut stem)) = format_of(archive) else {
         return Err(Error::NotArchive);
     };
     let mut part_name = archive.file_name().unwrap_or_default().to_os_string();
     part_name.push(".filepad-part");
     let staging = ops::free_name(&dir.join(part_name));
     fs::create_dir(&staging)?;
-    let result = unpack(format, archive, password, &staging, &stem, progress).and_then(|skipped| {
-        let output = match format {
-            Format::Single(_) => place_file(&staging.join(&stem), &stem, dir, conflict)?,
-            _ => place(&staging, &stem, dir, conflict, progress)?,
-        };
-        Ok(Extracted {
-            output,
-            skipped_links: skipped.links,
-            skipped_special: skipped.special,
-        })
-    });
+    let result =
+        unpack(format, archive, password, &staging, &mut stem, progress).and_then(|skipped| {
+            let output = match format {
+                Format::Single(_) => place_file(&staging.join(&stem), &stem, dir, conflict)?,
+                _ => place(&staging, &stem, dir, conflict, progress)?,
+            };
+            Ok(Extracted {
+                output,
+                skipped_links: skipped.links,
+                skipped_special: skipped.special,
+            })
+        });
     let _ = fs::remove_dir_all(&staging);
     result
 }
@@ -147,13 +166,14 @@ fn unpack(
     archive: &Path,
     password: Option<&str>,
     staging: &Path,
-    stem: &OsStr,
+    stem: &mut OsString,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<Skipped, Error> {
     let mut sink = Sink::new(staging, progress);
     match format {
         Format::Zip => zip::extract(archive, password, &mut sink)?,
         Format::SevenZ => sevenz::extract(archive, password, &mut sink)?,
+        Format::Rar => rar::extract(archive, password, stem, &mut sink)?,
         Format::Tar(compression) => tar::extract(archive, compression, &mut sink)?,
         Format::Single(compression) => {
             let name = Path::new(stem);

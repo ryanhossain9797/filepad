@@ -316,3 +316,54 @@ fn stop_ends_an_extract_before_asking_for_passwords() {
     assert_eq!(report.log, ["0 Working", "0 Locked"]);
     assert!(!tmp.path().join("open").exists());
 }
+
+fn rar_parts(tmp: &Path) -> Vec<PathBuf> {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/rar");
+    (1..=3)
+        .map(|n| {
+            let name = format!("multivol.part{n}.rar");
+            fs::copy(data.join(&name), tmp.join(&name)).unwrap();
+            tmp.join(name)
+        })
+        .collect()
+}
+
+#[test]
+fn every_part_of_a_rar_set_ticked_together_extracts_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let parts = rar_parts(tmp.path());
+    let ran = run(
+        Operation::Extract {
+            archives: parts,
+            into: tmp.path().to_path_buf(),
+            conflict: Conflict::Fail,
+        },
+        vec![],
+    );
+    assert_eq!(
+        ran.result.unwrap(),
+        "Extracted multivol.part1.rar into multivol"
+    );
+    let skipped = State::Skipped("Part of multivol.part1.rar".to_owned());
+    assert_eq!(
+        ran.states,
+        [State::As("multivol".to_owned()), skipped.clone(), skipped]
+    );
+    assert!(tmp.path().join("multivol").is_dir());
+}
+
+#[test]
+fn a_later_rar_part_alone_says_to_extract_the_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let parts = rar_parts(tmp.path());
+    let ran = run(
+        Operation::Extract {
+            archives: vec![parts[1].clone()],
+            into: tmp.path().to_path_buf(),
+            conflict: Conflict::Fail,
+        },
+        vec![],
+    );
+    let err = ran.result.unwrap_err().to_string();
+    assert!(err.contains("extract its first part instead"), "{err}");
+}

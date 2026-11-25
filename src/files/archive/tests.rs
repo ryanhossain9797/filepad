@@ -829,3 +829,234 @@ fn an_lzma_header_asking_for_too_much_memory_is_unreadable() {
         "{err}"
     );
 }
+
+fn rar_fixture(tmp: &Path, names: &[&str]) {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/rar");
+    for name in names {
+        fs::copy(data.join(name), tmp.join(name)).unwrap();
+    }
+}
+
+fn crc(path: &Path) -> u32 {
+    let mut crc = flate2::Crc::new();
+    crc.update(&fs::read(path).unwrap());
+    crc.sum()
+}
+
+#[test]
+fn a_rar5_archive_extracts_into_a_folder_named_after_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    rar_fixture(tmp.path(), &["multifile.rar"]);
+    let archive = tmp.path().join("multifile.rar");
+    assert!(is_archive(&archive));
+    let total = super::size_of(&archive, None);
+    let mut written = 0;
+    let extracted = extract(&archive, tmp.path(), Conflict::Fail, None, &mut |n| {
+        written += n;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(extracted.output, tmp.path().join("multifile"));
+    assert_eq!(
+        read(&tmp.path().join("multifile/hello.txt")),
+        "Hello, RAR 5.0 fixture world.\n"
+    );
+    assert_eq!(
+        fs::metadata(tmp.path().join("multifile/random_4k.bin"))
+            .unwrap()
+            .len(),
+        4096
+    );
+    assert!(tmp.path().join("multifile/tiny.txt").is_file());
+    assert_eq!(total, written);
+    assert!(total > 4096);
+}
+
+#[test]
+fn a_rar3_compressed_archive_and_a_comic_book_extract() {
+    let tmp = tempfile::tempdir().unwrap();
+    rar_fixture(tmp.path(), &["compressed_text_rar300.rar", "multifile.rar"]);
+    quietly(
+        &tmp.path().join("compressed_text_rar300.rar"),
+        tmp.path(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        crc(&tmp.path().join("compressed_text_rar300/text.txt")),
+        0x6a0d_746d
+    );
+    fs::rename(
+        tmp.path().join("multifile.rar"),
+        tmp.path().join("issue.CBR"),
+    )
+    .unwrap();
+    let comic = tmp.path().join("issue.CBR");
+    assert!(is_archive(&comic));
+    quietly(&comic, tmp.path(), None).unwrap();
+    assert!(tmp.path().join("issue/tiny.txt").is_file());
+}
+
+#[test]
+fn a_multi_part_rar_is_extracted_from_its_first_part_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old = [
+        "stored_multivol_rar300.rar",
+        "stored_multivol_rar300.r00",
+        "stored_multivol_rar300.r01",
+        "stored_multivol_rar300.r02",
+    ];
+    let new = [
+        "multivol.part1.rar",
+        "multivol.part2.rar",
+        "multivol.part3.rar",
+    ];
+    rar_fixture(tmp.path(), &old);
+    rar_fixture(tmp.path(), &new);
+
+    let extracted = quietly(&tmp.path().join(old[0]), tmp.path(), None).unwrap();
+    assert_eq!(
+        crc(&extracted.output.join("stored-volume.txt")),
+        0x4a83_2ebd
+    );
+
+    let err = quietly(&tmp.path().join(new[1]), tmp.path(), None)
+        .err()
+        .unwrap();
+    assert!(matches!(err, Error::LaterPart), "{err:?}");
+    let extracted = quietly(&tmp.path().join(new[0]), tmp.path(), None).unwrap();
+    assert_eq!(extracted.output, tmp.path().join("multivol"));
+    let size: u64 = fs::read_dir(&extracted.output)
+        .unwrap()
+        .map(|e| e.unwrap().metadata().unwrap().len())
+        .sum();
+    assert!(size > 2048, "the set's contents span its parts: {size}");
+
+    fs::remove_file(tmp.path().join(new[2])).unwrap();
+    assert!(quietly(&tmp.path().join(new[0]), tmp.path(), None).is_err());
+    let left: Vec<_> = fs::read_dir(tmp.path())
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".filepad-part")
+        })
+        .collect();
+    assert!(left.is_empty());
+}
+
+#[test]
+fn encrypted_rars_ask_for_their_password_and_check_it() {
+    for (name, inside, text) in [
+        ("rar4_password.rar", "file1.txt", "file1\n"),
+        ("rar4_header_encrypted.rar", "file1.txt", "file1\n"),
+        (
+            "password_aes.rar",
+            "hello.txt",
+            "Hello, RAR 5.0 fixture world.\n",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        rar_fixture(tmp.path(), &[name]);
+        let archive = tmp.path().join(name);
+        let err = quietly(&archive, tmp.path(), None).err().unwrap();
+        assert!(matches!(err, Error::NeedsPassword), "{name}: {err:?}");
+        let err = quietly(&archive, tmp.path(), Some("nope")).err().unwrap();
+        assert!(matches!(err, Error::WrongPassword), "{name}: {err:?}");
+        let extracted = quietly(&archive, tmp.path(), Some("password")).unwrap();
+        assert_eq!(read(&extracted.output.join(inside)), text, "{name}");
+    }
+}
+
+#[test]
+fn cancelling_a_rar_stops_the_decoder_and_leaves_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    rar_fixture(tmp.path(), &["multifile.rar"]);
+    let mut calls = 0;
+    let err = extract(
+        &tmp.path().join("multifile.rar"),
+        tmp.path(),
+        Conflict::Fail,
+        None,
+        &mut |_| {
+            calls += 1;
+            if calls > 1 {
+                Err(std::io::Error::other("stop"))
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .err()
+    .unwrap();
+    assert!(err.to_string().contains("stop"), "{err}");
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert_eq!(left.len(), 1);
+}
+
+#[test]
+fn a_multi_part_set_is_named_without_its_part_number() {
+    use std::ffi::OsStr;
+    let stem = |s: &str| super::rar::first_part_stem(OsStr::new(s));
+    assert_eq!(stem("game.part1"), "game");
+    assert_eq!(stem("game.v2.PART01"), "game.v2");
+    assert_eq!(stem("game"), "game");
+    assert_eq!(stem("game.party"), "game.party");
+    assert_eq!(stem(".part1"), ".part1");
+}
+
+#[test]
+fn solid_rars_extract_without_the_decoder_and_writer_waiting_on_each_other() {
+    let parts: Vec<String> = (1..=6)
+        .map(|n| format!("solid_multivol.part0{n}.rar"))
+        .collect();
+    let sets: [Vec<&str>; 3] = [
+        vec!["solid.rar"],
+        vec!["solid_rar300.rar"],
+        parts.iter().map(String::as_str).collect(),
+    ];
+    for set in sets {
+        let tmp = tempfile::tempdir().unwrap();
+        rar_fixture(tmp.path(), &set);
+        let (archive, dir) = (tmp.path().join(set[0]), tmp.path().to_path_buf());
+        let (send, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(quietly(&archive, &dir, None).map(|e| e.output));
+        });
+        let extracted = done
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap_or_else(|_| panic!("{}: extraction hung", set[0]))
+            .unwrap();
+        let files = fs::read_dir(&extracted).unwrap().count();
+        assert!(files > 1, "{}: {files} files", set[0]);
+    }
+}
+
+#[test]
+fn a_later_part_is_found_by_name_and_only_for_rars() {
+    let first = |name: &str| super::first_part_of(Path::new(name));
+    assert_eq!(first("dl/game.part2.rar"), Some("dl/game.part1.rar".into()));
+    assert_eq!(first("Game.PART03.RAR"), Some("Game.PART01.RAR".into()));
+    assert_eq!(first("game.part10.cbr"), Some("game.part01.cbr".into()));
+    for name in [
+        "game.part1.rar",
+        "game.part01.rar",
+        "game.part0.rar",
+        "game.rar",
+        "x.part2.zip",
+    ] {
+        assert_eq!(first(name), None, "{name}");
+    }
+}
+
+#[test]
+fn a_single_rar_named_like_a_part_keeps_its_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    rar_fixture(tmp.path(), &["multifile.rar"]);
+    let archive = tmp.path().join("notes.part2.rar");
+    fs::rename(tmp.path().join("multifile.rar"), &archive).unwrap();
+    let extracted = quietly(&archive, tmp.path(), None).unwrap();
+    assert_eq!(extracted.output, tmp.path().join("notes.part2"));
+}
