@@ -34,7 +34,7 @@ const TYPES: &[(FileType, &[&str])] = &[
         FileType::Document,
         &[
             "pdf", "epub", "mobi", "djvu", "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods",
-            "ppt", "pptx", "odp", "cbz", "cbr",
+            "ppt", "pptx", "odp", "cbz", "cbr", "cb7", "cbt",
         ],
     ),
     (
@@ -61,7 +61,7 @@ const TYPES: &[(FileType, &[&str])] = &[
         FileType::Archive,
         &[
             "zip", "7z", "rar", "tar", "gz", "tgz", "xz", "txz", "bz2", "tbz", "tbz2", "zst",
-            "tzst", "lz", "lzma", "iso",
+            "tzst", "lz", "tlz", "lzma", "iso",
         ],
     ),
     (

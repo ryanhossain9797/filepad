@@ -1,4 +1,6 @@
+mod compression;
 mod sevenz;
+mod single;
 mod tar;
 mod zip;
 
@@ -11,6 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
+use self::compression::Compression;
 pub use self::zip::compress;
 use crate::files::ops::{self, Clash, Conflict};
 use crate::platform::fs as native;
@@ -43,35 +46,49 @@ pub enum Error {
 enum Format {
     Zip,
     SevenZ,
-    Tar(tar::Compression),
+    Tar(Compression),
+    Single(Compression),
 }
 
 const SUFFIXES: &[(&str, Format)] = &[
     (".zip", Format::Zip),
     (".7z", Format::SevenZ),
-    (".tar", Format::Tar(tar::Compression::None)),
-    (".tar.gz", Format::Tar(tar::Compression::Gzip)),
-    (".tgz", Format::Tar(tar::Compression::Gzip)),
-    (".tar.xz", Format::Tar(tar::Compression::Xz)),
-    (".txz", Format::Tar(tar::Compression::Xz)),
-    (".tar.bz2", Format::Tar(tar::Compression::Bzip2)),
-    (".tbz2", Format::Tar(tar::Compression::Bzip2)),
-    (".tbz", Format::Tar(tar::Compression::Bzip2)),
-    (".tar.zst", Format::Tar(tar::Compression::Zstd)),
-    (".tzst", Format::Tar(tar::Compression::Zstd)),
+    (".tar", Format::Tar(Compression::None)),
+    (".tar.gz", Format::Tar(Compression::Gzip)),
+    (".tgz", Format::Tar(Compression::Gzip)),
+    (".tar.xz", Format::Tar(Compression::Xz)),
+    (".txz", Format::Tar(Compression::Xz)),
+    (".tar.bz2", Format::Tar(Compression::Bzip2)),
+    (".tbz2", Format::Tar(Compression::Bzip2)),
+    (".tbz", Format::Tar(Compression::Bzip2)),
+    (".tar.zst", Format::Tar(Compression::Zstd)),
+    (".tzst", Format::Tar(Compression::Zstd)),
+    (".tar.lz", Format::Tar(Compression::Lzip)),
+    (".tlz", Format::Tar(Compression::Lzip)),
+    (".tar.lzma", Format::Tar(Compression::Lzma)),
+    (".cbz", Format::Zip),
+    (".cb7", Format::SevenZ),
+    (".cbt", Format::Tar(Compression::None)),
+    (".gz", Format::Single(Compression::Gzip)),
+    (".xz", Format::Single(Compression::Xz)),
+    (".bz2", Format::Single(Compression::Bzip2)),
+    (".zst", Format::Single(Compression::Zstd)),
+    (".lz", Format::Single(Compression::Lzip)),
+    (".lzma", Format::Single(Compression::Lzma)),
 ];
 
 fn format_of(path: &Path) -> Option<(Format, OsString)> {
     let name = path.file_name()?.as_encoded_bytes();
-    SUFFIXES.iter().find_map(|&(suffix, format)| {
+    let matches = SUFFIXES.iter().filter_map(|&(suffix, format)| {
         let stem = name.len().checked_sub(suffix.len()).filter(|&n| n > 0)?;
         name[stem..]
             .eq_ignore_ascii_case(suffix.as_bytes())
-            .then(|| {
-                // SAFETY: `stem` splits the name's own encoded bytes right before an ASCII '.', which `from_encoded_bytes_unchecked` allows. ~keep
-                let stem = unsafe { OsStr::from_encoded_bytes_unchecked(&name[..stem]) };
-                (format, stem.to_owned())
-            })
+            .then_some((stem, format))
+    });
+    matches.min_by_key(|&(stem, _)| stem).map(|(stem, format)| {
+        // SAFETY: `stem` splits the name's own encoded bytes right before an ASCII '.', which `from_encoded_bytes_unchecked` allows. ~keep
+        let stem = unsafe { OsStr::from_encoded_bytes_unchecked(&name[..stem]) };
+        (format, stem.to_owned())
     })
 }
 
@@ -83,13 +100,15 @@ pub fn size_of(archive: &Path, password: Option<&str>) -> u64 {
     match format_of(archive) {
         Some((Format::Zip, _)) => zip::size(archive),
         Some((Format::SevenZ, _)) => sevenz::size(archive, password),
-        Some((Format::Tar(_), _)) => fs::metadata(archive).map_or(0, |meta| meta.len()),
+        Some((Format::Tar(_) | Format::Single(_), _)) => {
+            fs::metadata(archive).map_or(0, |meta| meta.len())
+        }
         None => 0,
     }
 }
 
 pub struct Extracted {
-    pub folder: PathBuf,
+    pub output: PathBuf,
     pub skipped_links: usize,
     pub skipped_special: usize,
 }
@@ -108,10 +127,13 @@ pub fn extract(
     part_name.push(".filepad-part");
     let staging = ops::free_name(&dir.join(part_name));
     fs::create_dir(&staging)?;
-    let result = unpack(format, archive, password, &staging, progress).and_then(|skipped| {
-        let folder = place(&staging, &stem, dir, conflict, progress)?;
+    let result = unpack(format, archive, password, &staging, &stem, progress).and_then(|skipped| {
+        let output = match format {
+            Format::Single(_) => place_file(&staging.join(&stem), &stem, dir, conflict)?,
+            _ => place(&staging, &stem, dir, conflict, progress)?,
+        };
         Ok(Extracted {
-            folder,
+            output,
             skipped_links: skipped.links,
             skipped_special: skipped.special,
         })
@@ -125,6 +147,7 @@ fn unpack(
     archive: &Path,
     password: Option<&str>,
     staging: &Path,
+    stem: &OsStr,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<Skipped, Error> {
     let mut sink = Sink::new(staging, progress);
@@ -132,8 +155,45 @@ fn unpack(
         Format::Zip => zip::extract(archive, password, &mut sink)?,
         Format::SevenZ => sevenz::extract(archive, password, &mut sink)?,
         Format::Tar(compression) => tar::extract(archive, compression, &mut sink)?,
+        Format::Single(compression) => {
+            let name = Path::new(stem);
+            if enclosed(name).as_deref() != Some(name) {
+                return Err(Error::NotArchive);
+            }
+            single::extract(archive, compression, name, &mut sink)?;
+        }
     }
     sink.finish()
+}
+
+fn place_file(
+    content: &Path,
+    stem: &OsStr,
+    dir: &Path,
+    conflict: Conflict,
+) -> Result<PathBuf, Error> {
+    let mut file = dir.join(stem);
+    if conflict == Conflict::Rename {
+        file = ops::free_name(&file);
+    }
+    let taken = || Error::Taken(stem.to_string_lossy().into_owned());
+    match fs::symlink_metadata(&file) {
+        Ok(_) if !conflict.overwrites() => return Err(taken()),
+        Ok(meta) if meta.is_dir() => return Err(Clash::FolderWithFile.into()),
+        Ok(_) => fs::rename(content, &file)?,
+        Err(_) => rename_into(content, &file, taken)?,
+    }
+    Ok(file)
+}
+
+fn rename_into(content: &Path, to: &Path, taken: impl FnOnce() -> Error) -> Result<(), Error> {
+    native::rename_no_replace(content, to).map_err(|err| {
+        if err.kind() == io::ErrorKind::AlreadyExists {
+            taken()
+        } else {
+            err.into()
+        }
+    })
 }
 
 fn place(
@@ -162,13 +222,7 @@ fn place(
         Ok(_) => {
             ops::move_to(&content, &folder, true, progress)?;
         }
-        Err(_) => native::rename_no_replace(&content, &folder).map_err(|err| {
-            if err.kind() == io::ErrorKind::AlreadyExists {
-                taken()
-            } else {
-                err.into()
-            }
-        })?,
+        Err(_) => rename_into(&content, &folder, taken)?,
     }
     Ok(folder)
 }
@@ -203,8 +257,10 @@ impl<'a> Sink<'a> {
         }
     }
 
-    fn measure_input(&mut self, position: Rc<Cell<u64>>) {
-        self.meter = Meter::Input(position, 0);
+    fn measure_input(&mut self) -> Rc<Cell<u64>> {
+        let position = Rc::new(Cell::new(0));
+        self.meter = Meter::Input(Rc::clone(&position), 0);
+        position
     }
 
     fn report(&mut self, written: u64) -> io::Result<()> {
@@ -305,11 +361,7 @@ impl<'r> Watched<'r> {
     }
 
     fn blame(&self, err: io::Error, password: Option<&str>) -> Error {
-        let garbled = matches!(
-            err.kind(),
-            io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof
-        );
-        if self.failed && garbled && password.is_some() {
+        if self.failed && compression::garbled(&err) && password.is_some() {
             Error::WrongPassword
         } else {
             err.into()

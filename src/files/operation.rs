@@ -364,7 +364,7 @@ fn transfer(
 
 #[derive(Default)]
 struct Extracted<'a> {
-    folders: Vec<(&'a Path, PathBuf)>,
+    outputs: Vec<(&'a Path, PathBuf)>,
     failures: Vec<Error>,
     skipped: usize,
     links: usize,
@@ -383,8 +383,8 @@ impl<'a> Extracted<'a> {
             Ok(out) => {
                 self.links += out.skipped_links;
                 self.special += out.skipped_special;
-                report.item(index, State::As(name(&out.folder)));
-                self.folders.push((path, out.folder));
+                report.item(index, State::As(name(&out.output)));
+                self.outputs.push((path, out.output));
             }
             Err(source) => {
                 report.item(index, State::Failed(source.to_string()));
@@ -405,10 +405,10 @@ impl<'a> Extracted<'a> {
         if self.skipped > 0 {
             notes = format!("{notes} ({} left out without a password)", self.skipped);
         }
-        let attempted = self.folders.len() + self.failures.len();
+        let attempted = self.outputs.len() + self.failures.len();
         let mut failures = self.failures.into_iter();
         let Some(first) = failures.next() else {
-            return Ok(match self.folders.as_slice() {
+            return Ok(match self.outputs.as_slice() {
                 [] => format!("Nothing extracted{notes}"),
                 [(path, folder)] => {
                     format!("Extracted {} into {}{notes}", name(path), name(folder))
@@ -416,11 +416,11 @@ impl<'a> Extracted<'a> {
                 many => format!("Extracted {} archives{notes}", many.len()),
             });
         };
-        if self.folders.is_empty() && failures.len() == 0 {
+        if self.outputs.is_empty() && failures.len() == 0 {
             return Err(first);
         }
         Err(Error::SomeExtracted {
-            done: self.folders.len(),
+            done: self.outputs.len(),
             total: attempted,
             first: Box::new(first),
             more: failures.len(),
