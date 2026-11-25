@@ -119,3 +119,40 @@ fn what_already_left_the_trash_is_skipped() {
         },
     );
 }
+
+#[test]
+fn the_most_recently_trashed_comes_first() {
+    in_own_trash(
+        "files::trash::tests::the_most_recently_trashed_comes_first",
+        |home| {
+            for name in ["apple.txt", "zebra.txt"] {
+                fs::write(home.join(name), name).unwrap();
+            }
+            ::trash::delete_all([home.join("apple.txt"), home.join("zebra.txt")]).unwrap();
+            let info = home.join(".local/share/Trash/info");
+            for (name, date) in [
+                ("zebra.txt", "2026-11-25T09:30:00"),
+                ("apple.txt", "2020-01-01T10:00:00"),
+            ] {
+                let path = info.join(format!("{name}.trashinfo"));
+                let text = fs::read_to_string(&path).unwrap();
+                let dated: Vec<String> = text
+                    .lines()
+                    .map(|line| {
+                        if line.starts_with("DeletionDate=") {
+                            format!("DeletionDate={date}")
+                        } else {
+                            line.to_owned()
+                        }
+                    })
+                    .collect();
+                fs::write(&path, dated.join("\n") + "\n").unwrap();
+            }
+            let (entries, items) = listed_from(home);
+            let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+            assert_eq!(names, ["zebra.txt", "apple.txt"]);
+            let years = items[0].time_deleted - items[1].time_deleted;
+            assert!(years > 6 * 365 * 24 * 3600, "{items:?}");
+        },
+    );
+}
