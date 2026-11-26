@@ -88,6 +88,8 @@ Use the release AppImage without installing mpv. Run it with `FILEPAD_MPV_DIAGNO
 ## Images, Gaming Mode
 
 - [ ] A folder of phone photos shows thumbnails within a few seconds without the grid stuttering; reopening it shows them at once (they're cached in `~/.cache/thumbnails/normal`).
+- [ ] A folder of videos (H.264, HEVC 10-bit, a 4K file, an MKV with subtitles) shows a frame from each with a play mark, without the grid stuttering; an audio file and a broken one keep their icons.
+- [ ] A JPEG XL photo and an SVG with text open with View; the SVG's text uses a system font and stays sharp at Fit.
 - [ ] A large phone photo (12 MP or more, taken in portrait) opens with View the right way up, quickly, and sharp at 100%.
 - [ ] In a folder of mixed images, Left/Right (controls hidden) step through them in grid order, "First image"/"Last image" at the ends; a broken file shows its error and Right moves on.
 - [ ] The right stick zooms; zoomed in, the D-pad and left stick pan and B returns to Fit, then closes the viewer with the last image selected. Rotate turns the view and resets on the next image.

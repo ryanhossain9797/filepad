@@ -9,9 +9,10 @@ use egui::{
 
 use self::icons::{
     paint_action, paint_back_arrow, paint_checkbox, paint_file, paint_folder, paint_icon,
-    paint_menu_icon,
+    paint_menu_icon, paint_play_badge,
 };
 use crate::files::entries::{Entry, Kind};
+use crate::files::file_type::FileType;
 
 pub use self::icons::{ActionIcon, Icon};
 pub use self::marquee::{Marquee, body, measure};
@@ -83,6 +84,9 @@ pub fn tile(
             let shown = Rect::from_center_size(bounds.center(), size * scale);
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             painter.image(texture.id(), shown, uv, fade(Color32::WHITE));
+            if entry.file_type == FileType::Video {
+                paint_play_badge(painter, shown.center(), fade);
+            }
         }
         (Kind::File, None) => paint_file(painter, icon_rect, entry.file_type, fade),
     }

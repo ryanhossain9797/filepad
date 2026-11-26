@@ -137,3 +137,22 @@ pub(super) fn paint_back_arrow(painter: &Painter, rect: Rect) {
     );
     painter.rect_filled(shaft, CornerRadius::same(3), color);
 }
+
+pub(super) fn paint_play_badge(
+    painter: &Painter,
+    center: egui::Pos2,
+    fade: impl Fn(Color32) -> Color32,
+) {
+    let radius = 15.0;
+    painter.circle_filled(center, radius, fade(Color32::from_black_alpha(160)));
+    let r = radius * 0.5;
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            pos2(center.x - r * 0.7, center.y - r),
+            pos2(center.x + r, center.y),
+            pos2(center.x - r * 0.7, center.y + r),
+        ],
+        fade(Color32::WHITE),
+        Stroke::NONE,
+    ));
+}

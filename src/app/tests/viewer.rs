@@ -203,3 +203,57 @@ fn a_pipe_named_like_an_image_doesnt_hold_up_the_other_thumbnails() {
         .unwrap();
     pad.until("b's thumbnail", |app| app.thumbnails.get(&b).is_some());
 }
+
+#[test]
+fn a_video_gets_a_thumbnail_from_one_of_its_frames() {
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/clip.mp4");
+    let mut pad = Pad::new(move |home| {
+        fs::copy(&clip, home.join("clip.mp4")).unwrap();
+        fs::write(home.join("fake.mkv"), "not a video").unwrap();
+    });
+    let entry = |pad: &Pad, name: &str| {
+        pad.app()
+            .entries
+            .iter()
+            .find(|e| e.name == name)
+            .cloned()
+            .unwrap()
+    };
+    let (clip, fake) = (entry(&pad, "clip.mp4"), entry(&pad, "fake.mkv"));
+    pad.until("the video's thumbnail", |app| {
+        app.thumbnails.get(&clip).is_some()
+    });
+    let [width, height] = pad.app().thumbnails.get(&clip).unwrap().size();
+    assert_eq!(width.max(height), 128);
+    pad.harness.run_steps(4);
+    assert!(pad.app().thumbnails.get(&fake).is_none());
+}
+
+#[test]
+fn svg_and_jpeg_xl_are_offered_view() {
+    let jxl = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/halves.jxl");
+    let mut pad = Pad::new(move |home| {
+        fs::write(
+            home.join("a.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#,
+        )
+        .unwrap();
+        fs::copy(&jxl, home.join("b.jxl")).unwrap();
+    });
+    assert_eq!(first_label(&mut pad, "a.svg"), "View");
+    open_on(&mut pad, "a.svg");
+    until_shown(&mut pad);
+    assert!(
+        viewer(&pad)
+            .unwrap()
+            .title()
+            .starts_with("a.svg · 40×20 · ")
+    );
+    assert!(viewer(&pad).unwrap().loaded());
+    strip(&mut pad, false);
+    pad.press(Right);
+    until_shown(&mut pad);
+    strip(&mut pad, false);
+    assert_eq!(current(&pad), "b.jxl");
+    assert!(viewer(&pad).unwrap().loaded());
+}

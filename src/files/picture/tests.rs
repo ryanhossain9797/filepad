@@ -15,11 +15,12 @@ fn png(path: &Path, width: u32, height: u32) {
 #[test]
 fn only_the_formats_it_decodes_are_viewable() {
     for name in [
-        "a.png", "b.JPG", "c.jpeg", "d.gif", "e.webp", "f.bmp", "g.tiff", "h.ico",
+        "a.png", "b.JPG", "c.jpeg", "d.gif", "e.webp", "f.bmp", "g.tiff", "h.ico", "i.svg",
+        "j.SVGZ", "k.jxl",
     ] {
         assert!(viewable(Path::new(name)), "{name}");
     }
-    for name in ["a.heic", "b.avif", "c.svg", "d.jxl", "png", "e.txt"] {
+    for name in ["a.heic", "b.avif", "png", "svg", "e.txt"] {
         assert!(!viewable(Path::new(name)), "{name}");
     }
 }
@@ -118,4 +119,121 @@ fn a_pipe_is_refused_without_opening_it() {
         .expect("decoding a pipe blocked")
         .unwrap();
     assert!(matches!(err, Error::NotAFile), "{err:?}");
+}
+
+fn fixture(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(name)
+}
+
+fn halves(picture: &Picture) {
+    let image = &picture.image;
+    let (width, height) = image.dimensions();
+    let left = image.get_pixel(width / 4, height / 2).0;
+    let right = image.get_pixel(width * 3 / 4, height / 2).0;
+    assert!(left[0] > 200 && left[2] < 50, "{left:?}");
+    assert!(right[2] > 200 && right[0] < 50, "{right:?}");
+}
+
+#[test]
+fn jpeg_xl_is_decoded() {
+    let picture = decode(&fixture("halves.jxl"), 4096).unwrap();
+    assert_eq!((picture.width, picture.height), (40, 20));
+    assert_eq!(picture.image.dimensions(), (40, 20));
+    halves(&picture);
+}
+
+#[test]
+fn jpeg_xl_is_recognised_by_its_contents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("named.png");
+    fs::copy(fixture("halves.jxl"), &path).unwrap();
+    halves(&decode(&path, 4096).unwrap());
+}
+
+const HALVES_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+<rect width="20" height="20" fill="red"/><rect x="20" width="20" height="20" fill="blue"/>
+</svg>"#;
+
+#[test]
+fn an_svg_is_drawn_large_enough_to_view_but_reports_its_own_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("halves.svg");
+    fs::write(&path, HALVES_SVG).unwrap();
+    let picture = decode(&path, 16_384).unwrap();
+    assert_eq!((picture.width, picture.height), (40, 20));
+    assert_eq!(picture.image.dimensions(), (2048, 1024));
+    halves(&picture);
+    let small = decode(&path, 128).unwrap();
+    assert_eq!(small.image.dimensions(), (128, 64));
+    halves(&small);
+}
+
+#[test]
+fn a_compressed_svg_is_drawn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("halves.svgz");
+    let mut gz = flate2::write::GzEncoder::new(
+        fs::File::create(&path).unwrap(),
+        flate2::Compression::default(),
+    );
+    gz.write_all(HALVES_SVG.as_bytes()).unwrap();
+    gz.finish().unwrap();
+    halves(&decode(&path, 128).unwrap());
+}
+
+#[test]
+fn a_compressed_svg_that_inflates_too_far_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("bomb.svgz");
+    let mut gz = flate2::write::GzEncoder::new(
+        fs::File::create(&path).unwrap(),
+        flate2::Compression::fast(),
+    );
+    let zeros = vec![b' '; 1 << 20];
+    for _ in 0..65 {
+        gz.write_all(&zeros).unwrap();
+    }
+    gz.finish().unwrap();
+    let err = decode(&path, 128).err().unwrap();
+    assert!(matches!(err, Error::TooLarge), "{err:?}");
+}
+
+#[test]
+fn an_svg_never_opens_files_it_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pipe = tmp.path().join("pipe.png");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let path = tmp.path().join("linked.svg");
+    fs::write(
+        &path,
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="{}" width="10" height="10"/></svg>"#,
+            pipe.display()
+        ),
+    )
+    .unwrap();
+    let (send, decoded) = std::sync::mpsc::channel();
+    std::thread::spawn(move || send.send(decode(&path, 128).is_ok()));
+    let drawn = decoded
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("drawing the SVG opened the file it names");
+    assert!(drawn);
+}
+
+#[test]
+fn a_broken_svg_says_its_unreadable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("broken.svg");
+    fs::write(&path, "<svg").unwrap();
+    let err = decode(&path, 128).err().unwrap();
+    assert!(
+        err.to_string().starts_with("it isn't a readable image"),
+        "{err}"
+    );
 }
