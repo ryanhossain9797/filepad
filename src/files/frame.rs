@@ -105,7 +105,7 @@ fn rgba(shot: &Node) -> Option<RgbaImage> {
     }
     let mut pixels = Vec::with_capacity(width * height * 4);
     for row in data.chunks_exact(stride).take(height) {
-        for bgr in row[..width * 4].chunks_exact(4) {
+        for bgr in row[..width * 4].as_chunks::<4>().0 {
             pixels.extend_from_slice(&[bgr[2], bgr[1], bgr[0], 255]);
         }
     }
