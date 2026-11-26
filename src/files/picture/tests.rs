@@ -238,7 +238,6 @@ fn a_broken_svg_says_its_unreadable() {
     );
 }
 
-
 #[test]
 fn a_camera_sized_jpeg_xl_fits_its_memory_limit() {
     let picture = decode(&fixture("24mp.jxl"), 1024).unwrap();
@@ -249,4 +248,18 @@ fn a_camera_sized_jpeg_xl_fits_its_memory_limit() {
 fn a_jpeg_xl_beyond_fifty_megapixels_is_too_large() {
     let err = decode(&fixture("too-large.jxl"), 1024).err().unwrap();
     assert!(matches!(err, Error::TooLarge), "{err:?}");
+}
+
+#[test]
+fn svg_text_is_drawn_with_an_installed_font() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("text.svg");
+    fs::write(
+        &path,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50"><text x="5" y="40" font-size="40">Hello</text></svg>"#,
+    )
+    .unwrap();
+    let picture = decode(&path, 128).unwrap();
+    let ink = picture.image.pixels().filter(|p| p.0[3] > 128).count();
+    assert!(ink > 100, "{ink}");
 }

@@ -15,11 +15,60 @@ const RASTER_SIDE: f32 = 2048.0;
 const MAX_RASTER_SIDE: u32 = 4096;
 const GZIP: &[u8] = &[0x1F, 0x8B];
 
+const SERIF: [&str; 4] = [
+    "DejaVu Serif",
+    "Noto Serif",
+    "Liberation Serif",
+    "Times New Roman",
+];
+const SANS: [&str; 5] = [
+    "DejaVu Sans",
+    "Noto Sans",
+    "Liberation Sans",
+    "Cantarell",
+    "Arial",
+];
+const MONO: [&str; 4] = [
+    "DejaVu Sans Mono",
+    "Noto Sans Mono",
+    "Liberation Mono",
+    "Hack",
+];
+
+fn installed(fonts: &fontdb::Database, wanted: &[&str]) -> Option<String> {
+    let has = |name: &str| {
+        fonts
+            .faces()
+            .any(|face| face.families.iter().any(|(family, _)| family == name))
+    };
+    wanted
+        .iter()
+        .find(|name| has(name))
+        .map(|name| (*name).to_owned())
+        .or_else(|| {
+            fonts
+                .faces()
+                .find_map(|face| face.families.first())
+                .map(|(family, _)| family.clone())
+        })
+}
+
 fn fonts() -> Arc<fontdb::Database> {
     static FONTS: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
     Arc::clone(FONTS.get_or_init(|| {
         let mut fonts = fontdb::Database::new();
         fonts.load_system_fonts();
+        if let Some(serif) = installed(&fonts, &SERIF) {
+            fonts.set_serif_family(serif);
+        }
+        if let Some(sans) = installed(&fonts, &SANS) {
+            fonts.set_sans_serif_family(sans.clone());
+            fonts.set_cursive_family(sans.clone());
+            fonts.set_fantasy_family(sans);
+        }
+        if let Some(mono) = installed(&fonts, &MONO) {
+            fonts.set_monospace_family(mono);
+        }
         Arc::new(fonts)
     }))
 }
