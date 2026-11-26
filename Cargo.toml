@@ -43,6 +43,8 @@ trash = "5.4.0"
 winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
 zbus = { version = "6.0.0", default-features = false, features = ["comms", "default-rt"] }
 zip = { version = "9.1.0", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "ppmd"] }
+resvg = { version = "0.50.0", default-features = false, features = ["svgz", "text", "system-fonts", "raster-images"] }
+jxl-oxide = { version = "0.12.6", default-features = false, features = ["image", "rayon"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13.2"

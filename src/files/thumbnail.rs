@@ -7,8 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use image::RgbaImage;
 use md5::{Digest, Md5};
 
-use crate::files::ops;
-use crate::files::picture::{self, Error};
+use crate::files::{frame, ops, picture};
 use crate::platform::fs as native;
 
 pub const SIZE: u32 = 128;
@@ -42,18 +41,36 @@ fn seconds(modified: SystemTime) -> String {
         .to_string()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Source {
+    Picture,
+    Video,
+}
+
+impl Source {
+    fn make(self, path: &Path) -> Result<RgbaImage, String> {
+        match self {
+            Source::Picture => picture::decode(path, SIZE)
+                .map(|picture| picture.image)
+                .map_err(|err| err.to_string()),
+            Source::Video => frame::grab(path, SIZE).map_err(|err| err.to_string()),
+        }
+    }
+}
+
 pub fn load_or_make(
     path: &Path,
     modified: SystemTime,
     cache: Option<&Path>,
-) -> Result<RgbaImage, Error> {
+    source: Source,
+) -> Result<RgbaImage, String> {
     let cache = cache.filter(|cache| !path.starts_with(cache));
     let (uri, mtime) = (uri(path), seconds(modified));
     let file = cache.map(|cache| file_for(cache, &uri));
     if let Some(image) = file.as_deref().and_then(|file| cached(file, &uri, &mtime)) {
         return Ok(image);
     }
-    let image = picture::decode(path, SIZE)?.image;
+    let image = source.make(path)?;
     if let Some(file) = &file {
         let _ = save(file, &image, &uri, &mtime);
     }
