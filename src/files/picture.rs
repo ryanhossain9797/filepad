@@ -18,6 +18,8 @@ const JXL_CONTAINER: &[u8] = &[
 ];
 const MAX_SIDE: u32 = 16_384;
 const MAX_ALLOC: u64 = 512 << 20;
+const JXL_MAX_ALLOC: u64 = 2 << 30;
+const JXL_MAX_PIXELS: u64 = 8192 * 6144;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -57,11 +59,11 @@ pub fn viewable(path: &Path) -> bool {
     has_extension(path, &RASTER) || has_extension(path, &VECTOR)
 }
 
-fn limits() -> Limits {
+fn limits(max_alloc: u64) -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(MAX_ALLOC);
+    limits.max_alloc = Some(max_alloc);
     limits
 }
 
@@ -77,7 +79,11 @@ pub fn decode(path: &Path, max_side: u32) -> Result<Picture, Error> {
     let (decoder, orientation): (Box<dyn ImageDecoder>, _) =
         if start.starts_with(JXL_CODESTREAM) || start.starts_with(JXL_CONTAINER) {
             let mut decoder = JxlDecoder::new(file)?;
-            decoder.set_limits(limits())?;
+            let (width, height) = decoder.dimensions();
+            if u64::from(width) * u64::from(height) > JXL_MAX_PIXELS {
+                return Err(Error::TooLarge);
+            }
+            decoder.set_limits(limits(JXL_MAX_ALLOC))?;
             (Box::new(decoder), Orientation::NoTransforms)
         } else {
             let mut reader = ImageReader::new(file);
@@ -85,7 +91,7 @@ pub fn decode(path: &Path, max_side: u32) -> Result<Picture, Error> {
                 reader.set_format(format);
             }
             let mut reader = reader.with_guessed_format()?;
-            reader.limits(limits());
+            reader.limits(limits(MAX_ALLOC));
             let mut decoder = reader.into_decoder()?;
             let orientation = decoder.orientation()?;
             (Box::new(decoder), orientation)

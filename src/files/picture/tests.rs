@@ -237,3 +237,16 @@ fn a_broken_svg_says_its_unreadable() {
         "{err}"
     );
 }
+
+
+#[test]
+fn a_camera_sized_jpeg_xl_fits_its_memory_limit() {
+    let picture = decode(&fixture("24mp.jxl"), 1024).unwrap();
+    assert_eq!((picture.width, picture.height), (6000, 4000));
+}
+
+#[test]
+fn a_jpeg_xl_beyond_fifty_megapixels_is_too_large() {
+    let err = decode(&fixture("too-large.jxl"), 1024).err().unwrap();
+    assert!(matches!(err, Error::TooLarge), "{err:?}");
+}
