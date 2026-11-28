@@ -97,3 +97,15 @@ fn only_bgr0_frames_of_the_stated_size_are_converted() {
     assert!(rgba(&shot("bgr0", 4, 12)).is_none());
     assert!(rgba(&shot("bgr0", 12, 8)).is_none());
 }
+
+#[test]
+fn a_portrait_phone_video_comes_out_upright() {
+    let image = grab(&data("portrait.mp4"), 4096).unwrap();
+    assert_eq!(image.dimensions(), (36, 64));
+}
+
+#[test]
+fn an_anamorphic_video_comes_out_at_its_display_shape() {
+    let image = grab(&data("anamorphic.mp4"), 4096).unwrap();
+    assert_eq!(image.dimensions(), (128, 36));
+}
