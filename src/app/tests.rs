@@ -198,6 +198,7 @@ fn delete_asks_first_and_cancel_keeps_the_folder() {
     pad.until("the delete job", |app| {
         app.app().is_none() && app.notice.is_some()
     });
+    pad.settle();
     assert!(!pad.path("alpha").exists());
     assert_eq!(pad.selected_name(), "beta");
 }
