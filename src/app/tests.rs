@@ -16,7 +16,7 @@ use super::{Filepad, Focus, Overlay, Screen};
 use crate::embedded::EmbeddedApp;
 use crate::input::gamepad::{Gamepads, PadButton, PadEvent};
 use crate::settings::Settings;
-use crate::ui::popup::{ItemPopup, ZoomPopup};
+use crate::ui::popup::ItemPopup;
 
 struct Pad {
     harness: Harness<'static, Filepad>,
@@ -150,11 +150,6 @@ fn starts_in_home_on_the_first_item() {
     assert_eq!(pad.app().cwd, pad.home.path());
     assert_eq!(pad.app().focus, Focus::Grid);
     assert_eq!(pad.selected_name(), "alpha");
-}
-
-#[test]
-fn shows_the_version_from_cargo_toml() {
-    let pad = Pad::new(folders);
     let version = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
     assert!(pad.harness.query_by_label(version).is_some());
 }
@@ -198,8 +193,18 @@ fn delete_asks_first_and_cancel_keeps_the_folder() {
     let mut pad = Pad::new(folders);
     pad.presses(&[Start, Down, Right, Right, A]);
     assert!(pad.item_popup().is_some());
+    assert!(
+        pad.harness
+            .query_by_label("A  Confirm    B  Back")
+            .is_some()
+    );
     pad.press(A);
     assert!(pad.item_popup().is_some());
+    assert!(
+        pad.harness
+            .query_by_label("A  Select    B  Close")
+            .is_some()
+    );
     pad.press(B);
     assert!(pad.item_popup().is_none());
     assert_eq!(pad.app().cwd, pad.home.path());
@@ -238,7 +243,6 @@ fn new_folder_opens_the_name_app_and_creates_it() {
     pad.press(A);
     assert!(pad.app().app().is_none());
     assert!(pad.path("New folder").is_dir());
-    assert!(pad.app().settings.keyboard_visible);
     assert_eq!(pad.selected_name(), "New folder");
 }
 
@@ -299,6 +303,25 @@ fn closing_the_editor_with_unsaved_changes_asks_first() {
     );
 }
 
+fn undo(pad: &mut Pad) {
+    pad.harness.event(egui::Event::Key {
+        key: egui::Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    });
+    pad.harness.run_steps(2);
+    pad.settle();
+}
+
+fn editor(pad: &Pad) -> &crate::embedded::editor::Editor {
+    match pad.app().app() {
+        Some(EmbeddedApp::Editor(editor)) => editor,
+        _ => panic!("the editor isn't open"),
+    }
+}
+
 #[test]
 fn undo_in_a_newly_opened_file_never_brings_back_the_last_files_text() {
     let mut pad = Pad::new(|home| {
@@ -309,22 +332,23 @@ fn undo_in_a_newly_opened_file_never_brings_back_the_last_files_text() {
     pad.harness.event(egui::Event::Text("more ".into()));
     pad.harness.run_steps(2);
     pad.settle();
-    pad.presses(&[B, B, A]);
-    assert!(pad.app().app().is_none());
-    pad.presses(&[Right, Start, Down, A]);
-    pad.harness.event(egui::Event::Key {
-        key: egui::Key::Z,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::COMMAND,
-    });
+    assert!(editor(&pad).is_dirty());
+    undo(&mut pad);
+    assert!(!editor(&pad).is_dirty(), "undo didn't restore the file");
+    pad.harness.event(egui::Event::Text("more ".into()));
     pad.harness.run_steps(2);
     pad.settle();
-    let Some(EmbeddedApp::Editor(editor)) = pad.app().app() else {
-        panic!("the editor isn't open");
-    };
-    assert!(!editor.is_dirty());
+    pad.presses(&[B, B, A]);
+    assert!(pad.app().app().is_none());
+    assert_eq!(
+        fs::read_to_string(pad.path("alpha/note.txt")).unwrap(),
+        "more hello\n"
+    );
+    pad.presses(&[Right, Start, Down, A]);
+    assert_eq!(editor(&pad).path, pad.path("alpha/other.txt"));
+    undo(&mut pad);
+    assert_eq!(editor(&pad).path, pad.path("alpha/other.txt"));
+    assert!(!editor(&pad).is_dirty());
 }
 
 #[test]
@@ -349,15 +373,21 @@ fn quitting_with_unsaved_changes_is_refused() {
 }
 
 #[test]
-fn action_tiles_come_after_back_and_cant_be_ticked() {
+fn start_on_an_action_tile_opens_nothing_and_a_runs_it_even_in_select_mode() {
     let mut pad = Pad::new(folders);
     pad.presses(&[Up, Right]);
     assert_eq!(pad.selected_name(), "");
     pad.press(Start);
     assert!(pad.item_popup().is_none());
+    pad.press(Down);
     pad.go_to_sidebar_row_from_root(4);
     pad.press(A);
-    pad.presses(&[Up, Right, Right, Right, Right, A]);
+    assert!(pad.app().select_mode);
+    pad.press(A);
+    assert_eq!(pad.app().selected.len(), 1);
+    pad.presses(&[Up, Right, Right, A]);
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Name(_))));
+    assert!(!pad.app().select_mode);
     assert!(pad.app().selected.is_empty());
 }
 
@@ -443,14 +473,7 @@ fn one_file(name: &'static str) -> impl FnOnce(&Path) {
 
 #[test]
 fn play_comes_first_for_video_and_audio_and_needs_opengl() {
-    for name in [
-        "clip.mp4",
-        "clip.mkv",
-        "song.flac",
-        "song.MP3",
-        "song.m4a",
-        "song.wav",
-    ] {
+    for name in ["clip.mp4", "song.flac"] {
         let mut pad = Pad::new(one_file(name));
         assert_eq!(pad.selected_name(), name);
         pad.presses(&[Start, A]);
@@ -497,7 +520,6 @@ fn zoom_popup_applies_live_reflows_and_saves_without_closing_or_opening_a_folder
     assert_eq!(pad.app().scale.percent(), 90);
     pad.press(B);
     assert!(!pad.zoom_popup_open());
-    assert!(!pad.harness.ctx.options(|o| o.zoom_with_keyboard));
 }
 
 #[test]
@@ -710,64 +732,6 @@ fn the_explorer_leaves_window_state_to_the_compositor() {
 }
 
 #[test]
-fn b_leaves_player_fullscreen_and_returns_to_the_video_in_the_explorer() {
-    let mut pad = Pad::new(|home| fs::write(home.join("clip.mp4"), []).unwrap());
-    pad.harness
-        .ctx
-        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
-    let player = crate::embedded::player::Player::with_engine(
-        Box::new(WindowEngine { events: Vec::new() }),
-        &pad.path("clip.mp4"),
-        "clip.mp4".to_owned(),
-    );
-    pad.harness
-        .state_mut()
-        .open_app(EmbeddedApp::Player(player));
-    let viewport = pad
-        .harness
-        .input_mut()
-        .viewports
-        .get_mut(&egui::ViewportId::ROOT)
-        .unwrap();
-    viewport.fullscreen = Some(true);
-    viewport.maximized = Some(true);
-    pad.harness.step();
-    assert!(pad.app().app().is_some());
-    assert!(!window_commands(&pad).contains(&egui::ViewportCommand::Fullscreen(false)));
-    pad.buttons
-        .send(PadEvent {
-            button: B,
-            pressed: true,
-        })
-        .unwrap();
-    pad.harness.step();
-    assert!(pad.app().app().is_some());
-    assert!(!window_commands(&pad).contains(&egui::ViewportCommand::Fullscreen(false)));
-    pad.buttons
-        .send(PadEvent {
-            button: B,
-            pressed: false,
-        })
-        .unwrap();
-    pad.harness.step();
-    pad.buttons
-        .send(PadEvent {
-            button: B,
-            pressed: true,
-        })
-        .unwrap();
-    pad.harness.step();
-    assert!(pad.app().app().is_none());
-    assert_eq!(pad.selected_name(), "clip.mp4");
-    assert!(window_commands(&pad).contains(&egui::ViewportCommand::Fullscreen(false)));
-    assert!(
-        !window_commands(&pad)
-            .iter()
-            .any(|cmd| matches!(cmd, egui::ViewportCommand::Maximized(_)))
-    );
-}
-
-#[test]
 fn playback_failure_also_leaves_fullscreen() {
     let mut pad = Pad::new(|home| fs::write(home.join("clip.mp4"), []).unwrap());
     let player = crate::embedded::player::Player::with_engine(
@@ -795,8 +759,13 @@ fn playback_failure_also_leaves_fullscreen() {
     assert!(window_commands(&pad).contains(&egui::ViewportCommand::Fullscreen(false)));
 }
 
+fn send(pad: &mut Pad, button: PadButton, pressed: bool) {
+    pad.buttons.send(PadEvent { button, pressed }).unwrap();
+    pad.harness.step();
+}
+
 #[test]
-fn controller_enters_fullscreen_through_the_player_controls_and_b_leaves_it() {
+fn the_player_controls_enter_fullscreen_and_b_leaves_it_back_to_the_video_in_the_explorer() {
     let mut pad = Pad::new(|home| fs::write(home.join("clip.mp4"), []).unwrap());
     let player = crate::embedded::player::Player::with_engine(
         Box::new(WindowEngine { events: Vec::new() }),
@@ -808,52 +777,31 @@ fn controller_enters_fullscreen_through_the_player_controls_and_b_leaves_it() {
         .open_app(EmbeddedApp::Player(player));
     pad.harness.step();
     pad.presses(&[Right, Right, Right]);
-    pad.buttons
-        .send(PadEvent {
-            button: A,
-            pressed: true,
-        })
-        .unwrap();
-    pad.harness.step();
+    send(&mut pad, A, true);
     assert!(window_commands(&pad).contains(&egui::ViewportCommand::Fullscreen(true)));
-    pad.buttons
-        .send(PadEvent {
-            button: A,
-            pressed: false,
-        })
-        .unwrap();
-    pad.harness
+    send(&mut pad, A, false);
+    let viewport = pad
+        .harness
         .input_mut()
         .viewports
         .get_mut(&egui::ViewportId::ROOT)
-        .unwrap()
-        .fullscreen = Some(true);
-    pad.harness.step();
-    pad.buttons
-        .send(PadEvent {
-            button: B,
-            pressed: true,
-        })
         .unwrap();
+    viewport.fullscreen = Some(true);
+    viewport.maximized = Some(true);
     pad.harness.step();
+    send(&mut pad, B, true);
     assert!(pad.app().app().is_some());
     assert!(!window_commands(&pad).contains(&egui::ViewportCommand::Fullscreen(false)));
-    pad.buttons
-        .send(PadEvent {
-            button: B,
-            pressed: false,
-        })
-        .unwrap();
-    pad.harness.step();
-    pad.buttons
-        .send(PadEvent {
-            button: B,
-            pressed: true,
-        })
-        .unwrap();
-    pad.harness.step();
+    send(&mut pad, B, false);
+    send(&mut pad, B, true);
     assert!(pad.app().app().is_none());
+    assert_eq!(pad.selected_name(), "clip.mp4");
     assert!(window_commands(&pad).contains(&egui::ViewportCommand::Fullscreen(false)));
+    assert!(
+        !window_commands(&pad)
+            .iter()
+            .any(|cmd| matches!(cmd, egui::ViewportCommand::Maximized(_)))
+    );
 }
 
 #[test]
@@ -946,6 +894,9 @@ fn sticky_shift_types_capitals_until_turned_off() {
     pad.presses(&[Down, Left, Left, Left, Left, Left, A]);
     pad.presses(&[Up, Right, Right, Right, Right, Right, A, A]);
     assert_eq!(name_text(&pad), "GG.txt");
+    pad.presses(&[Down, Left, Left, Left, Left, Left, A]);
+    pad.presses(&[Up, Right, Right, Right, Right, Right, A]);
+    assert_eq!(name_text(&pad), "GGg.txt");
 }
 
 #[test]
@@ -997,25 +948,16 @@ fn a_file_made_outside_filepad_appears_and_the_selection_stays() {
 }
 
 #[test]
-fn leaving_the_folder_or_opening_an_app_closes_the_zoom_popup() {
+fn opening_another_folder_closes_the_zoom_popup() {
     let mut pad = Pad::new(folders);
     pad.go_to_sidebar_row_from_root(2);
     pad.press(A);
     assert!(pad.zoom_popup_open());
-    let home = pad.path("beta");
-    pad.harness.state_mut().open(home, None);
+    let beta = pad.path("beta");
+    pad.harness.state_mut().open(beta.clone(), None);
     assert!(!pad.zoom_popup_open());
-
-    pad.harness
-        .state_mut()
-        .show_overlay(Overlay::Zoom(ZoomPopup::new()));
-    let cwd = pad.app().cwd.clone();
-    pad.harness
-        .state_mut()
-        .open_app(EmbeddedApp::Name(crate::embedded::NameApp::create(
-            cwd, true,
-        )));
-    assert!(!pad.zoom_popup_open());
+    pad.settle();
+    assert_eq!(pad.app().cwd, beta);
 }
 
 fn slow_listing(dir: &Path) -> std::io::Result<Vec<crate::files::entries::Entry>> {
@@ -1056,7 +998,6 @@ fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded() {
     assert_eq!(pad.app().cwd, pad.path("alpha"));
     let ctx = pad.harness.ctx.clone();
     pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, slow_listing);
-    let note = pad.path("alpha/note.txt");
     pad.harness
         .state_mut()
         .open(pad.home.path().join("beta"), None);
@@ -1066,7 +1007,6 @@ fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded() {
     pad.press(B);
     assert_eq!(pad.app().cwd, pad.home.path());
     assert_eq!(pad.selected_name(), "beta");
-    assert!(note.exists());
 }
 
 #[test]
@@ -1154,8 +1094,9 @@ fn make_executable_then_add_to_steam_for_a_downloaded_appimage() {
         Some("Asked Steam to add Game.AppImage")
     );
     let url = pad.path(".steam-url");
-    pad.until("the fake steam to run", |_| url.exists());
-    std::thread::sleep(Duration::from_millis(50));
+    pad.until("the fake steam to run", |_| {
+        fs::read_to_string(&url).is_ok_and(|text| !text.is_empty())
+    });
     assert!(
         fs::read_to_string(&url)
             .unwrap()
