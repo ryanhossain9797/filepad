@@ -74,5 +74,5 @@ jobs:
           are in Filepad-media-sources-<arch>.tar.xz, and their notices are inside each
           AppImage in usr/share/doc/filepad-media/.
           NOTES
-          gh release create "$GITHUB_REF_NAME" assets/* --verify-tag --draft \
+          gh release create "$GITHUB_REF_NAME" assets/* --verify-tag \
             --title "Filepad $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
