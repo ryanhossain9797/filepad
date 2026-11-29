@@ -43,4 +43,4 @@ if [[ -n $dirty ]]; then
 fi
 cp -p "target/Filepad-$arch.AppImage" "target/Filepad-media-sources-$arch.tar.xz" "$dist/"
 printf '%s\n' "$commit" > "$dist/COMMIT"
-echo "Linux checks passed ($arch). Manual release assets for $commit: $dist"
+echo "Linux checks passed ($arch). Release assets for $commit: $dist"
