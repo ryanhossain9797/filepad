@@ -17,7 +17,7 @@ Run on a Steam Deck with the AppImage from the release build, before tagging. Au
 - [ ] Copy and paste a large file: the progress bar moves and quitting is refused meanwhile.
 - [ ] Back and the folder action tiles occupy their own grid rows at 50%, 100% and 200% zoom. Up/Down crosses into the file rows; Left from their first column enters the sidebar.
 - [ ] Insert a USB drive and SD card: both appear by label in the sidebar within a few seconds. Open mounted and unmounted filesystems; denied mounts show an error and leave the browser usable.
-- [ ] UDisks2 directly (#96): an exFAT and an ext4 USB stick and the SD card each appear once (the SD card not twice alongside SteamOS's own automount) and open, in Gaming Mode and Desktop Mode. An unlabelled drive reads like "31.9 GB Volume".
+- [ ] UDisks2 directly: an exFAT and an ext4 USB stick and the SD card each appear once (the SD card not twice alongside SteamOS's own automount) and open, in Gaming Mode and Desktop Mode. An unlabelled drive reads like "31.9 GB Volume".
 - [ ] Swap one stick for another quickly in the same port: the new one appears as a new drive and a pending open of the old one doesn't open it.
 - [ ] A locked LUKS stick isn't listed; after unlocking it in the desktop it appears and opens.
 - [ ] Remove safely, from Start on a drive row and from the tile while browsing it: a USB stick unmounts and powers off (its light goes out), the SD card unmounts, and the top bar says it can be removed. With the terminal in the drive, or a copy to it running, it's refused; with a desktop app holding a file open there, UDisks's "target is busy" is shown. Check whether Steam reacts to the SD card being unmounted in Gaming Mode.
