@@ -109,3 +109,32 @@ fn an_anamorphic_video_comes_out_at_its_display_shape() {
     let image = grab(&data("anamorphic.mp4"), 4096).unwrap();
     assert_eq!(image.dimensions(), (128, 36));
 }
+
+#[test]
+fn files_it_references_are_never_opened() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let clip = data("clip.mp4");
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, contents) in [
+        ("edl.mp4", format!("# mpv EDL v0\n{server}/a.mp4,0,1\n")),
+        (
+            "local-edl.mp4",
+            format!("# mpv EDL v0\n{},0,1\n", clip.display()),
+        ),
+        (
+            "hls.mp4",
+            format!(
+                "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n{server}/a.ts\n#EXT-X-ENDLIST\n"
+            ),
+        ),
+        ("playlist.mp4", format!("#EXTM3U\n{server}/b.mp4\n")),
+    ] {
+        let path = tmp.path().join(name);
+        std::fs::write(&path, contents).unwrap();
+        let err = grab(&path, 128).unwrap_err();
+        assert!(matches!(err, Error::NoPicture), "{name}: {err:?}");
+        assert!(listener.accept().is_err(), "{name} connected");
+    }
+}

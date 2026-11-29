@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use image::{DynamicImage, RgbaImage};
 use rsmpv::{Event, Node};
 
-const OPTIONS: [(&str, &str); 12] = [
+const OPTIONS: [(&str, &str); 13] = [
+    ("access-references", "no"),
     ("vo", "null"),
     ("ao", "null"),
     ("aid", "no"),
