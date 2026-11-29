@@ -83,7 +83,7 @@ Use the release AppImage without installing mpv. Run it with `FILEPAD_MPV_DIAGNO
 - [ ] Quit or trigger a playback error while inhibition is active: no inhibition remains. A missing/rejecting portal does not prevent playback or discard a successful screensaver inhibitor.
 - [ ] With hardware decoding unavailable, the same files play using the CPU.
 - [ ] The terminal starts and can launch other apps; `LD_LIBRARY_PATH` has not been introduced by Filepad.
-- [ ] Release assets include `Filepad-media-sources-x86_64.tar.xz` alongside `Filepad-x86_64.AppImage`. New ARM packages are paused.
+- [ ] Release assets include `Filepad-media-sources-x86_64.tar.xz` alongside `Filepad-x86_64.AppImage`.
 
 ## Images, Gaming Mode
 
