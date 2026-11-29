@@ -134,6 +134,17 @@ fn folders(home: &Path) {
 }
 
 #[test]
+fn a_refresh_that_lands_after_a_move_keeps_the_move() {
+    let mut pad = Pad::new(folders);
+    assert_eq!(pad.selected_name(), "alpha");
+    let beta = pad.app().grid_sel + 1;
+    pad.harness.state_mut().reload();
+    pad.harness.state_mut().select(beta);
+    pad.settle();
+    assert_eq!(pad.selected_name(), "beta");
+}
+
+#[test]
 fn starts_in_home_on_the_first_item() {
     let pad = Pad::new(folders);
     assert_eq!(pad.app().cwd, pad.home.path());

@@ -165,7 +165,8 @@ impl Fake {
             ..State::default()
         }));
         let (serving, shared) = (connection.clone(), state.clone());
-        thread::spawn(move || zbus::block_on(serve(serving, shared)));
+        let calls = MessageStream::from(&connection);
+        thread::spawn(move || zbus::block_on(serve(serving, calls, shared)));
         zbus::block_on(connection.request_name(BUS)).unwrap();
         Self { connection, state }
     }
@@ -204,8 +205,7 @@ impl Fake {
     }
 }
 
-async fn serve(connection: Connection, state: Arc<Mutex<State>>) {
-    let mut calls = MessageStream::from(&connection);
+async fn serve(connection: Connection, mut calls: MessageStream, state: Arc<Mutex<State>>) {
     while let Some(Ok(call)) = calls.next().await {
         let (member, target) = {
             let header = call.header();
