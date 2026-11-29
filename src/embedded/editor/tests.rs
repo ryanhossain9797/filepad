@@ -1,8 +1,8 @@
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 
-use super::{Editor, MAX_SIZE};
+use super::{Editor, Error, MAX_SIZE};
 
 fn open(path: &Path) -> Editor {
     Editor::open(path, "file".into()).unwrap()
@@ -61,12 +61,15 @@ fn read_only_files_are_never_replaced() {
     fs::write(&path, "original").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
     let mut editor = open(&path);
-    if !editor.read_only {
+    if fs::metadata("/proc/self").unwrap().uid() == 0 {
+        eprintln!("skipped: root can write to read-only files");
         return;
     }
+    assert!(editor.read_only);
     assert!(editor.title().contains("read-only"));
     editor.text.push_str(" changed");
-    assert!(editor.save().is_err());
+    let err = editor.save().err().unwrap();
+    assert!(matches!(err, Error::ReadOnly(_)), "{err:?}");
     assert_eq!(fs::read_to_string(&path).unwrap(), "original");
 }
 
@@ -75,9 +78,10 @@ fn binary_and_oversized_files_are_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let binary = tmp.path().join("binary");
     fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
-    assert!(Editor::open(&binary, "binary".into()).is_err());
     let big = tmp.path().join("big.txt");
     fs::write(&big, "x".repeat(usize::try_from(MAX_SIZE).unwrap() + 1)).unwrap();
-    assert!(Editor::open(&big, "big.txt".into()).is_err());
-    assert!(Editor::open(tmp.path(), "folder".into()).is_err());
+    let refused = |path: &Path| Editor::open(path, "name".into()).err().unwrap();
+    assert!(matches!(refused(&binary), Error::NotText(_)));
+    assert!(matches!(refused(&big), Error::TooLarge(_)));
+    assert!(matches!(refused(tmp.path()), Error::NotAFile(_)));
 }

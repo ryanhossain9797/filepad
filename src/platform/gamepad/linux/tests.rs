@@ -2,7 +2,7 @@ use evdev::KeyCode;
 
 use std::sync::mpsc;
 
-use super::{Axis, has_pad_buttons, release_all};
+use super::{Axis, has_pad_buttons, quantize_stick, release_all};
 use crate::input::gamepad::PadButton;
 
 fn pad(keys: &[KeyCode]) -> bool {
@@ -10,33 +10,62 @@ fn pad(keys: &[KeyCode]) -> bool {
 }
 
 #[test]
-fn full_controllers_count() {
-    assert!(pad(&[
-        KeyCode::BTN_SOUTH,
-        KeyCode::BTN_EAST,
-        KeyCode::BTN_START
-    ]));
+fn devices_with_face_or_dpad_buttons_are_pads() {
+    for (what, keys, want) in [
+        (
+            "a full controller",
+            &[KeyCode::BTN_SOUTH, KeyCode::BTN_EAST, KeyCode::BTN_START][..],
+            true,
+        ),
+        (
+            "a left Joy-Con",
+            &[
+                KeyCode::BTN_TL,
+                KeyCode::BTN_SELECT,
+                KeyCode::BTN_DPAD_UP,
+                KeyCode::BTN_DPAD_DOWN,
+                KeyCode::BTN_DPAD_LEFT,
+                KeyCode::BTN_DPAD_RIGHT,
+            ],
+            true,
+        ),
+        (
+            "a right Joy-Con",
+            &[KeyCode::BTN_EAST, KeyCode::BTN_SOUTH, KeyCode::BTN_START],
+            true,
+        ),
+        (
+            "a keyboard",
+            &[KeyCode::KEY_A, KeyCode::KEY_ENTER, KeyCode::KEY_UP],
+            false,
+        ),
+        ("a mouse", &[KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT], false),
+    ] {
+        assert_eq!(pad(keys), want, "{what}");
+    }
 }
 
 #[test]
-fn both_halves_of_a_joycon_pair_count() {
-    let left = [
-        KeyCode::BTN_TL,
-        KeyCode::BTN_SELECT,
-        KeyCode::BTN_DPAD_UP,
-        KeyCode::BTN_DPAD_DOWN,
-        KeyCode::BTN_DPAD_LEFT,
-        KeyCode::BTN_DPAD_RIGHT,
-    ];
-    let right = [KeyCode::BTN_EAST, KeyCode::BTN_SOUTH, KeyCode::BTN_START];
-    assert!(pad(&left));
-    assert!(pad(&right));
-}
-
-#[test]
-fn keyboards_and_mice_dont_count() {
-    assert!(!pad(&[KeyCode::KEY_A, KeyCode::KEY_ENTER, KeyCode::KEY_UP]));
-    assert!(!pad(&[KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT]));
+fn the_stick_presses_past_half_and_releases_only_near_the_centre() {
+    for (value, current, want) in [
+        (0.0, 0, 0),
+        (0.49, 0, 0),
+        (0.5, 0, 1),
+        (-0.5, 0, -1),
+        (-0.49, 0, 0),
+        (0.4, 1, 1),
+        (0.35, 1, 1),
+        (0.34, 1, 0),
+        (-0.4, -1, -1),
+        (-0.34, -1, 0),
+        (-0.4, 1, -1),
+    ] {
+        assert_eq!(
+            quantize_stick(value, current),
+            want,
+            "{value} from {current}"
+        );
+    }
 }
 
 #[test]

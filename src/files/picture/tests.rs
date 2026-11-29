@@ -138,19 +138,14 @@ fn halves(picture: &Picture) {
 }
 
 #[test]
-fn jpeg_xl_is_decoded() {
-    let picture = decode(&fixture("halves.jxl"), 4096).unwrap();
-    assert_eq!((picture.width, picture.height), (40, 20));
-    assert_eq!(picture.image.dimensions(), (40, 20));
-    halves(&picture);
-}
-
-#[test]
-fn jpeg_xl_is_recognised_by_its_contents() {
+fn jpeg_xl_is_decoded_and_recognised_by_its_contents() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("named.png");
     fs::copy(fixture("halves.jxl"), &path).unwrap();
-    halves(&decode(&path, 4096).unwrap());
+    let picture = decode(&path, 4096).unwrap();
+    assert_eq!((picture.width, picture.height), (40, 20));
+    assert_eq!(picture.image.dimensions(), (40, 20));
+    halves(&picture);
 }
 
 const HALVES_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">

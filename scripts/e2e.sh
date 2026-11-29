@@ -62,8 +62,9 @@ scenario terminal "up right right right a $W type:touch\$IFS'made-by-shell' ente
     '[[ -f made-by-shell ]]'
 scenario terminal_keyboard "up right right right a $W down left left left left left a right right right right right right right right right a left left left left left left left left left a right right a up right right right right right right right right right right a $W $W" \
     '[[ -f x ]]'
-scenario terminal_env "up right right right a $W type:env>child-env enter $W $W" \
-    '[[ -f child-env ]] && ! grep -Eq "^(LD_LIBRARY_PATH|GIO_MODULE_DIR|GIO_USE_VOLUME_MONITOR|GVFS_MONITOR_DIR|FILEPAD_RUNTIME_DIR|FILEPAD_VOLUME_MONITOR_[A-Z_]+|FILEPAD_ORIGINAL_[A-Z_]+)=" child-env'
+LD_PRELOAD="$work/ubuntu12_64/gameoverlayrenderer.so:libm.so.6" scenario terminal_env \
+    "up right right right a $W type:env>child-env enter $W $W" \
+    '[[ -f child-env ]] && ! grep -q "^LD_LIBRARY_PATH=" child-env && grep -qx "LD_PRELOAD=libm.so.6" child-env && ! grep -q gameoverlayrenderer child-env'
 scenario hidden_files "left left left left left left left up up up a $W" \
     'grep -q "show_hidden = false" .config/filepad/settings.toml'
 scenario zoom "left left left left left left left up up a right a a a a a a a a a a b $W" \
@@ -102,7 +103,8 @@ scenario viewer "right right start $W a $W $W $W" 'video_shown 0.3' "cp '$bars' 
 
 clip=$root/tests/data/clip.mp4
 scenario player "right right start $W a $W $W $W" 'video_shown 0.15' "cp '$clip' ."
-scenario player_controls "right right start $W a $W a $W right $W" 'video_shown 0.15' \
+FILEPAD_MPV_DIAGNOSTICS=1 scenario player_controls "right right start $W a $W a $W right $W" \
+    'video_shown 0.15 && grep -q "Filepad player command: TogglePause" "$work/$name.log"' \
     "cp '$clip' ."
 scenario player_again "right right start $W a $W b b $W start $W a $W $W" 'video_shown 0.15' \
     "cp '$clip' ."

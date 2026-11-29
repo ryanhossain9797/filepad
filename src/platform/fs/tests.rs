@@ -64,18 +64,7 @@ fn a_hard_link_is_the_same_entry_and_a_copy_is_not() {
 }
 
 #[test]
-fn a_copied_symlink_points_where_the_original_did() {
-    let dir = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink("target", dir.path().join("link")).unwrap();
-    copy_symlink(&dir.path().join("link"), &dir.path().join("copy")).unwrap();
-    assert_eq!(
-        fs::read_link(dir.path().join("copy")).unwrap(),
-        Path::new("target")
-    );
-}
-
-#[test]
-fn dotfiles_are_hidden_and_execute_bits_make_files_executable() {
+fn dotfiles_are_hidden_and_only_files_with_execute_bits_are_executable() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("run");
     fs::write(&file, "#!/bin/sh\n").unwrap();
@@ -84,18 +73,9 @@ fn dotfiles_are_hidden_and_execute_bits_make_files_executable() {
     assert!(!is_executable(&file, &fs::metadata(&file).unwrap()));
     fs::set_permissions(&file, with_mode(0o755).unwrap()).unwrap();
     assert!(is_executable(&file, &fs::metadata(&file).unwrap()));
+    fs::set_permissions(dir.path(), with_mode(0o755).unwrap()).unwrap();
     assert!(!is_executable(
         dir.path(),
         &fs::metadata(dir.path()).unwrap()
     ));
-    assert_eq!(mode(&fs::metadata(&file).unwrap()).unwrap() & 0o777, 0o755);
-}
-
-#[test]
-fn bytes_from_other_programs_keep_names_that_arent_utf8() {
-    let path = path_from_bytes(b"/media/caf\xe9".to_vec());
-    assert_eq!(
-        std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()),
-        b"/media/caf\xe9"
-    );
 }

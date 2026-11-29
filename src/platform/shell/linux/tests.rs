@@ -11,7 +11,7 @@ fn quotes_paths_for_the_shell() {
 }
 
 #[test]
-fn the_shell_gets_the_cleaned_preload_and_the_terminal_settings() {
+fn the_shell_gets_the_given_changes_plus_the_terminal_settings() {
     let changes = [("LD_PRELOAD", "/usr/lib/libmine.so".to_owned())];
     assert_eq!(
         environment(&changes),
