@@ -1,13 +1,25 @@
-use std::io;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbaImage};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
+use jxl_oxide::integration::JxlDecoder;
 
-const EXTENSIONS: [&str; 9] = [
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "ico",
+mod svg;
+
+const RASTER: [&str; 10] = [
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "ico", "jxl",
+];
+const VECTOR: [&str; 2] = ["svg", "svgz"];
+const JXL_CODESTREAM: &[u8] = &[0xFF, 0x0A];
+const JXL_CONTAINER: &[u8] = &[
+    0, 0, 0, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A,
 ];
 const MAX_SIDE: u32 = 16_384;
 const MAX_ALLOC: u64 = 512 << 20;
+const JXL_MAX_ALLOC: u64 = 2 << 30;
+const JXL_MAX_PIXELS: u64 = 8192 * 6144;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -37,24 +49,53 @@ pub struct Picture {
     pub height: u32,
 }
 
-pub fn viewable(path: &Path) -> bool {
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)))
+        .is_some_and(|ext| extensions.iter().any(|e| ext.eq_ignore_ascii_case(e)))
 }
 
-pub fn decode(path: &Path, max_side: u32) -> Result<Picture, Error> {
+pub fn viewable(path: &Path) -> bool {
+    has_extension(path, &RASTER) || has_extension(path, &VECTOR)
+}
+
+fn limits(max_alloc: u64) -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(MAX_ALLOC);
+    limits.max_alloc = Some(max_alloc);
+    limits
+}
+
+pub fn decode(path: &Path, max_side: u32) -> Result<Picture, Error> {
     if !std::fs::metadata(path)?.is_file() {
         return Err(Error::NotAFile);
     }
-    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder()?;
-    let orientation = decoder.orientation()?;
+    if has_extension(path, &VECTOR) {
+        return svg::render(path, max_side.min(MAX_SIDE));
+    }
+    let mut file = BufReader::new(File::open(path)?);
+    let start = file.fill_buf()?;
+    let (decoder, orientation): (Box<dyn ImageDecoder>, _) =
+        if start.starts_with(JXL_CODESTREAM) || start.starts_with(JXL_CONTAINER) {
+            let mut decoder = JxlDecoder::new(file)?;
+            let (width, height) = decoder.dimensions();
+            if u64::from(width) * u64::from(height) > JXL_MAX_PIXELS {
+                return Err(Error::TooLarge);
+            }
+            decoder.set_limits(limits(JXL_MAX_ALLOC))?;
+            (Box::new(decoder), Orientation::NoTransforms)
+        } else {
+            let mut reader = ImageReader::new(file);
+            if let Ok(format) = ImageFormat::from_path(path) {
+                reader.set_format(format);
+            }
+            let mut reader = reader.with_guessed_format()?;
+            reader.limits(limits(MAX_ALLOC));
+            let mut decoder = reader.into_decoder()?;
+            let orientation = decoder.orientation()?;
+            (Box::new(decoder), orientation)
+        };
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     let (width, height) = (image.width(), image.height());

@@ -40,8 +40,8 @@ const TYPES: &[(FileType, &[&str])] = &[
     (
         FileType::Image,
         &[
-            "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff", "avif",
-            "heic", "heif", "jxl",
+            "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "svgz", "ico", "tif", "tiff",
+            "avif", "heic", "heif", "jxl",
         ],
     ),
     (

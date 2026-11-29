@@ -8,6 +8,7 @@ use rsmpv::{EndFileReason, Event as MpvEvent, Format, Node, PropertyData};
 
 use super::Error;
 use super::engine::{Command, Engine, Event, State, Target, Track, TrackKind};
+use crate::files::frame;
 
 pub type GetProcAddress = Arc<dyn Fn(&CStr) -> *const c_void + Send + Sync>;
 
@@ -95,17 +96,7 @@ fn error(action: &'static str, err: rsmpv::Error) -> Error {
 }
 
 fn load_file(core: &rsmpv::Mpv, path: &Path) -> Result<(), Error> {
-    let path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| Error::Mpv {
-        action: "open the file",
-        message: "its path contains a NUL byte".to_owned(),
-    })?;
-    let mut args = [c"loadfile".as_ptr(), path.as_ptr(), std::ptr::null()];
-    // SAFETY: rsmpv owns the live handle; the NUL-terminated strings and argument array outlive the call. The sys escape hatch preserves non-UTF-8 filenames, which the wrapper's str commands cannot represent. ~keep
-    let code = unsafe { rsmpv::sys::mpv_command(core.as_raw(), args.as_mut_ptr()) };
-    if code < 0 {
-        return Err(error("open the file", rsmpv::Error::from_raw(code)));
-    }
-    Ok(())
+    frame::load_file(core, path).map_err(|err| error("open the file", err))
 }
 
 fn builder(software_gl: bool, volume: f64) -> Result<rsmpv::Builder, Error> {
