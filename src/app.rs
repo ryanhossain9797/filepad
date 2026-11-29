@@ -365,12 +365,20 @@ impl Filepad {
     fn apply_listing(&mut self, listing: Listing, listed: Listed) {
         let Listing {
             dir,
-            select,
-            keep,
+            mut select,
+            mut keep,
             focus,
             trash,
             ..
         } = listing;
+        if keep.is_some() && dir == self.cwd {
+            select = self.entry_at(self.grid_sel).map(|e| e.path.clone());
+            keep = Some(Keep {
+                sel: self.grid_sel,
+                focus: self.focus,
+                scroll: self.scroll_to_sel,
+            });
+        }
         let moved_meanwhile = self.focus != focus;
         let folder = match listed.result {
             Ok(folder) => folder,
