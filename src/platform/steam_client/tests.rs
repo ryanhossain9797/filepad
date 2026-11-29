@@ -101,12 +101,16 @@ fn adding_writes_the_sentinel_and_hands_steam_the_url() {
     }
     assert!(sentinel.exists());
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !seen.exists() {
-        assert!(Instant::now() < deadline, "the fake steam never ran");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    std::thread::sleep(Duration::from_millis(50));
-    assert_eq!(fs::read_to_string(&seen).unwrap(), url(&game));
+    let ran = loop {
+        match fs::read_to_string(&seen) {
+            Ok(text) if !text.is_empty() => break text,
+            _ => {
+                assert!(Instant::now() < deadline, "the fake steam never ran");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    assert_eq!(ran, url(&game));
 }
 
 #[test]

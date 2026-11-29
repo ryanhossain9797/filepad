@@ -25,6 +25,13 @@ pub struct Displays {
 }
 
 impl Displays {
+    #[cfg(test)]
+    pub fn without_sysfs() -> Self {
+        Self {
+            connectors: Some(Arc::default()),
+        }
+    }
+
     pub fn current(
         &mut self,
         ctx: &egui::Context,

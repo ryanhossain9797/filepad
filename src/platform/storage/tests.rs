@@ -64,7 +64,7 @@ fn a_mounted_snapshot_completes_the_open_without_waiting_for_its_mount_callback(
 }
 
 #[test]
-fn unrelated_removal_is_preserved_across_mount_completion() {
+fn an_unrelated_removal_and_a_mount_completion_in_one_snapshot_are_both_reported() {
     let (mut storage, _requests, events) = Storage::recording();
     events
         .send(Event::Changed(vec![
@@ -75,18 +75,20 @@ fn unrelated_removal_is_preserved_across_mount_completion() {
     drain(&mut storage);
     let usb = storage.mount("usb".into()).unwrap();
     events
-        .send(Event::Mounted(usb, Ok("/media/USB".into())))
-        .unwrap();
-    let mut updates = drain(&mut storage);
-    events
         .send(Event::Changed(vec![volume("usb", Some("/media/USB"))]))
         .unwrap();
-    updates.extend(drain(&mut storage));
+    let updates = drain(&mut storage);
     assert!(
         updates
             .iter()
-            .any(|update| update.removed.contains(&PathBuf::from("/media/SD")))
+            .any(|update| update.removed == [PathBuf::from("/media/SD")])
     );
+    assert!(
+        updates
+            .iter()
+            .any(|update| update.completed == Some((usb.clone(), Ok("/media/USB".into()))))
+    );
+    assert!(!storage.is_mounting("usb"));
     assert_eq!(storage.volumes(), &[volume("usb", Some("/media/USB"))]);
 }
 
