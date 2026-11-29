@@ -26,6 +26,8 @@ A file browser you drive with a game controller, made for the Steam Deck's Gamin
 | ![Item menu](docs/screenshots/menu.png) | ![Image viewer](docs/screenshots/viewer.png) |
 | **Text editor** | **Terminal** |
 | ![Text editor](docs/screenshots/editor.png) | ![Terminal](docs/screenshots/terminal.png) |
+| **Video player** | **Audio & subtitles** |
+| ![Video player](docs/screenshots/player.png) | ![Audio and subtitle tracks](docs/screenshots/player-tracks.png) |
 
 ## Controls
 
