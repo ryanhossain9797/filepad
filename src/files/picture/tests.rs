@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::Write;
+use std::path::PathBuf;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{ImageEncoder, Rgb, RgbImage};
@@ -262,4 +263,63 @@ fn svg_text_is_drawn_with_an_installed_font() {
     let picture = decode(&path, 128).unwrap();
     let ink = picture.image.pixels().filter(|p| p.0[3] > 128).count();
     assert!(ink > 100, "{ink}");
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(TABLE[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn svg_with_embedded_png(dir: &Path, width: u32, height: u32) -> PathBuf {
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(
+            RgbImage::from_pixel(width, height, Rgb([200, 30, 30])).as_raw(),
+            width,
+            height,
+            image::ExtendedColorType::Rgb8,
+        )
+        .unwrap();
+    let path = dir.join("embedded.svg");
+    fs::write(
+        &path,
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><image width="64" height="64" preserveAspectRatio="none" href="data:image/png;base64,{}"/></svg>"#,
+            base64(&png)
+        ),
+    )
+    .unwrap();
+    path
+}
+
+fn ink(picture: &Picture) -> usize {
+    picture.image.pixels().filter(|p| p.0[3] > 128).count()
+}
+
+#[test]
+fn an_image_embedded_in_an_svg_is_drawn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let picture = decode(&svg_with_embedded_png(tmp.path(), 16, 1), 128).unwrap();
+    assert!(ink(&picture) > 1000, "{}", ink(&picture));
+}
+
+#[test]
+fn an_image_embedded_in_an_svg_beyond_the_size_limit_is_left_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let picture = decode(&svg_with_embedded_png(tmp.path(), 16_385, 1), 128).unwrap();
+    assert_eq!(ink(&picture), 0);
 }

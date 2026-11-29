@@ -1,14 +1,14 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader, ErrorKind, Read};
+use std::io::{BufRead, BufReader, Cursor, ErrorKind, Read};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use flate2::bufread::MultiGzDecoder;
-use image::RgbaImage;
+use image::{ImageReader, RgbaImage};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{self, fontdb};
 
-use super::{Error, Picture};
+use super::{Error, MAX_ALLOC, MAX_SIDE, Picture};
 
 const MAX_BYTES: u64 = 64 << 20;
 const RASTER_SIDE: f32 = 2048.0;
@@ -73,6 +73,26 @@ fn fonts() -> Arc<fontdb::Database> {
     }))
 }
 
+fn allowed(width: u32, height: u32) -> bool {
+    width <= MAX_SIDE && height <= MAX_SIDE && u64::from(width) * u64::from(height) * 4 <= MAX_ALLOC
+}
+
+fn fits(data: &[u8]) -> bool {
+    ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok())
+        .is_some_and(|(width, height)| allowed(width, height))
+}
+
+fn embedded() -> usvg::ImageHrefDataResolverFn<'static> {
+    let default = usvg::ImageHrefResolver::default_data_resolver();
+    Box::new(move |mime, data, options| {
+        let image = default(mime, Arc::clone(&data), options)?;
+        (matches!(image, usvg::ImageKind::SVG(_)) || fits(&data)).then_some(image)
+    })
+}
+
 fn read(path: &Path) -> Result<Vec<u8>, Error> {
     let mut file = BufReader::new(File::open(path)?);
     let source: Box<dyn Read> = if file.fill_buf()?.starts_with(GZIP) {
@@ -102,6 +122,7 @@ pub(super) fn render(path: &Path, max_side: u32) -> Result<Picture, Error> {
         fontdb: fonts(),
         ..usvg::Options::default()
     };
+    options.image_href_resolver.resolve_data = embedded();
     options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     let tree =
         usvg::Tree::from_data(&data, &options).map_err(|err| Error::Unreadable(err.to_string()))?;
@@ -135,3 +156,6 @@ pub(super) fn render(path: &Path, max_side: u32) -> Result<Picture, Error> {
         height: size.height().ceil() as u32,
     })
 }
+
+#[cfg(test)]
+mod tests;
