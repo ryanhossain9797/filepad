@@ -3,9 +3,9 @@ set -euo pipefail
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-arch=x86_64
-if [[ $# -ne 0 || $(uname -s) != Linux || $(uname -m) != "$arch" ]]; then
-    echo "usage: $0 on an x86_64 Linux machine" >&2
+arch=$(uname -m)
+if [[ $# -ne 0 || $(uname -s) != Linux || ! $arch =~ ^(x86_64|aarch64)$ ]]; then
+    echo "usage: $0 on an x86_64 or aarch64 Linux machine" >&2
     exit 2
 fi
 cd "$root"
@@ -43,4 +43,4 @@ if [[ -n $dirty ]]; then
 fi
 cp -p "target/Filepad-$arch.AppImage" "target/Filepad-media-sources-$arch.tar.xz" "$dist/"
 printf '%s\n' "$commit" > "$dist/COMMIT"
-echo "Linux checks passed ($arch). Manual release assets for $commit: $dist"
+echo "Linux checks passed ($arch). Release assets for $commit: $dist"
