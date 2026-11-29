@@ -33,7 +33,7 @@ fn a_frame_comes_from_the_video_scaled_to_fit() {
 #[test]
 fn a_small_frame_is_kept_at_its_size() {
     let image = grab(&data("clip.mp4"), 4096).unwrap();
-    assert!(image.width() > 128 && image.width() < 4096);
+    assert_eq!(image.dimensions(), (240, 180));
 }
 
 #[test]
@@ -47,18 +47,14 @@ fn a_name_that_isnt_utf8_is_read() {
 }
 
 #[test]
-fn audio_has_no_picture() {
-    let err = grab(&data("tone.flac"), 128).unwrap_err();
-    assert!(matches!(err, Error::NoPicture), "{err:?}");
-}
-
-#[test]
-fn a_file_that_isnt_a_video_has_no_picture() {
+fn audio_and_files_that_arent_videos_have_no_picture() {
     let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("fake.mp4");
-    std::fs::write(&path, "not a video").unwrap();
-    let err = grab(&path, 128).unwrap_err();
-    assert!(matches!(err, Error::NoPicture), "{err:?}");
+    let fake = tmp.path().join("fake.mp4");
+    std::fs::write(&fake, "not a video").unwrap();
+    for (name, path) in [("audio", data("tone.flac")), ("not a video", fake)] {
+        let err = grab(&path, 128).unwrap_err();
+        assert!(matches!(err, Error::NoPicture), "{name}: {err:?}");
+    }
 }
 
 #[test]

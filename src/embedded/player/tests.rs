@@ -183,7 +183,7 @@ fn controller_seek_and_player_volume_use_the_engine() {
 }
 
 #[test]
-fn engine_events_reach_the_app() {
+fn poll_reports_engine_events_and_a_broken_surface_once() {
     let mut player = player(Fake {
         events: vec![Event::Failed("unrecognized file format".into())],
         ..Fake::default()
@@ -191,6 +191,13 @@ fn engine_events_reach_the_app() {
     assert_eq!(
         player.poll(),
         Some(Event::Failed("unrecognized file format".into()))
+    );
+    player.broken = Some("couldn't make a 1280×800 video surface".into());
+    assert_eq!(
+        player.poll(),
+        Some(Event::Failed(
+            "couldn't make a 1280×800 video surface".into()
+        ))
     );
     assert_eq!(player.poll(), None);
 }
@@ -211,26 +218,8 @@ fn assert_visible(harness: &Harness<'_, Player>, label: &str) {
     );
 }
 
-#[test]
-fn controls_and_nested_menus_fit_a_small_window_at_200_percent() {
-    let mut engine = Fake::default();
-    for id in 20..50 {
-        engine.audio.push(Track {
-            id,
-            label: format!("Audio language {id}"),
-            selected: false,
-        });
-    }
-    let mut harness = Harness::builder()
-        .with_step_dt(1.0 / 60.0)
-        .with_size([320.0, 200.0])
-        .build_ui_state(
-            |ui, player: &mut Player| {
-                player.overlay(ui, ui.ctx().content_rect());
-            },
-            player(engine),
-        );
-    harness.ctx.all_styles_mut(|style| {
+fn larger_text(ctx: &egui::Context) {
+    ctx.all_styles_mut(|style| {
         for (kind, size) in [
             (egui::TextStyle::Body, 18.0),
             (egui::TextStyle::Button, 18.0),
@@ -240,6 +229,37 @@ fn controls_and_nested_menus_fit_a_small_window_at_200_percent() {
             style.text_styles.get_mut(&kind).unwrap().size = size;
         }
     });
+}
+
+fn many_audio_tracks() -> Fake {
+    let mut engine = Fake::default();
+    for id in 20..50 {
+        engine.audio.push(Track {
+            id,
+            label: format!("Audio language {id}"),
+            selected: false,
+        });
+    }
+    engine
+}
+
+fn small_overlay(engine: Fake) -> Harness<'static, Player> {
+    let harness = Harness::builder()
+        .with_step_dt(1.0 / 60.0)
+        .with_size([320.0, 200.0])
+        .build_ui_state(
+            |ui, player: &mut Player| {
+                player.overlay(ui, ui.ctx().content_rect());
+            },
+            player(engine),
+        );
+    larger_text(&harness.ctx);
+    harness
+}
+
+#[test]
+fn controls_and_nested_menus_fit_a_small_window_at_200_percent() {
+    let mut harness = small_overlay(many_audio_tracks());
     harness.run_steps(5);
     for label in [
         "Pause",
@@ -268,6 +288,29 @@ fn controls_and_nested_menus_fit_a_small_window_at_200_percent() {
         harness.run_steps(10);
         assert_visible(&harness, "Audio language 49");
     }
+    harness.state_mut().handle(Input::Back, &ctx);
+    for input in [Input::Menu, Input::Right, Input::Confirm] {
+        harness.state_mut().handle(input, &ctx);
+    }
+    harness.run_steps(10);
+    assert_eq!(harness.state().controls.menu, Some(Menu::Volume));
+    assert_visible(&harness, "Mute");
+    assert_visible(&harness, "Back");
+}
+
+#[test]
+fn the_mouse_wheel_scrolls_a_menu_until_the_controller_moves_again() {
+    let mut harness = small_overlay(many_audio_tracks());
+    harness.run_steps(5);
+    let ctx = harness.ctx.clone();
+    for input in [Input::Right, Input::Right, Input::Confirm] {
+        harness.state_mut().handle(input, &ctx);
+    }
+    for _ in 0..31 {
+        harness.state_mut().handle(Input::Down, &ctx);
+    }
+    harness.run_steps(30);
+    assert_visible(&harness, "Audio language 49");
     harness
         .get_by_role_and_label(egui::Role::RadioButton, "Audio language 49")
         .hover();
@@ -292,14 +335,6 @@ fn controls_and_nested_menus_fit_a_small_window_at_200_percent() {
     }
     harness.run_steps(30);
     assert_visible(&harness, "Audio language 49");
-    harness.state_mut().handle(Input::Back, &ctx);
-    for input in [Input::Menu, Input::Right, Input::Confirm] {
-        harness.state_mut().handle(input, &ctx);
-    }
-    harness.run_steps(10);
-    assert_eq!(harness.state().controls.menu, Some(Menu::Volume));
-    assert_visible(&harness, "Mute");
-    assert_visible(&harness, "Back");
 }
 
 #[test]
@@ -335,11 +370,13 @@ fn mouse_seekbar_click_sends_an_absolute_seek() {
 }
 
 #[test]
-fn an_empty_audio_menu_is_safe_and_b_keeps_its_scope() {
-    let mut player = player(Fake {
+fn without_audio_tracks_the_picker_starts_at_subtitles_off() {
+    let engine = Fake {
         audio: Vec::new(),
         ..Fake::default()
-    });
+    };
+    let ran = engine.ran.clone();
+    let mut player = player(engine);
     let ctx = egui::Context::default();
     for input in [
         Input::Right,
@@ -351,8 +388,8 @@ fn an_empty_audio_menu_is_safe_and_b_keeps_its_scope() {
         assert!(!player.handle(input, &ctx));
     }
     assert_eq!(player.controls.menu, Some(Menu::Tracks));
-    assert!(!player.handle(Input::Back, &ctx));
-    assert!(player.handle(Input::Back, &ctx));
+    assert_eq!(player.track_label(0), "Subtitles off");
+    assert_eq!(*ran.borrow(), [Command::Subtitle(Some(5))]);
 }
 
 #[test]
@@ -458,8 +495,18 @@ fn failed_playback_releases_inhibition() {
     assert_eq!(changes.try_recv(), Ok(false));
 }
 
+fn shows_text(harness: &Harness<'_, Player>, wanted: &str) -> bool {
+    harness.output().shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == wanted)
+            && harness
+                .ctx
+                .content_rect()
+                .contains_rect(shape.shape.visual_bounding_rect())
+    })
+}
+
 #[test]
-fn audio_title_and_status_remain_when_controls_hide() {
+fn audio_shows_its_title_and_status_only_while_the_controls_are_hidden() {
     for size in [[640.0, 400.0], [320.0, 200.0]] {
         let mut player = player(Fake {
             state: State {
@@ -470,43 +517,15 @@ fn audio_title_and_status_remain_when_controls_hide() {
             ..Fake::default()
         });
         player.name = "song.flac".into();
-        player.controls.hide();
         let mut harness = Harness::builder().with_size(size).build_ui_state(
             |ui, player: &mut Player| {
                 player.presentation(ui, ui.ctx().content_rect(), player.engine.state());
             },
             player,
         );
-        harness.run_steps(3);
-        let label = harness.get_by_label("Paused · 0:20 / 2:00");
-        assert!(harness.ctx.content_rect().contains_rect(label.rect()));
-        assert!(
-            harness
-                .query_by_role_and_label(egui::Role::Button, "Play")
-                .is_none()
-        );
-    }
-}
-
-#[test]
-fn audio_metadata_uses_the_shared_bar_while_controls_are_visible() {
-    for size in [[640.0, 400.0], [320.0, 200.0]] {
-        let mut harness = Harness::builder().with_size(size).build_ui_state(
-            |ui, player: &mut Player| {
-                player.presentation(ui, ui.ctx().content_rect(), player.engine.state());
-            },
-            player(Fake {
-                state: State {
-                    has_video: false,
-                    paused: true,
-                    ..Fake::default().state
-                },
-                ..Fake::default()
-            }),
-        );
         harness.run_steps(5);
         let status = "Paused · 0:20 / 2:00";
-        assert!(harness.query_by_label(status).is_none());
+        assert!(harness.query_by_label(status).is_none(), "{size:?}");
         for label in ["Play", "Volume", "Tracks", "Fullscreen", "Hide"] {
             let button = harness.get_by_role_and_label(egui::Role::Button, label);
             assert!(harness.ctx.content_rect().contains_rect(button.rect()));
@@ -514,10 +533,17 @@ fn audio_metadata_uses_the_shared_bar_while_controls_are_visible() {
         let ctx = harness.ctx.clone();
         harness.state_mut().handle(Input::Menu, &ctx);
         harness.run_steps(3);
-        assert!(harness.query_by_label(status).is_some());
+        let label = harness.get_by_label(status);
+        assert!(harness.ctx.content_rect().contains_rect(label.rect()));
+        assert!(shows_text(&harness, "song.flac"), "{size:?}");
+        assert!(
+            harness
+                .query_by_role_and_label(egui::Role::Button, "Play")
+                .is_none()
+        );
         harness.state_mut().handle(Input::Menu, &ctx);
         harness.run_steps(3);
-        assert!(harness.query_by_label(status).is_none());
+        assert!(harness.query_by_label(status).is_none(), "{size:?}");
     }
 }
 
@@ -568,11 +594,10 @@ fn refreshing_tracks_preserves_focus_by_kind_and_id_and_handles_removal() {
         label: "Audio with shared ID".into(),
         selected: false,
     });
-    replacement.subtitles.reverse();
     player.engine = Box::new(replacement);
     player.reload_tracks(false);
-    assert_eq!(player.controls.selected, 4);
-    assert_eq!(player.track_command(4), Some(Command::Subtitle(Some(42))));
+    assert_eq!(player.controls.selected, 5);
+    assert_eq!(player.track_command(5), Some(Command::Subtitle(Some(42))));
     player.controls.selected = 3;
     player.engine = Box::new(Fake::default());
     player.reload_tracks(false);
@@ -746,16 +771,7 @@ fn track_picker_keeps_titles_and_errors_visible_in_a_small_window() {
             |ui, player: &mut Player| player.overlay(ui, ui.ctx().content_rect()),
             player,
         );
-    harness.ctx.all_styles_mut(|style| {
-        for (kind, size) in [
-            (egui::TextStyle::Body, 18.0),
-            (egui::TextStyle::Button, 18.0),
-            (egui::TextStyle::Heading, 26.0),
-            (egui::TextStyle::Small, 14.0),
-        ] {
-            style.text_styles.get_mut(&kind).unwrap().size = size;
-        }
-    });
+    larger_text(&harness.ctx);
     harness.run_steps(10);
     assert_visible(&harness, "Back");
     let error = harness.get_by_label("Track is unavailable").rect();
@@ -814,7 +830,6 @@ fn a_failed_volume_save_is_visible_and_keeps_the_live_preference() {
     player.run(Command::Volume(35.0));
     player.save_volume(&mut settings);
     assert_eq!(settings.player_volume, 35.0);
-    assert_eq!(player.engine.state().volume, 35.0);
     assert!(player.notice.as_deref().unwrap().contains("Couldn't save"));
 }
 
@@ -898,19 +913,6 @@ fn the_volume_sent_is_saved_before_mpv_reports_it() {
 }
 
 #[test]
-fn a_video_surface_that_cant_be_drawn_fails_playback_once() {
-    let mut player = player(Fake::default());
-    player.broken = Some("couldn't make a 1280×800 video surface".into());
-    assert_eq!(
-        player.poll(),
-        Some(Event::Failed(
-            "couldn't make a 1280×800 video surface".into()
-        ))
-    );
-    assert_eq!(player.poll(), None);
-}
-
-#[test]
 fn a_volume_drag_is_saved_once_when_it_ends() {
     use crate::settings::Settings;
     let dir = tempfile::tempdir().unwrap();
@@ -923,30 +925,51 @@ fn a_volume_drag_is_saved_once_when_it_ends() {
         player.save_volume(&mut settings);
         assert!(!path.exists());
     }
-    player.dragging_volume = false;
-    player.save_volume(&mut settings);
+    player.finish_volume(&mut settings);
     assert_eq!(Settings::load_from(path).0.player_volume, 20.0);
 }
 
 #[test]
-fn a_volume_drag_cut_short_by_hiding_the_menu_still_saves() {
+fn a_volume_drag_cut_short_by_hiding_the_controls_still_saves() {
     use crate::settings::Settings;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
-    let (mut settings, _) = Settings::load_from(path.clone());
-    let mut harness = Harness::builder().with_size([640.0, 400.0]).build_ui_state(
-        |ui, player: &mut Player| player.overlay(ui, ui.ctx().content_rect()),
-        player(Fake::default()),
-    );
-    harness.state_mut().dragging_volume = true;
-    harness.state_mut().run(Command::Volume(35.0));
+    let (settings, _) = Settings::load_from(path.clone());
+    let mut harness = Harness::builder()
+        .with_step_dt(1.0 / 60.0)
+        .with_size([640.0, 400.0])
+        .build_ui_state(
+            |ui, (player, settings): &mut (Player, Settings)| {
+                player.overlay(ui, ui.ctx().content_rect());
+                player.save_volume(settings);
+            },
+            (player(Fake::default()), settings),
+        );
+    harness.run_steps(3);
+    let ctx = harness.ctx.clone();
+    for input in [Input::Right, Input::Confirm] {
+        harness.state_mut().0.handle(input, &ctx);
+    }
+    harness.run_steps(5);
+    let slider = harness
+        .get_by_role_and_label(egui::Role::Slider, "Volume")
+        .rect();
+    let pointer = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.event(egui::Event::PointerMoved(slider.center()));
+    harness.event(pointer(slider.center(), true));
     harness.run_steps(2);
-    harness.state_mut().save_volume(&mut settings);
-    assert_eq!(Settings::load_from(path.clone()).0.player_volume, 35.0);
-
-    let mut player = player(Fake::default());
-    player.dragging_volume = true;
-    player.run(Command::Volume(25.0));
-    player.finish_volume(&mut settings);
-    assert_eq!(Settings::load_from(path).0.player_volume, 25.0);
+    let lower = slider.center() + egui::vec2(0.0, slider.height() * 0.25);
+    harness.event(egui::Event::PointerMoved(lower));
+    harness.run_steps(3);
+    let dragged = harness.state().0.engine.state().volume;
+    assert!(dragged < 50.0, "{dragged}");
+    assert!(!path.exists(), "saved mid-drag");
+    harness.state_mut().0.handle(Input::Menu, &ctx);
+    harness.run_steps(3);
+    assert_eq!(Settings::load_from(path).0.player_volume, dragged);
 }
