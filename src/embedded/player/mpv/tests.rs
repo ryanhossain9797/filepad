@@ -144,6 +144,25 @@ fn the_tracks_fixture_lists_its_audio_and_subtitles() {
 }
 
 #[test]
+fn picking_tracks_and_turning_subtitles_off_reach_mpv() {
+    use super::run_command;
+    use crate::embedded::player::engine::Command;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/tracks.mkv");
+    let mut core = headless();
+    load_file(&core, &path).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !matches!(core.wait_event(0.05), Some(rsmpv::Event::FileLoaded)) {
+        assert!(Instant::now() < deadline, "the tracks fixture never loaded");
+    }
+    run_command(&core, Command::Audio(2)).unwrap();
+    assert_eq!(core.get_property::<i64>("aid").unwrap(), 2);
+    run_command(&core, Command::Subtitle(Some(2))).unwrap();
+    assert_eq!(core.get_property::<i64>("sid").unwrap(), 2);
+    run_command(&core, Command::Subtitle(None)).unwrap();
+    assert_eq!(core.get_property::<String>("sid").unwrap(), "no");
+}
+
+#[test]
 fn the_saved_volume_is_set_before_loading_and_kept_in_range() {
     for (saved, want) in [(0.0, 0.0), (37.5, 37.5), (150.0, 100.0), (-20.0, 0.0)] {
         let core = headless_at_volume(saved);

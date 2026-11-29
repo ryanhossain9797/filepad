@@ -94,7 +94,7 @@ fn cd_waits_while_a_program_is_running() {
     let tmp = tempfile::tempdir().unwrap();
     let mut terminal = started_in(tmp.path());
     let pid = pid(&terminal);
-    type_keys(&mut terminal, "sleep 1\r");
+    type_keys(&mut terminal, "sleep 3\r");
     eventually("sleep to start", || !at_prompt(pid));
     let other = tempfile::tempdir().unwrap();
     assert!(!terminal.cd(other.path()));
