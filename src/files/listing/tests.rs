@@ -33,11 +33,14 @@ fn a_folder_is_listed_in_the_background_with_its_resolved_path() {
 }
 
 #[test]
-fn an_unreadable_folder_reports_its_error() {
+fn a_missing_folder_reports_that_it_isnt_there() {
     let tmp = tempfile::tempdir().unwrap();
     let lister = Lister::spawn(egui::Context::default());
     lister.request(1, tmp.path().join("missing"));
-    assert!(wait(&lister).result.is_err());
+    let listed = wait(&lister);
+    assert_eq!(listed.id, 1);
+    let err = listed.result.err().unwrap();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound, "{err}");
 }
 
 #[test]

@@ -6,6 +6,10 @@ use super::task::guarded;
 use super::{Error, Event, Operation, State, Task};
 use crate::files::ops::Conflict;
 
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap()
+}
+
 struct Ran {
     result: Result<String, Error>,
     states: Vec<State>,
@@ -128,26 +132,44 @@ fn a_copy_with_rename_picks_a_free_name_and_says_so() {
 }
 
 #[test]
-fn a_partly_failed_extract_reads_as_before() {
-    let failed = |name: &str| Error::Extract {
-        name: name.to_owned(),
-        source: crate::files::archive::Error::Unreadable("Zip", "bad header".to_owned()),
-    };
-    let some = |more| Error::SomeExtracted {
-        done: 2,
-        total: 4,
-        first: Box::new(failed("b.zip")),
-        more,
-    };
-    assert_eq!(
-        some(0).to_string(),
-        "Extracted 2 of 4. Couldn't extract b.zip: not a readable Zip archive (bad header)"
+fn a_partly_failed_extract_says_how_many_worked_and_why_the_first_failed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let good = tmp.path().join("good.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&good).unwrap());
+    zip.start_file("a.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    std::io::Write::write_all(&mut zip, b"alpha").unwrap();
+    zip.finish().unwrap();
+    let bad = ["bad.zip", "worse.zip"].map(|name| {
+        fs::write(tmp.path().join(name), "not a zip at all").unwrap();
+        tmp.path().join(name)
+    });
+    let ran = run(
+        Operation::Extract {
+            archives: vec![bad[0].clone(), good, bad[1].clone()],
+            into: tmp.path().to_path_buf(),
+            conflict: Conflict::Fail,
+        },
+        vec![],
     );
+    let err = ran.result.unwrap_err().to_string();
     assert!(
-        some(1)
-            .to_string()
-            .ends_with("(bad header) (+1 more failed)")
+        err.starts_with("Extracted 1 of 3. Couldn't extract bad.zip: "),
+        "{err}"
     );
+    assert!(err.ends_with(" (+1 more failed)"), "{err}");
+    assert!(
+        matches!(&ran.states[0], State::Failed(_)),
+        "{:?}",
+        ran.states
+    );
+    assert_eq!(ran.states[1], State::As("good".to_owned()));
+    assert!(
+        matches!(&ran.states[2], State::Failed(_)),
+        "{:?}",
+        ran.states
+    );
+    assert_eq!(read(&tmp.path().join("good/a.txt")), "alpha");
 }
 
 #[test]
@@ -163,16 +185,76 @@ fn an_operation_that_panics_finishes_with_an_error() {
     assert_eq!(guarded("x", || Ok("done".to_owned())).unwrap(), "done");
 }
 
+struct CancelAfterFirstChunk {
+    cancelled: bool,
+    log: Vec<String>,
+}
+
+impl super::Report for CancelAfterFirstChunk {
+    fn bytes(&mut self, done: u64, _: u64) -> std::io::Result<()> {
+        if done == 0 {
+            return Ok(());
+        }
+        self.log.push(format!("{done} bytes"));
+        self.cancelled = true;
+        Err(std::io::Error::other(crate::files::ops::Cancelled))
+    }
+
+    fn item(&mut self, index: usize, state: State) {
+        self.log.push(format!("{index} {state:?}"));
+    }
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.cancelled
+    }
+}
+
 #[test]
 fn cancel_stops_a_copy_and_removes_what_it_partly_wrote() {
     let tmp = tempfile::tempdir().unwrap();
-    let from = tmp.path().join("big.bin");
-    fs::write(&from, vec![7u8; 64 << 20]).unwrap();
-    let operation = Operation::Copy {
-        pairs: vec![(from, tmp.path().join("one.bin"))],
-        conflict: Conflict::Fail,
+    let from = tmp.path().join("photos");
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("a.jpg"), "alpha").unwrap();
+    fs::write(from.join("b.jpg"), "beta").unwrap();
+    let to = tmp.path().join("copy");
+    let mut report = CancelAfterFirstChunk {
+        cancelled: false,
+        log: Vec::new(),
     };
-    let task = Task::start(operation, egui::Context::default());
+    let result = Operation::Copy {
+        pairs: vec![(from.clone(), to.clone())],
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    let Err(Error::Copy { source, .. }) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(source.to_string(), "cancelled");
+    let [working, bytes, failed] = report.log.as_slice() else {
+        panic!("{:?}", report.log);
+    };
+    assert_eq!(working, "0 Working");
+    assert!(bytes.ends_with(" bytes") && failed.starts_with("0 Failed"));
+    assert!(!to.exists(), "the partial copy was left behind");
+    assert_eq!(read(&from.join("a.jpg")), "alpha");
+}
+
+#[test]
+fn a_cancelled_task_finishes_as_cancelled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("a.txt");
+    fs::write(&from, "alpha").unwrap();
+    let task = Task::start(
+        Operation::Copy {
+            pairs: vec![(from, tmp.path().join("b.txt"))],
+            conflict: Conflict::Fail,
+        },
+        egui::Context::default(),
+    );
     task.cancel();
     let deadline = Instant::now() + Duration::from_secs(10);
     let result = loop {
@@ -189,8 +271,7 @@ fn cancel_stops_a_copy_and_removes_what_it_partly_wrote() {
     let Err(err @ Error::Cancelled(_)) = result else {
         panic!("{result:?}");
     };
-    assert_eq!(err.to_string(), "Cancelled copying big.bin");
-    assert!(!tmp.path().join("one.bin").exists());
+    assert_eq!(err.to_string(), "Cancelled copying a.txt");
 }
 
 fn locked_zip(path: &Path, password: &str) {
@@ -350,20 +431,4 @@ fn every_part_of_a_rar_set_ticked_together_extracts_once() {
         [State::As("multivol".to_owned()), skipped.clone(), skipped]
     );
     assert!(tmp.path().join("multivol").is_dir());
-}
-
-#[test]
-fn a_later_rar_part_alone_says_to_extract_the_first() {
-    let tmp = tempfile::tempdir().unwrap();
-    let parts = rar_parts(tmp.path());
-    let ran = run(
-        Operation::Extract {
-            archives: vec![parts[1].clone()],
-            into: tmp.path().to_path_buf(),
-            conflict: Conflict::Fail,
-        },
-        vec![],
-    );
-    let err = ran.result.unwrap_err().to_string();
-    assert!(err.contains("extract its first part instead"), "{err}");
 }

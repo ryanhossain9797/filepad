@@ -30,19 +30,39 @@ fn no_progress() -> impl FnMut(u64) -> io::Result<()> {
 }
 
 #[test]
-fn names_that_point_elsewhere_are_refused() {
-    for bad in ["", "  ", "a/b", ".", "..", "nul\0"] {
-        assert!(check_name(bad).is_err(), "{bad:?}");
+fn names_that_point_elsewhere_are_refused_and_say_why() {
+    for (name, want) in [
+        ("", Some("The name can't be empty")),
+        ("  ", Some("The name can't be empty")),
+        ("a/b", Some("The name can't contain /")),
+        ("nul\0", Some("The name can't contain \\u{0}")),
+        (".", Some("\".\" isn't allowed as a name")),
+        ("..", Some("\"..\" isn't allowed as a name")),
+        ("a", None),
+        (".hidden", None),
+        ("with space", None),
+        ("ünïcode", None),
+    ] {
+        let got = check_name(name).err().map(|e| e.to_string());
+        assert_eq!(got.as_deref(), want, "{name:?}");
     }
-    for good in ["a", ".hidden", "with space", "ünïcode"] {
-        assert!(check_name(good).is_ok(), "{good:?}");
-    }
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("taken"), "");
+    let taken = available(dir.path(), "taken").unwrap_err();
+    assert!(matches!(&taken, NameError::Taken(name) if name == "taken"));
+    assert_eq!(taken.to_string(), "Something called taken is already here");
+    assert!(available(dir.path(), "a/b").is_err());
+    assert_eq!(
+        available(dir.path(), "free").unwrap(),
+        dir.path().join("free")
+    );
 }
 
 #[test]
-fn create_never_replaces_anything() {
+fn create_takes_the_next_free_name_and_never_replaces_anything() {
     let tmp = tempfile::tempdir().unwrap();
     let file = create(tmp.path(), "new.txt", false).unwrap();
+    assert_eq!(file, tmp.path().join("new.txt"));
     write(&file, "kept");
     assert_eq!(
         create(tmp.path(), "new.txt", false).unwrap(),
@@ -53,11 +73,12 @@ fn create_never_replaces_anything() {
         tmp.path().join("new (3).txt")
     );
     assert_eq!(read(&file), "kept");
-    assert!(create(tmp.path(), "folder", true).unwrap().is_dir());
-    assert!(available(tmp.path(), "new.txt").is_err());
+    let first = create(tmp.path(), "New folder", true).unwrap();
+    assert_eq!(first, tmp.path().join("New folder"));
+    assert!(first.is_dir());
     assert_eq!(
-        available(tmp.path(), "free").unwrap(),
-        tmp.path().join("free")
+        create(tmp.path(), "New folder", true).unwrap(),
+        tmp.path().join("New folder (2)")
     );
 }
 
@@ -166,26 +187,18 @@ fn overwrite_replaces_a_symlink_instead_of_writing_through_it() {
 fn a_file_and_a_folder_never_replace_each_other() {
     let tmp = tempfile::tempdir().unwrap();
     let folder = tree(tmp.path());
-    write(&tmp.path().join("file"), "file");
-    assert!(copy(&folder, &tmp.path().join("file"), true, &mut no_progress()).is_err());
-    assert!(copy(&tmp.path().join("file"), &folder, true, &mut no_progress()).is_err());
-    assert_eq!(read(&tmp.path().join("file")), "file");
-    assert!(folder.join("a.txt").exists());
-}
-
-#[test]
-fn a_failed_copy_removes_its_partial_result() {
-    let tmp = tempfile::tempdir().unwrap();
-    let from = tree(tmp.path());
-    let locked = from.join("sub/b.txt");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    if fs::read(&locked).is_ok() {
-        return;
+    let file = tmp.path().join("file");
+    write(&file, "file");
+    for (from, to, why) in [
+        (&folder, &file, "can't replace a file with a folder"),
+        (&file, &folder, "can't replace a folder with a file"),
+    ] {
+        let err = copy(from, to, true, &mut no_progress()).unwrap_err();
+        let clash = err.get_ref().and_then(|e| e.downcast_ref::<Clash>());
+        assert_eq!(clash.map(ToString::to_string).as_deref(), Some(why));
     }
-    let to = tmp.path().join("copy");
-    assert!(copy(&from, &to, false, &mut no_progress()).is_err());
-    assert!(!to.exists());
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(read(&file), "file");
+    assert!(folder.join("a.txt").exists());
 }
 
 #[test]
@@ -256,19 +269,6 @@ fn free_names_work_for_names_that_arent_utf8() {
 }
 
 #[test]
-fn create_takes_the_next_free_name_instead_of_failing() {
-    let tmp = tempfile::tempdir().unwrap();
-    let first = create(tmp.path(), "New folder", true).unwrap();
-    let second = create(tmp.path(), "New folder", true).unwrap();
-    assert_eq!(first, tmp.path().join("New folder"));
-    assert_eq!(second, tmp.path().join("New folder (2)"));
-    let file = create(tmp.path(), "a.txt", false).unwrap();
-    let again = create(tmp.path(), "a.txt", false).unwrap();
-    assert_eq!(file, tmp.path().join("a.txt"));
-    assert_eq!(again, tmp.path().join("a (2).txt"));
-}
-
-#[test]
 fn replacing_via_a_part_swaps_the_new_file_in() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("notes.txt");
@@ -307,42 +307,6 @@ fn a_stale_part_from_a_crash_doesnt_block_the_next_replace() {
     })
     .unwrap();
     assert_eq!(fs::read_to_string(&target).unwrap(), "");
-}
-
-#[test]
-fn name_errors_read_as_before() {
-    assert_eq!(
-        check_name("").unwrap_err().to_string(),
-        "The name can't be empty"
-    );
-    assert_eq!(
-        check_name("a/b").unwrap_err().to_string(),
-        "The name can't contain /"
-    );
-    assert_eq!(
-        check_name("..").unwrap_err().to_string(),
-        "\"..\" isn't allowed as a name"
-    );
-    let dir = tempfile::tempdir().unwrap();
-    write(&dir.path().join("taken"), "");
-    let taken = available(dir.path(), "taken").unwrap_err();
-    assert!(matches!(&taken, NameError::Taken(name) if name == "taken"));
-    assert_eq!(taken.to_string(), "Something called taken is already here");
-}
-
-#[test]
-fn a_file_over_a_folder_is_a_typed_clash() {
-    let dir = tempfile::tempdir().unwrap();
-    let from = dir.path().join("from");
-    fs::create_dir(&from).unwrap();
-    let to = dir.path().join("to");
-    write(&to, "");
-    let err = copy(&from, &to, true, &mut |_| Ok(())).unwrap_err();
-    assert!(matches!(
-        err.get_ref().and_then(|e| e.downcast_ref::<Clash>()),
-        Some(Clash::FileWithFolder)
-    ));
-    assert_eq!(err.to_string(), "can't replace a file with a folder");
 }
 
 #[test]
