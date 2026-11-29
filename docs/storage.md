@@ -1,6 +1,6 @@
 # Removable storage
 
-Filepad talks to UDisks2, the system service that manages disks, directly over the system D-Bus with `zbus` (pure Rust). Nothing is bundled for it and no helper process runs. Before 0.1.42 it used GIO's volume monitor through a bundled, patched GVfs helper on an app-private session bus (#96).
+Filepad talks to UDisks2, the system service that manages disks, directly over the system D-Bus with `zbus` (pure Rust). Nothing is bundled for it and no helper process runs. Before 0.1.42 it used GIO's volume monitor through a bundled, patched GVfs helper on an app-private session bus.
 
 ## Discovery
 
