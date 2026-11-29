@@ -32,7 +32,7 @@ fn a_thumbnail_is_cached_with_its_uri_and_time_and_redone_when_the_file_changes(
     let (cache, path) = (tmp.path().join("thumbnails"), tmp.path().join("photo.png"));
     picture(&path, [250, 0, 0]);
     let made = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let first = load_or_make(&path, made, Some(&cache)).unwrap();
+    let first = load_or_make(&path, made, Some(&cache), Source::Picture).unwrap();
     assert_eq!(first.dimensions(), (128, 64));
     let file = file_for(&cache, &uri(&path));
     let reader = png::Decoder::new(BufReader::new(File::open(&file).unwrap()))
@@ -48,10 +48,10 @@ fn a_thumbnail_is_cached_with_its_uri_and_time_and_redone_when_the_file_changes(
     assert_eq!(value("Thumb::MTime").as_deref(), Some("1700000000"));
 
     picture(&path, [0, 0, 250]);
-    let cached = load_or_make(&path, made, Some(&cache)).unwrap();
+    let cached = load_or_make(&path, made, Some(&cache), Source::Picture).unwrap();
     assert_eq!(cached.get_pixel(10, 10).0[..3], [250, 0, 0]);
     let later = made + Duration::from_secs(5);
-    let redone = load_or_make(&path, later, Some(&cache)).unwrap();
+    let redone = load_or_make(&path, later, Some(&cache), Source::Picture).unwrap();
     assert_eq!(redone.get_pixel(10, 10).0[..3], [0, 0, 250]);
 }
 
@@ -62,11 +62,11 @@ fn images_inside_the_cache_and_unreadable_files_get_no_thumbnail_file() {
     fs::create_dir_all(cache.join("normal")).unwrap();
     let inside = cache.join("normal/other.png");
     picture(&inside, [1, 2, 3]);
-    load_or_make(&inside, UNIX_EPOCH, Some(&cache)).unwrap();
+    load_or_make(&inside, UNIX_EPOCH, Some(&cache), Source::Picture).unwrap();
     assert!(!file_for(&cache, &uri(&inside)).exists());
 
     let broken = tmp.path().join("broken.png");
     fs::write(&broken, "nope").unwrap();
-    assert!(load_or_make(&broken, UNIX_EPOCH, Some(&cache)).is_err());
+    assert!(load_or_make(&broken, UNIX_EPOCH, Some(&cache), Source::Picture).is_err());
     assert!(!file_for(&cache, &uri(&broken)).exists());
 }

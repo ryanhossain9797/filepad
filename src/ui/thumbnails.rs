@@ -9,9 +9,9 @@ use crate::files::entries::{Entry, Kind};
 use crate::files::file_type::FileType;
 use crate::files::picture;
 use crate::files::render::Renderer;
-use crate::files::thumbnail;
+use crate::files::thumbnail::{self, Source};
 
-type Key = (PathBuf, SystemTime);
+type Key = (PathBuf, SystemTime, Source);
 
 pub struct Thumbnails {
     ctx: egui::Context,
@@ -24,11 +24,16 @@ pub struct Thumbnails {
 
 impl Thumbnails {
     pub fn new(ctx: &egui::Context, cache: Option<PathBuf>) -> Self {
-        let renderer = Renderer::spawn("thumbnails", ctx.clone(), move |(path, modified): &Key| {
-            let image = thumbnail::load_or_make(path, *modified, cache.as_deref()).ok()?;
-            let size = [image.width() as usize, image.height() as usize];
-            Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
-        });
+        let renderer = Renderer::spawn(
+            "thumbnails",
+            ctx.clone(),
+            move |(path, modified, source): &Key| {
+                let image =
+                    thumbnail::load_or_make(path, *modified, cache.as_deref(), *source).ok()?;
+                let size = [image.width() as usize, image.height() as usize];
+                Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
+            },
+        );
         Self {
             ctx: ctx.clone(),
             renderer,
@@ -58,13 +63,12 @@ impl Thumbnails {
     }
 
     pub fn get(&self, entry: &Entry) -> Option<TextureHandle> {
-        if entry.kind != Kind::File
-            || entry.file_type != FileType::Image
-            || !picture::viewable(&entry.path)
-        {
-            return None;
-        }
-        let key = (entry.path.clone(), entry.modified?);
+        let source = match (entry.kind, entry.file_type) {
+            (Kind::File, FileType::Image) if picture::viewable(&entry.path) => Source::Picture,
+            (Kind::File, FileType::Video) => Source::Video,
+            _ => return None,
+        };
+        let key = (entry.path.clone(), entry.modified?, source);
         if let Some(texture) = self.ready.get(&key) {
             return texture.clone();
         }

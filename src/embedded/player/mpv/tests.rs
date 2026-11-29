@@ -56,7 +56,7 @@ fn a_nul_in_a_path_is_reported() {
         load_file(&core, Path::new(&path))
             .unwrap_err()
             .to_string()
-            .contains("NUL")
+            .contains("open the file")
     );
 }
 

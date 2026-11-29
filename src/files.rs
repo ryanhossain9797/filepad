@@ -1,6 +1,7 @@
 pub mod archive;
 pub mod entries;
 pub mod file_type;
+pub mod frame;
 pub mod listing;
 pub mod operation;
 pub mod ops;
