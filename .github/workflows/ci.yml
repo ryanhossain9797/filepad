@@ -33,8 +33,6 @@ jobs:
           path: |
             target/mpv-downloads
             target/appimage/cargo-home
-            target/appimage/target
-            target/checks
           key: check-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: check-${{ matrix.arch }}-
       - run: scripts/check-linux.sh
