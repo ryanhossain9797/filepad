@@ -1,8 +1,8 @@
 # Local checks and manual releases
 
-GitHub Actions is disabled for this repository, and no workflow files are kept
-under `.github/workflows`. Pushes, pull requests and tags do not run hosted checks
-or publish releases. Checks and releases are manual until this policy changes.
+Checks and releases run locally. There are no workflow files under
+`.github/workflows`, so pushes, pull requests and tags don't run hosted checks
+or publish releases.
 
 ## Linux checks
 
@@ -43,9 +43,7 @@ The command stops on any failure and runs the former Linux CI steps:
    `target/dist/<version>/<arch>/`. With uncommitted changes the checks still
    run, but no release assets are written.
 
-Only x86_64 Linux is checked and released for now. ARM checks and new ARM release
-packages are paused. The lower-level AppImage build scripts retain ARM support
-for later use. Failed UI screenshots and logs remain in `target/e2e-failures/`.
+Failed UI screenshots and logs remain in `target/e2e-failures/`.
 
 The native runtime and its source archive remain the same as the AppImage build
 documented in [media runtime](media-runtime.md). The test executables find that
@@ -82,9 +80,8 @@ checks container, on the host or by the shipped AppImage.
      "target/dist/$version/x86_64/Filepad-media-sources-x86_64.tar.xz"
    ```
 
-   State that this release provides x86_64 Linux packages only. Do not attach an
-   ARM package from an older release. Add the licence note, which is what tells
-   people downloading the AppImage where its sources are:
+   Add the licence note, which is what tells people downloading the AppImage
+   where its sources are:
 
    ```text
    Filepad is licensed GPL-3.0-or-later. Its source is this release's tag

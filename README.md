@@ -21,9 +21,11 @@ A file browser you drive with a game controller, made for the Steam Deck's Gamin
 - **Steam Input aware:** it follows Steam's controller ignore lists, so presses don't double up.
 - **One self-contained AppImage** per architecture (x86_64 and aarch64), with nothing else to install.
 
-| Item menu | Text editor | Terminal |
-|---|---|---|
-| ![Item menu](docs/screenshots/menu.png) | ![Text editor](docs/screenshots/editor.png) | ![Terminal](docs/screenshots/terminal.png) |
+| Item menu | Image viewer |
+|---|---|
+| ![Item menu](docs/screenshots/menu.png) | ![Image viewer](docs/screenshots/viewer.png) |
+| **Text editor** | **Terminal** |
+| ![Text editor](docs/screenshots/editor.png) | ![Terminal](docs/screenshots/terminal.png) |
 
 ## Controls
 
@@ -62,10 +64,9 @@ scripts/build-appimage.sh aarch64
 
 The Rust toolchain is pinned in `rust-toolchain.toml`. The UI and file operations are Rust; video uses the `rsmpv` wrapper and bundled LGPL media libraries. Build those first with `scripts/build-mpv.sh` on a matching x86_64 or aarch64 machine, or install your distribution’s `libmpv-dev` for development. GL, Wayland, X11 and fontconfig are loaded at runtime. See [the media runtime](docs/media-runtime.md) for source versions, packaging and validation.
 
-GitHub CI/CD is disabled for now. Run `scripts/check-linux.sh` for the full local
-x86_64 Linux checks and release packages; ARM checks and new ARM releases are paused.
+Run `scripts/check-linux.sh` for the full Linux checks and release packages.
 See [local checks and manual releases](docs/ci.md)
-for prerequisites, architecture coverage and publishing instructions.
+for prerequisites and publishing instructions.
 
 ## License
 
