@@ -1,5 +1,6 @@
 ARG TOOLCHAIN
 FROM rust:${TOOLCHAIN}-bookworm
+COPY debian-sources.lock /etc/filepad/debian-sources.lock
 RUN sed -i 's/Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
