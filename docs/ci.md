@@ -2,7 +2,7 @@
 
 GitHub Actions runs `scripts/check-linux.sh` on x86_64 and aarch64 runners for
 every pull request and every push to `main` (`.github/workflows/ci.yml`), and
-builds and attaches both architectures' AppImages to a draft release for every
+builds and publishes a release with both architectures' AppImages for every
 version tag (`.github/workflows/release.yml`). The same script runs locally.
 
 ## Linux checks
@@ -67,13 +67,13 @@ checks container, on the host or by the shipped AppImage.
 
 4. The Release workflow checks that the tag matches the version, runs
    `scripts/check-linux.sh` on both architectures from the tagged commit, and
-   creates a draft release with `Filepad-<arch>.AppImage` and
+   publishes a release with `Filepad-<arch>.AppImage` and
    `Filepad-media-sources-<arch>.tar.xz` for each, the licence note (which tells
    people downloading an AppImage where its sources are) and generated notes.
-5. Add the highlights to the draft's notes, then publish it:
+5. Add the highlights to the release notes:
 
    ```sh
-   gh release edit "v$version" --draft=false --latest
+   gh release edit "v$version" --notes-file notes.md
    ```
 
 Every AppImage must be accompanied by its matching native source archive. The
