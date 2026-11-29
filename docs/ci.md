@@ -1,12 +1,13 @@
-# Local checks and manual releases
+# Checks and releases
 
-Checks and releases run locally. There are no workflow files under
-`.github/workflows`, so pushes, pull requests and tags don't run hosted checks
-or publish releases.
+GitHub Actions runs `scripts/check-linux.sh` on x86_64 and aarch64 runners for
+every pull request and every push to `main` (`.github/workflows/ci.yml`), and
+builds and attaches both architectures' AppImages to a draft release for every
+version tag (`.github/workflows/release.yml`). The same script runs locally.
 
 ## Linux checks
 
-From an x86_64 Linux checkout, run:
+From an x86_64 or aarch64 Linux checkout, run:
 
 ```sh
 scripts/check-linux.sh
@@ -22,7 +23,7 @@ Local Docker builds omit default provenance attestations so cached base-image
 identities stay stable between runs. The check container adds a passwd entry for
 the host user ID so terminal and D-Bus tests can run as that unprivileged user.
 
-The command stops on any failure and runs the former Linux CI steps:
+The command stops on any failure and runs, for the machine's architecture:
 
 1. Formatting and comment checks.
 2. Dependency security, license, source and version checks with `deny.toml`.
@@ -50,53 +51,31 @@ documented in [media runtime](media-runtime.md). The test executables find that
 runtime through the RUNPATH `build.rs` sets; no library path is set in the
 checks container, on the host or by the shipped AppImage.
 
-## Manual release
+## Release
 
 1. Bump the package version in `Cargo.toml` and its own entry in `Cargo.lock`,
-   merge the change into `main`, and check out that exact clean commit on the
-   x86_64 Linux build machine.
-2. Run `scripts/check-linux.sh`. Use the two files in
-   `target/dist/<version>/x86_64/`, and check that its `COMMIT` matches
-   `git rev-parse HEAD`. Do not reuse
-   packages from an older commit or from a failed check run.
-3. Complete the applicable [hardware release checklist](release-checklist.md)
-   with those packages and record any checks that remain unverified.
-4. Create and push an annotated version tag. This does not trigger a build or
-   release:
+   and merge the change into `main`.
+2. Complete the applicable [hardware release checklist](release-checklist.md)
+   and record any checks that remain unverified.
+3. Tag that commit and push the tag:
 
    ```sh
    version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-   [[ $(cat "target/dist/$version/x86_64/COMMIT") == $(git rev-parse HEAD) ]] || { echo "assets are from another commit"; exit 1; }
    git tag -a "v$version" -m "Filepad v$version"
-   git push --atomic origin main "v$version"
+   git push origin "v$version"
    ```
 
-5. With GitHub CLI authenticated, create a draft with the checked files:
-
-   ```sh
-   gh release create "v$version" --verify-tag --draft \
-     --title "Filepad v$version" --generate-notes \
-     "target/dist/$version/x86_64/Filepad-x86_64.AppImage" \
-     "target/dist/$version/x86_64/Filepad-media-sources-x86_64.tar.xz"
-   ```
-
-   Add the licence note, which is what tells people downloading the AppImage
-   where its sources are:
-
-   ```text
-   Filepad is licensed GPL-3.0-or-later. Its source is this release's tag
-   (GitHub's "Source code" archives, with Cargo.lock pinning every Rust crate).
-   The AppImage bundles LGPL-2.1-or-later builds of mpv, FFmpeg and libplacebo
-   with their Debian dependencies; their exact sources and build instructions
-   are in Filepad-media-sources-x86_64.tar.xz, and their notices are inside the
-   AppImage in usr/share/doc/filepad-media/.
-   ```
-
-6. Review the draft's notes and asset names, then publish it:
+4. The Release workflow checks that the tag matches the version, runs
+   `scripts/check-linux.sh` on both architectures from the tagged commit, and
+   creates a draft release with `Filepad-<arch>.AppImage` and
+   `Filepad-media-sources-<arch>.tar.xz` for each, the licence note (which tells
+   people downloading an AppImage where its sources are) and generated notes.
+5. Add the highlights to the draft's notes, then publish it:
 
    ```sh
    gh release edit "v$version" --draft=false --latest
    ```
 
-Every AppImage must be accompanied by its matching native source archive.
-No local check command creates a tag, pushes commits or publishes a release.
+Every AppImage must be accompanied by its matching native source archive. The
+assets only come from a clean checkout of the tagged commit, checked against
+the `COMMIT` file the script writes.
