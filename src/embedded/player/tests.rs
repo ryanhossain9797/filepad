@@ -657,8 +657,8 @@ fn track_picker_has_separate_rows_and_independent_radios_with_pointer_selection(
 }
 
 #[rstest]
-#[case(false)]
-#[case(true)]
+#[case::audio_tracks(false)]
+#[case::subtitle_tracks(true)]
 fn track_refresh_never_retargets_a_pointer_click_to_a_different_track(#[case] subtitles: bool) {
     let mut player = player(Fake::default());
     let ctx = egui::Context::default();

@@ -571,8 +571,8 @@ fn a_7z_archive_extracts() {
 }
 
 #[rstest]
-#[case(false)]
-#[case(true)]
+#[case::content_encrypted(false)]
+#[case::header_encrypted(true)]
 fn an_encrypted_7z_asks_for_its_password_and_checks_it(#[case] encrypt_header: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let archive = tmp.path().join("music.7z");
@@ -609,8 +609,8 @@ fn aes_zip(path: &Path) {
 }
 
 #[rstest]
-#[case(true)]
-#[case(false)]
+#[case::aes(true)]
+#[case::zipcrypto(false)]
 fn an_encrypted_zip_asks_for_its_password_and_checks_it(#[case] aes: bool) {
     let zipcrypto = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/zipcrypto.zip");
     let tmp = tempfile::tempdir().unwrap();
