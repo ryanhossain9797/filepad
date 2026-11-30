@@ -104,19 +104,19 @@ impl Player {
         draw_timeline(ui, area, sizes, delay, self.controls.sync_focus == 0);
         ui.add_space(12.0);
         let clicked = self.sync_buttons(ui, sizes, delay);
-        if sizes.hint {
+        let hint = if self.controls.sync_focus == 0 {
+            "Left/Right  Move the subtitles     Down  Buttons     B  Done"
+        } else {
+            "Left/Right  Choose     A  Press     Up  Subtitles     B  Done"
+        };
+        let line = match &self.notice {
+            Some(notice) => Some((notice.as_str(), ui.visuals().error_fg_color)),
+            None => sizes.hint.then_some((hint, Color32::from_gray(140))),
+        };
+        if let Some((text, color)) = line {
             ui.add_space(6.0);
-            let hint = if self.controls.sync_focus == 0 {
-                "Left/Right  Move the subtitles     Down  Buttons     B  Done"
-            } else {
-                "Left/Right  Choose     A  Press     Up  Subtitles     B  Done"
-            };
             ui.vertical_centered(|ui| {
-                ui.label(
-                    egui::RichText::new(self.notice.as_deref().unwrap_or(hint))
-                        .size(13.0)
-                        .color(Color32::from_gray(140)),
-                );
+                ui.label(egui::RichText::new(text).size(13.0).color(color));
             });
         }
         if let Some(focus) = clicked {
@@ -245,11 +245,17 @@ fn draw_timeline(ui: &Ui, area: Rect, sizes: Sizes, delay: f64, focused: bool) {
     );
     painter.circle_filled(pos2(subtitles, top), 5.0, GOLD);
     let font = FontId::proportional(sizes.label);
-    let (now_side, subtitle_side) = if delay < -0.05 {
-        (Align2::LEFT_BOTTOM, Align2::RIGHT_BOTTOM)
+    let now_side = if delay < -0.05 {
+        Align2::LEFT_BOTTOM
     } else {
-        (Align2::RIGHT_BOTTOM, Align2::LEFT_BOTTOM)
+        Align2::RIGHT_BOTTOM
     };
+    let label = format!("Subtitles {}", seconds(delay));
+    let width = painter
+        .layout_no_wrap(label.clone(), font.clone(), GOLD)
+        .size()
+        .x;
+    let subtitle_side = label_side(delay, subtitles, width, (area.left(), area.right()));
     let label_y = top - 6.0;
     painter.text(
         pos2(now, label_y) + beside(now_side),
@@ -261,10 +267,24 @@ fn draw_timeline(ui: &Ui, area: Rect, sizes: Sizes, delay: f64, focused: bool) {
     painter.text(
         pos2(subtitles, label_y) + beside(subtitle_side),
         subtitle_side,
-        format!("Subtitles {}", seconds(delay)),
+        label,
         font,
         GOLD,
     );
+}
+
+fn label_side(delay: f64, line: f32, width: f32, (left, right): (f32, f32)) -> Align2 {
+    let outward_right = delay >= -0.05;
+    let fits = if outward_right {
+        line + 6.0 + width <= right - 8.0
+    } else {
+        line - 6.0 - width >= left + 8.0
+    };
+    if outward_right == fits {
+        Align2::LEFT_BOTTOM
+    } else {
+        Align2::RIGHT_BOTTOM
+    }
 }
 
 fn beside(side: Align2) -> egui::Vec2 {

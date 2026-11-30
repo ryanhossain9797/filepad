@@ -1,6 +1,8 @@
 use rstest::rstest;
 
-use super::{half_span, seconds, tick_step};
+use egui::Align2;
+
+use super::{half_span, label_side, seconds, tick_step};
 
 #[rstest]
 #[case::in_step(0.0, 5.0, 1.0)]
@@ -25,4 +27,18 @@ fn the_view_widens_to_keep_the_subtitle_line_inside(
 #[case::later(0.3, "+0.3 s")]
 fn delays_read_in_tenths_with_a_sign(#[case] delay: f64, #[case] want: &str) {
     assert_eq!(seconds(delay), want);
+}
+
+#[rstest]
+#[case::later_with_room(1.0, 600.0, Align2::LEFT_BOTTOM)]
+#[case::later_at_the_right_edge(59.0, 950.0, Align2::RIGHT_BOTTOM)]
+#[case::earlier_with_room(-1.0, 400.0, Align2::RIGHT_BOTTOM)]
+#[case::earlier_at_the_left_edge(-59.0, 50.0, Align2::LEFT_BOTTOM)]
+#[case::in_step(0.0, 500.0, Align2::LEFT_BOTTOM)]
+fn the_subtitle_label_goes_outward_unless_it_would_be_cut_off(
+    #[case] delay: f64,
+    #[case] line: f32,
+    #[case] want: Align2,
+) {
+    assert_eq!(label_side(delay, line, 130.0, (0.0, 1000.0)), want);
 }
