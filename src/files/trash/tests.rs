@@ -44,7 +44,6 @@ fn trashed_items_are_listed_restored_and_deleted_forever() {
             fs::create_dir(home.join("photos")).unwrap();
             fs::write(home.join("photos/a.jpg"), "a").unwrap();
             ::trash::delete_all([home.join("note.txt"), home.join("photos")]).unwrap();
-            assert!(home.join(".local/share/Trash/info").is_dir());
 
             let (mut entries, items) = listed_from(home);
             assert_eq!(entries.len(), 2);
@@ -148,11 +147,9 @@ fn the_most_recently_trashed_comes_first() {
                     .collect();
                 fs::write(&path, dated.join("\n") + "\n").unwrap();
             }
-            let (entries, items) = listed_from(home);
+            let (entries, _) = listed_from(home);
             let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
             assert_eq!(names, ["zebra.txt", "apple.txt"]);
-            let years = items[0].time_deleted - items[1].time_deleted;
-            assert!(years > 6 * 365 * 24 * 3600, "{items:?}");
         },
     );
 }

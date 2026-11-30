@@ -1,3 +1,5 @@
+use rstest::rstest;
+
 use super::{Outcome, apply, pasted};
 use crate::ui::keyboard::Meta;
 
@@ -38,11 +40,13 @@ fn copy_cut_delete_and_crop_use_the_selection() {
     );
 }
 
-#[test]
-fn selection_actions_do_nothing_without_a_selection() {
-    for meta in [Meta::Copy, Meta::Cut, Meta::Delete, Meta::Crop] {
-        assert_eq!(apply("abc", (1, 1), meta, None), None);
-    }
+#[rstest]
+#[case(Meta::Copy)]
+#[case(Meta::Cut)]
+#[case(Meta::Delete)]
+#[case(Meta::Crop)]
+fn selection_actions_do_nothing_without_a_selection(#[case] meta: Meta) {
+    assert_eq!(apply("abc", (1, 1), meta, None), None);
 }
 
 #[test]

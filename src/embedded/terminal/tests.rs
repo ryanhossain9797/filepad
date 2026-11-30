@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use egui_term::BackendCommand;
 
-use super::{Terminal, alt_bytes, paste_bytes, same_dir};
+use super::{Terminal, paste_bytes, same_dir};
 use crate::platform::shell::at_prompt;
 
 fn eventually(what: &str, mut done: impl FnMut() -> bool) {
@@ -94,11 +94,18 @@ fn cd_waits_while_a_program_is_running() {
     let tmp = tempfile::tempdir().unwrap();
     let mut terminal = started_in(tmp.path());
     let pid = pid(&terminal);
-    type_keys(&mut terminal, "sleep 30\r");
+    type_keys(&mut terminal, "sleep 3\r");
     eventually("sleep to start", || !at_prompt(pid));
     let other = tempfile::tempdir().unwrap();
     assert!(!terminal.cd(other.path()));
+    eventually("sleep to end", || at_prompt(pid));
+    type_keys(&mut terminal, "pwd > seen\r");
+    let seen = tmp.path().join("seen");
+    eventually("the shell to write its folder", || {
+        fs::read_to_string(&seen).is_ok_and(|text| text.ends_with('\n'))
+    });
     assert!(terminal.cwd().is_some_and(|cwd| same_dir(&cwd, tmp.path())));
+    assert!(!other.path().join("seen").exists());
     terminal.exit();
 }
 
@@ -198,10 +205,4 @@ fn paste_is_bracketed_when_the_program_asks_for_it() {
         b"\x1b[200~echo hi\nrm -rf /[201~\x1b[201~".to_vec()
     );
     assert_eq!(paste_bytes("one\r\ntwo\n", false), b"one\rtwo\r".to_vec());
-}
-
-#[test]
-fn alt_sends_escape_then_the_character() {
-    assert_eq!(alt_bytes("b"), b"\x1bb".to_vec());
-    assert_eq!(alt_bytes("."), b"\x1b.".to_vec());
 }

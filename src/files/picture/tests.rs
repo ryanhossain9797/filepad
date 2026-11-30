@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{ImageEncoder, Rgb, RgbImage};
+use rstest::rstest;
 
 use super::*;
 
@@ -13,17 +14,25 @@ fn png(path: &Path, width: u32, height: u32) {
         .unwrap();
 }
 
-#[test]
-fn only_the_formats_it_decodes_are_viewable() {
-    for name in [
-        "a.png", "b.JPG", "c.jpeg", "d.gif", "e.webp", "f.bmp", "g.tiff", "h.ico", "i.svg",
-        "j.SVGZ", "k.jxl",
-    ] {
-        assert!(viewable(Path::new(name)), "{name}");
-    }
-    for name in ["a.heic", "b.avif", "png", "svg", "e.txt"] {
-        assert!(!viewable(Path::new(name)), "{name}");
-    }
+#[rstest]
+#[case("a.png", true)]
+#[case("b.JPG", true)]
+#[case("c.jpeg", true)]
+#[case("d.gif", true)]
+#[case("e.webp", true)]
+#[case("f.bmp", true)]
+#[case("g.tiff", true)]
+#[case("h.ico", true)]
+#[case("i.svg", true)]
+#[case("j.SVGZ", true)]
+#[case("k.jxl", true)]
+#[case("a.heic", false)]
+#[case("b.avif", false)]
+#[case("png", false)]
+#[case("svg", false)]
+#[case("e.txt", false)]
+fn only_the_formats_it_decodes_are_viewable(#[case] name: &str, #[case] want: bool) {
+    assert_eq!(viewable(Path::new(name)), want, "{name}");
 }
 
 #[test]
@@ -138,19 +147,14 @@ fn halves(picture: &Picture) {
 }
 
 #[test]
-fn jpeg_xl_is_decoded() {
-    let picture = decode(&fixture("halves.jxl"), 4096).unwrap();
-    assert_eq!((picture.width, picture.height), (40, 20));
-    assert_eq!(picture.image.dimensions(), (40, 20));
-    halves(&picture);
-}
-
-#[test]
-fn jpeg_xl_is_recognised_by_its_contents() {
+fn jpeg_xl_is_decoded_and_recognised_by_its_contents() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("named.png");
     fs::copy(fixture("halves.jxl"), &path).unwrap();
-    halves(&decode(&path, 4096).unwrap());
+    let picture = decode(&path, 4096).unwrap();
+    assert_eq!((picture.width, picture.height), (40, 20));
+    assert_eq!(picture.image.dimensions(), (40, 20));
+    halves(&picture);
 }
 
 const HALVES_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">

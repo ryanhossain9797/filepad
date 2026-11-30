@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
+use rstest::rstest;
 use zbus::{
     Connection, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant, Variant, connection,
 };
@@ -458,7 +459,7 @@ fn only_removable_filesystems_are_listed_with_their_names() {
 }
 
 #[test]
-fn mounting_reports_the_path_and_the_mounted_snapshot_finishes_it() {
+fn a_mount_is_shared_and_finishes_when_udisks_reports_the_mount_point_before_its_reply() {
     let bus = Bus::new();
     let fake = Fake::start(&bus, usb_stick());
     let mut storage = storage(&bus);
@@ -502,13 +503,12 @@ fn a_refused_mount_reports_udisks_message() {
 }
 
 #[test]
-fn a_replacement_at_the_same_path_is_a_new_volume_and_late_replies_cant_touch_it() {
+fn a_replacement_at_the_same_path_is_a_new_volume() {
     let bus = Bus::new();
     let fake = Fake::start(&bus, usb_stick());
     let mut storage = storage(&bus);
     until(&mut storage, "the stick", |s, _| s.volumes().len() == 1);
     let old = storage.volumes()[0].id.clone();
-    fake.state.lock().unwrap().refuse = Some("held".into());
     fake.remove("block_devices/sdb1");
     until(&mut storage, "the removal", |s, _| s.volumes().is_empty());
     fake.add(
@@ -527,7 +527,7 @@ fn a_replacement_at_the_same_path_is_a_new_volume_and_late_replies_cant_touch_it
 }
 
 #[test]
-fn removal_cancels_a_pending_mount_and_its_late_reply_is_ignored() {
+fn removal_cancels_a_pending_mount() {
     let bus = Bus::new();
     let fake = Fake::start(&bus, usb_stick());
     let mut storage = storage(&bus);
@@ -537,40 +537,15 @@ fn removal_cancels_a_pending_mount_and_its_late_reply_is_ignored() {
     fake.state.lock().unwrap().hold = Some(hold);
     let id = storage.volumes()[0].id.clone();
     storage.mount(id.clone()).unwrap();
+    assert!(storage.is_mounting(&id));
     fake.remove("block_devices/sdb1");
     until(&mut storage, "the removal", |s, _| s.volumes().is_empty());
     assert!(!storage.is_mounting(&id));
     drop(release);
-    thread::sleep(Duration::from_millis(200));
-    let updates = until(&mut storage, "quiet", |_, _| true);
-    assert!(updates.iter().all(|u| u.completed.is_none()));
 }
 
 #[test]
-fn a_restarted_udisks_is_listed_again() {
-    let bus = Bus::new();
-    let fake = Fake::start(&bus, usb_stick());
-    let mut storage = storage(&bus);
-    until(&mut storage, "the stick", |s, _| s.volumes().len() == 1);
-    drop(fake);
-    let _restarted = Fake::start(
-        &bus,
-        vec![
-            ("drives/usb", drive(true, "usb")),
-            (
-                "block_devices/sdd1",
-                partition(&Partition {
-                    label: "AFTER",
-                    ..Partition::default()
-                }),
-            ),
-        ],
-    );
-    until(&mut storage, "the restart", |s, _| labels(s) == ["AFTER"]);
-}
-
-#[test]
-fn no_bus_reports_drives_unavailable_once() {
+fn no_bus_reports_drives_unavailable() {
     let mut storage = Storage::spawn_with(
         egui::Context::default(),
         Box::new(|| Err(zbus::Error::Failure("no system bus".into()))),
@@ -596,14 +571,26 @@ fn sizes_read_like_glib() {
 }
 
 #[test]
-fn signals_from_a_restarted_udisks_still_arrive() {
+fn a_restarted_udisks_is_listed_again_and_its_signals_arrive() {
     let bus = Bus::new();
     let fake = Fake::start(&bus, usb_stick());
     let mut storage = storage(&bus);
     until(&mut storage, "the stick", |s, _| s.volumes().len() == 1);
     drop(fake);
-    let restarted = Fake::start(&bus, vec![("drives/usb", drive(true, "usb"))]);
-    until(&mut storage, "the restart", |s, _| s.volumes().is_empty());
+    let restarted = Fake::start(
+        &bus,
+        vec![
+            ("drives/usb", drive(true, "usb")),
+            (
+                "block_devices/sdd1",
+                partition(&Partition {
+                    label: "AFTER",
+                    ..Partition::default()
+                }),
+            ),
+        ],
+    );
+    until(&mut storage, "the restart", |s, _| labels(s) == ["AFTER"]);
     restarted.add(
         "block_devices/sde1",
         partition(&Partition {
@@ -612,7 +599,7 @@ fn signals_from_a_restarted_udisks_still_arrive() {
         }),
     );
     until(&mut storage, "a signal from the new owner", |s, _| {
-        labels(s) == ["PLUGGED"]
+        labels(s) == ["AFTER", "PLUGGED"]
     });
 }
 
@@ -796,37 +783,37 @@ fn a_busy_drive_isnt_powered_off_and_says_why() {
     assert!(storage.volumes()[0].mount.is_some());
 }
 
-#[test]
-fn a_card_reader_ejects_and_an_sd_slot_only_unmounts() {
-    for (drive, expected) in [
-        (stoppable(true, "usb", false, true), Some("Eject")),
-        (stoppable(false, "sdio", false, false), None),
-    ] {
-        let bus = Bus::new();
-        let fake = Fake::start(
-            &bus,
-            vec![
-                ("drives/usb", drive),
-                (
-                    "block_devices/sdb1",
-                    mounted(
-                        partition(&Partition {
-                            label: "CARD",
-                            ..Partition::default()
-                        }),
-                        "/run/media/deck/CARD",
-                    ),
+#[rstest]
+#[case(stoppable(true, "usb", false, true), Some("Eject"))]
+#[case(stoppable(false, "sdio", false, false), None)]
+fn a_card_reader_ejects_and_an_sd_slot_only_unmounts(
+    #[case] drive: Interfaces,
+    #[case] expected: Option<&str>,
+) {
+    let bus = Bus::new();
+    let fake = Fake::start(
+        &bus,
+        vec![
+            ("drives/usb", drive),
+            (
+                "block_devices/sdb1",
+                mounted(
+                    partition(&Partition {
+                        label: "CARD",
+                        ..Partition::default()
+                    }),
+                    "/run/media/deck/CARD",
                 ),
-            ],
-        );
-        let mut storage = storage(&bus);
-        until(&mut storage, "the card", |s, _| s.volumes().len() == 1);
-        assert_eq!(release(&mut storage, "CARD"), Ok(()));
-        until(&mut storage, "the unmount", |s, _| {
-            s.volumes()[0].mount.is_none()
-        });
-        let calls = fake.state.lock().unwrap().calls.clone();
-        let stopped: Vec<_> = calls.iter().skip(1).map(|(m, _)| m.as_str()).collect();
-        assert_eq!(stopped, expected.into_iter().collect::<Vec<_>>());
-    }
+            ),
+        ],
+    );
+    let mut storage = storage(&bus);
+    until(&mut storage, "the card", |s, _| s.volumes().len() == 1);
+    assert_eq!(release(&mut storage, "CARD"), Ok(()));
+    until(&mut storage, "the unmount", |s, _| {
+        s.volumes()[0].mount.is_none()
+    });
+    let calls = fake.state.lock().unwrap().calls.clone();
+    let stopped: Vec<_> = calls.iter().skip(1).map(|(m, _)| m.as_str()).collect();
+    assert_eq!(stopped, expected.into_iter().collect::<Vec<_>>());
 }

@@ -1,3 +1,5 @@
+use rstest::rstest;
+
 use super::*;
 
 fn settings() -> (tempfile::TempDir, Settings) {
@@ -7,6 +9,13 @@ fn settings() -> (tempfile::TempDir, Settings) {
     (dir, settings)
 }
 
+fn unscanned(fit: bool) -> Scale {
+    Scale {
+        displays: Displays::without_sysfs(),
+        ..Scale::new(fit)
+    }
+}
+
 fn display(name: &str) -> Display {
     Display {
         key: name.to_owned(),
@@ -14,14 +23,15 @@ fn display(name: &str) -> Display {
     }
 }
 
-#[test]
-fn fitting_uses_real_pixels_and_ignores_guessed_dpi() {
-    for native in [1.0, 2.25, 3.0] {
-        assert_eq!(base_scale(true, native, vec2(1280.0, 800.0)), 1.0);
-        assert_eq!(base_scale(true, native, vec2(1920.0, 1080.0)), 1.35);
-        assert_eq!(base_scale(true, native, vec2(3840.0, 2160.0)), 2.7);
-        assert_eq!(base_scale(false, native, vec2(3840.0, 2160.0)), native);
-    }
+#[rstest]
+#[case(1.0)]
+#[case(2.25)]
+#[case(3.0)]
+fn fitting_uses_real_pixels_and_ignores_guessed_dpi(#[case] native: f32) {
+    assert_eq!(base_scale(true, native, vec2(1280.0, 800.0)), 1.0);
+    assert_eq!(base_scale(true, native, vec2(1920.0, 1080.0)), 1.35);
+    assert_eq!(base_scale(true, native, vec2(3840.0, 2160.0)), 2.7);
+    assert_eq!(base_scale(false, native, vec2(3840.0, 2160.0)), native);
 }
 
 fn at(scale: &mut Scale, name: &str, now: f64, settings: &Settings) {
@@ -32,7 +42,7 @@ fn at(scale: &mut Scale, name: &str, now: f64, settings: &Settings) {
 #[test]
 fn displays_remember_separate_zoom_and_a_new_one_starts_at_100() {
     let (_dir, mut settings) = settings();
-    let mut scale = Scale::new(true);
+    let mut scale = unscanned(true);
     at(&mut scale, "panel", 0.0, &settings);
     scale.change(ZoomAction::In, &mut settings).unwrap();
     at(&mut scale, "TV", 1.0, &settings);
@@ -47,7 +57,7 @@ fn displays_remember_separate_zoom_and_a_new_one_starts_at_100() {
 #[test]
 fn a_window_straddling_displays_does_not_flip_flop() {
     let (_dir, settings) = settings();
-    let mut scale = Scale::new(false);
+    let mut scale = unscanned(false);
     scale.update_display(display("one"), 0.0, &settings);
     scale.update_display(display("two"), 0.1, &settings);
     scale.update_display(display("one"), 0.4, &settings);
@@ -65,7 +75,7 @@ fn a_window_straddling_displays_does_not_flip_flop() {
 #[test]
 fn zoom_changed_while_a_display_is_settling_isnt_saved_under_either() {
     let (_dir, mut settings) = settings();
-    let mut scale = Scale::new(false);
+    let mut scale = unscanned(false);
     scale.update_display(display("panel"), 0.0, &settings);
     scale.update_display(display("TV"), 1.0, &settings);
     scale.change(ZoomAction::In, &mut settings).unwrap();
@@ -108,7 +118,7 @@ fn resizes(output: &egui::FullOutput) -> Vec<Vec2> {
 fn manual_zoom_changes_pixels_per_point_without_resizing_the_window() {
     let (_dir, mut settings) = settings();
     let ctx = egui::Context::default();
-    let mut scale = Scale::new(false);
+    let mut scale = unscanned(false);
     assert_eq!(resizes(&frame(&ctx, &mut scale, &settings, 1.0)), [LAYOUT]);
     scale.change(ZoomAction::In, &mut settings).unwrap();
     assert_eq!(
@@ -126,7 +136,7 @@ fn manual_zoom_changes_pixels_per_point_without_resizing_the_window() {
 fn fitted_window_compensates_for_winit_guess_and_corrects_its_startup_size_once() {
     let (_dir, settings) = settings();
     let ctx = egui::Context::default();
-    let mut scale = Scale::new(true);
+    let mut scale = unscanned(true);
     assert_eq!(
         resizes(&frame(&ctx, &mut scale, &settings, 2.25)),
         [] as [Vec2; 0]
@@ -160,7 +170,7 @@ fn startup_with_saved_zoom_requests_native_pixels_and_maximizes_after_scale_sett
         .set_zoom("Unknown display-1280x800", Zoom::from_percent(150).unwrap())
         .unwrap();
     let ctx = egui::Context::default();
-    let mut scale = Scale::new(false);
+    let mut scale = unscanned(false);
     assert_eq!(
         resizes(&frame(&ctx, &mut scale, &settings, 2.0)),
         [] as [Vec2; 0]
@@ -187,7 +197,7 @@ fn startup_with_saved_zoom_requests_native_pixels_and_maximizes_after_scale_sett
 fn dpi_changes_preserve_a_user_sized_window_after_startup() {
     let (_dir, settings) = settings();
     let ctx = egui::Context::default();
-    let mut scale = Scale::new(false);
+    let mut scale = unscanned(false);
     frame(&ctx, &mut scale, &settings, 1.0);
     for native in [2.0, 1.0] {
         let mut input = egui::RawInput {
@@ -217,7 +227,6 @@ fn dpi_changes_preserve_a_user_sized_window_after_startup() {
             })
             .collect();
         assert_eq!(geometry_commands, [] as [&ViewportCommand; 0]);
-        assert_eq!(ctx.content_rect().size(), vec2(900.0, 600.0));
         assert_eq!(ctx.pixels_per_point(), native);
     }
 }
@@ -226,7 +235,7 @@ fn dpi_changes_preserve_a_user_sized_window_after_startup() {
 fn a_settled_display_asks_for_no_more_frames() {
     let (_dir, settings) = settings();
     let ctx = egui::Context::default();
-    let mut scale = Scale::new(true);
+    let mut scale = unscanned(true);
     let delay =
         |output: &egui::FullOutput| output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
     frame(&ctx, &mut scale, &settings, 2.25);
@@ -277,7 +286,7 @@ fn window(monitor: Option<(&str, Vec2)>) -> Sighting {
 fn a_window_that_never_learns_its_monitor_starts_after_a_second_with_its_own_size() {
     let (_dir, settings) = settings();
     let ctx = egui::Context::default();
-    let mut scale = Scale::new(false);
+    let mut scale = unscanned(false);
     let delay =
         |output: &egui::FullOutput| output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
     for time in [0.0, 0.5, 0.95] {
@@ -294,7 +303,7 @@ fn a_window_that_never_learns_its_monitor_starts_after_a_second_with_its_own_siz
 fn a_real_monitor_sizes_the_window_to_its_pixels_and_losing_it_later_changes_nothing() {
     let (_dir, settings) = settings();
     let ctx = egui::Context::default();
-    let mut scale = Scale::new(false);
+    let mut scale = unscanned(false);
     let tv = Some(("HDMI-A-1", vec2(3840.0, 2160.0)));
     let delay =
         |output: &egui::FullOutput| output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;

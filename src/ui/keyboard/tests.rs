@@ -1,4 +1,5 @@
 use egui::{Key, Modifiers};
+use rstest::rstest;
 
 use super::layout::{Cap, KEYS};
 use super::{Keyboard, Meta, Moved, Press, Slot};
@@ -37,19 +38,22 @@ fn starts_on_g_and_types_it() {
     assert_eq!(keyboard.activate(), Some(Press::Text("g".to_owned())));
 }
 
-#[test]
-fn every_row_spans_the_same_width() {
-    for row in 2..=6 {
-        let main: f32 = KEYS
-            .iter()
-            .filter(|k| k.row == row && k.x < 15.0)
-            .map(|k| k.width)
-            .sum();
-        assert!(
-            (main - 15.0).abs() < f32::EPSILON,
-            "row {row} is {main} wide"
-        );
-    }
+#[rstest]
+#[case(2)]
+#[case(3)]
+#[case(4)]
+#[case(5)]
+#[case(6)]
+fn every_row_spans_the_same_width(#[case] row: usize) {
+    let main: f32 = KEYS
+        .iter()
+        .filter(|k| k.row == row && k.x < 15.0)
+        .map(|k| k.width)
+        .sum();
+    assert!(
+        (main - 15.0).abs() < f32::EPSILON,
+        "row {row} is {main} wide"
+    );
 }
 
 #[test]

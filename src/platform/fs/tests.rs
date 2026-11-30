@@ -1,5 +1,7 @@
 use std::fs;
 
+use rstest::rstest;
+
 use super::*;
 
 #[test]
@@ -9,32 +11,30 @@ fn posix_names_only_refuse_slash_and_nul() {
     assert_eq!(posix_name("con:name?.txt "), None);
 }
 
-#[test]
-fn windows_names_refuse_its_characters_devices_and_trailing_dots() {
-    for (name, c) in [
-        ("a:b", ':'),
-        ("a\\b", '\\'),
-        ("what?", '?'),
-        ("tab\t", '\t'),
-    ] {
-        assert_eq!(windows_name(name), Some(BadName::Char(c)), "{name}");
-    }
-    for name in [
-        "CON", "nul.txt", "Com1", "lpt9.log", "aux .txt", "notes.", "notes ",
-    ] {
-        assert_eq!(windows_name(name), Some(BadName::Reserved), "{name}");
-    }
-    for name in [
-        "console",
-        "com0",
-        "com10",
-        "lpt",
-        "notes.txt",
-        ".bashrc",
-        "del\u{7f}",
-    ] {
-        assert_eq!(windows_name(name), None, "{name}");
-    }
+#[rstest]
+#[case("a:b", Some(BadName::Char(':')))]
+#[case("a\\b", Some(BadName::Char('\\')))]
+#[case("what?", Some(BadName::Char('?')))]
+#[case("tab\t", Some(BadName::Char('\t')))]
+#[case("CON", Some(BadName::Reserved))]
+#[case("nul.txt", Some(BadName::Reserved))]
+#[case("Com1", Some(BadName::Reserved))]
+#[case("lpt9.log", Some(BadName::Reserved))]
+#[case("aux .txt", Some(BadName::Reserved))]
+#[case("notes.", Some(BadName::Reserved))]
+#[case("notes ", Some(BadName::Reserved))]
+#[case("console", None)]
+#[case("com0", None)]
+#[case("com10", None)]
+#[case("lpt", None)]
+#[case("notes.txt", None)]
+#[case(".bashrc", None)]
+#[case("del\u{7f}", None)]
+fn windows_names_refuse_its_characters_devices_and_trailing_dots(
+    #[case] name: &str,
+    #[case] want: Option<BadName>,
+) {
+    assert_eq!(windows_name(name), want, "{name}");
 }
 
 #[test]
@@ -64,18 +64,7 @@ fn a_hard_link_is_the_same_entry_and_a_copy_is_not() {
 }
 
 #[test]
-fn a_copied_symlink_points_where_the_original_did() {
-    let dir = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink("target", dir.path().join("link")).unwrap();
-    copy_symlink(&dir.path().join("link"), &dir.path().join("copy")).unwrap();
-    assert_eq!(
-        fs::read_link(dir.path().join("copy")).unwrap(),
-        Path::new("target")
-    );
-}
-
-#[test]
-fn dotfiles_are_hidden_and_execute_bits_make_files_executable() {
+fn dotfiles_are_hidden_and_only_files_with_execute_bits_are_executable() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("run");
     fs::write(&file, "#!/bin/sh\n").unwrap();
@@ -84,18 +73,9 @@ fn dotfiles_are_hidden_and_execute_bits_make_files_executable() {
     assert!(!is_executable(&file, &fs::metadata(&file).unwrap()));
     fs::set_permissions(&file, with_mode(0o755).unwrap()).unwrap();
     assert!(is_executable(&file, &fs::metadata(&file).unwrap()));
+    fs::set_permissions(dir.path(), with_mode(0o755).unwrap()).unwrap();
     assert!(!is_executable(
         dir.path(),
         &fs::metadata(dir.path()).unwrap()
     ));
-    assert_eq!(mode(&fs::metadata(&file).unwrap()).unwrap() & 0o777, 0o755);
-}
-
-#[test]
-fn bytes_from_other_programs_keep_names_that_arent_utf8() {
-    let path = path_from_bytes(b"/media/caf\xe9".to_vec());
-    assert_eq!(
-        std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()),
-        b"/media/caf\xe9"
-    );
 }

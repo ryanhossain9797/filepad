@@ -17,12 +17,18 @@ fn changed_within(watch: &Watch, limit: Duration) -> bool {
 #[test]
 fn a_change_by_another_program_is_noticed_once_and_reading_the_folder_isnt_one() {
     let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("watched");
+    fs::create_dir(&folder).unwrap();
+    let names: Vec<String> = (0..20).map(|i| format!("{i}.txt")).collect();
+    for name in &names {
+        fs::write(tmp.path().join(name), "x").unwrap();
+    }
     let mut watch = Watch::new(egui::Context::default());
-    watch.follow(tmp.path());
-    fs::read_dir(tmp.path()).unwrap().for_each(drop);
+    watch.follow(&folder);
+    fs::read_dir(&folder).unwrap().for_each(drop);
     assert!(!changed_within(&watch, Duration::from_millis(600)));
-    for i in 0..20 {
-        fs::write(tmp.path().join(format!("{i}.txt")), "x").unwrap();
+    for name in &names {
+        fs::rename(tmp.path().join(name), folder.join(name)).unwrap();
     }
     assert!(changed_within(&watch, Duration::from_secs(5)));
     assert!(!changed_within(&watch, Duration::from_millis(600)));

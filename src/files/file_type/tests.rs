@@ -1,55 +1,44 @@
 use std::path::Path;
 
+use rstest::rstest;
+
 use super::FileType;
+use super::FileType::{Archive, Audio, Code, Document, Executable, Image, Other, Text, Video};
 
-fn of(name: &str) -> FileType {
-    FileType::of(Path::new(name), false)
-}
-
-#[test]
-fn extensions_pick_the_type() {
-    assert_eq!(of("notes.txt"), FileType::Text);
-    assert_eq!(of("main.rs"), FileType::Code);
-    assert_eq!(of("book.pdf"), FileType::Document);
-    assert_eq!(of("photo.jpg"), FileType::Image);
-    assert_eq!(of("clip.mkv"), FileType::Video);
-    assert_eq!(of("song.flac"), FileType::Audio);
-    assert_eq!(of("backup.zip"), FileType::Archive);
-    assert_eq!(of("Filepad-x86_64.AppImage"), FileType::Executable);
-}
-
-#[test]
-fn case_doesnt_matter() {
-    assert_eq!(of("PHOTO.JPG"), FileType::Image);
-    assert_eq!(of("Song.Mp3"), FileType::Audio);
-}
-
-#[test]
-fn compound_suffixes_use_the_last_one() {
-    assert_eq!(of("photos.tar.gz"), FileType::Archive);
-    assert_eq!(of("notes.txt.bak"), FileType::Other);
-}
-
-#[test]
-fn unknown_or_missing_extensions_are_other() {
-    assert_eq!(of("README"), FileType::Other);
-    assert_eq!(of("data.xyz"), FileType::Other);
-    assert_eq!(of(".bashrc"), FileType::Other);
-}
-
-#[test]
-fn the_execute_bit_only_matters_without_a_known_extension() {
-    assert_eq!(FileType::of(Path::new("game"), true), FileType::Executable);
-    assert_eq!(FileType::of(Path::new("build.sh"), true), FileType::Code);
-    assert_eq!(FileType::of(Path::new("photo.png"), true), FileType::Image);
-}
-
-#[test]
-fn files_on_a_drive_that_marks_everything_executable_keep_their_type() {
+#[rstest]
+#[case("notes.txt", false, Text)]
+#[case("main.rs", false, Code)]
+#[case("book.pdf", false, Document)]
+#[case("photo.jpg", false, Image)]
+#[case("clip.mp4", false, Video)]
+#[case("clip.mkv", false, Video)]
+#[case("song.flac", false, Audio)]
+#[case("song.m4a", false, Audio)]
+#[case("song.wav", false, Audio)]
+#[case("backup.zip", false, Archive)]
+#[case("Filepad-x86_64.AppImage", false, Executable)]
+#[case("PHOTO.JPG", false, Image)]
+#[case("SONG.MP3", false, Audio)]
+#[case("Song.Mp3", false, Audio)]
+#[case("photos.tar.gz", false, Archive)]
+#[case("notes.txt.bak", false, Other)]
+#[case("README", false, Other)]
+#[case("data.xyz", false, Other)]
+#[case(".bashrc", false, Other)]
+#[case("game", true, Executable)]
+#[case("build.sh", true, Code)]
+#[case("photo.png", true, Image)]
+#[case("Movie.en.srt", true, Text)]
+#[case("Movie.ass", true, Text)]
+#[case("save.dat", true, Other)]
+fn the_last_extension_picks_the_type_and_the_execute_bit_only_fills_in(
+    #[case] name: &str,
+    #[case] executable: bool,
+    #[case] want: FileType,
+) {
     assert_eq!(
-        FileType::of(Path::new("Movie.en.srt"), true),
-        FileType::Text
+        FileType::of(Path::new(name), executable),
+        want,
+        "{name} (executable: {executable})"
     );
-    assert_eq!(FileType::of(Path::new("Movie.ass"), true), FileType::Text);
-    assert_eq!(FileType::of(Path::new("save.dat"), true), FileType::Other);
 }

@@ -1,13 +1,18 @@
 use std::fs;
 
-use super::{Error, Settings, default_path};
+use rstest::rstest;
+
+use super::{Error, Settings, Zoom};
 
 #[test]
 fn a_missing_file_gives_the_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let (settings, problem) = Settings::load_from(dir.path().join("settings.toml"));
-    assert!(settings.show_hidden);
     assert!(problem.is_none());
+    assert!(settings.show_hidden);
+    assert!(settings.keyboard_visible);
+    assert_eq!(settings.player_volume, 100.0);
+    assert_eq!(settings.zoom("any display"), Zoom::DEFAULT);
 }
 
 #[test]
@@ -27,36 +32,17 @@ fn a_change_is_saved_and_loaded_back() {
 }
 
 #[test]
-fn unknown_keys_survive_a_save() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("settings.toml");
-    fs::write(&path, "future = \"kept\"\n").unwrap();
-    let (mut settings, _) = Settings::load_from(path.clone());
-    settings.set_show_hidden(false).unwrap();
-    let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("future = \"kept\""));
-    assert!(text.contains("show_hidden = false"));
-}
-
-#[test]
-fn an_invalid_file_gives_the_defaults_and_says_so() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("settings.toml");
-    fs::write(&path, "show_hidden = = nope").unwrap();
-    let (settings, problem) = Settings::load_from(path);
-    assert!(settings.show_hidden);
-    let problem = problem.unwrap();
-    assert!(matches!(problem, Error::Invalid { .. }), "{problem:?}");
-    assert!(problem.to_string().contains("is invalid, using defaults"));
-}
-
-#[test]
-fn an_invalid_file_is_kept_aside_before_anything_is_saved() {
+fn an_invalid_file_gives_the_defaults_says_so_and_is_kept_aside_before_anything_is_saved() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     fs::write(&path, "show_hidden = = nope").unwrap();
     let (mut settings, problem) = Settings::load_from(path.clone());
-    assert!(problem.unwrap().to_string().contains("settings.toml.bad"));
+    assert!(settings.show_hidden);
+    let problem = problem.unwrap();
+    assert!(matches!(problem, Error::Invalid { .. }), "{problem:?}");
+    let message = problem.to_string();
+    assert!(message.contains("is invalid, using defaults"), "{message}");
+    assert!(message.contains("settings.toml.bad"), "{message}");
     settings.set_show_hidden(false).unwrap();
     assert_eq!(
         fs::read_to_string(dir.path().join("settings.toml.bad")).unwrap(),
@@ -100,27 +86,27 @@ fn a_failed_save_leaves_the_old_file_and_reports_it() {
     let (mut settings, _) = Settings::load_from(path.clone());
     fs::create_dir(dir.path().join("settings.toml.filepad-part")).unwrap();
     assert!(settings.set_show_hidden(false).is_err());
+    assert!(!settings.show_hidden);
+    assert!(
+        settings
+            .set_zoom("panel", Zoom::from_percent(130).unwrap())
+            .is_err()
+    );
+    assert_eq!(settings.zoom("panel").percent(), 130);
     assert_eq!(fs::read_to_string(&path).unwrap(), "show_hidden = true\n");
 }
 
 #[test]
-fn on_linux_the_file_is_in_the_xdg_config_folder() {
-    let path = default_path().unwrap();
-    let config = dirs::config_dir().unwrap();
-    assert_eq!(path, config.join("filepad/settings.toml"));
-}
-
-#[test]
-fn zoom_is_saved_per_display_without_losing_other_settings() {
+fn zoom_is_saved_per_display_without_losing_other_or_unknown_settings() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     fs::write(&path, "future = 'kept'\nshow_hidden = false\n").unwrap();
     let (mut settings, _) = Settings::load_from(path.clone());
     settings
-        .set_zoom("DEL-TV", super::Zoom::from_percent(140).unwrap())
+        .set_zoom("DEL-TV", Zoom::from_percent(140).unwrap())
         .unwrap();
     settings
-        .set_zoom("panel", super::Zoom::from_percent(90).unwrap())
+        .set_zoom("panel", Zoom::from_percent(90).unwrap())
         .unwrap();
     let (loaded, problem) = Settings::load_from(path.clone());
     assert!(problem.is_none());
@@ -128,27 +114,29 @@ fn zoom_is_saved_per_display_without_losing_other_settings() {
     assert_eq!(loaded.zoom("panel").percent(), 90);
     assert_eq!(loaded.zoom("new display").percent(), 100);
     assert!(!loaded.show_hidden);
-    assert!(
-        fs::read_to_string(path)
-            .unwrap()
-            .contains("future = \"kept\"")
-    );
+    let text = fs::read_to_string(path).unwrap();
+    assert!(text.contains("future = \"kept\""), "{text}");
+    assert!(text.contains("show_hidden = false"), "{text}");
 }
 
-#[test]
-fn invalid_zoom_values_use_defaults_without_discarding_good_displays() {
-    for value in ["'large'", "nan", "100.0", "40", "210", "105"] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        fs::write(&path, format!("[displays]\nbad = {value}\ngood = 120\n")).unwrap();
-        let (settings, problem) = Settings::load_from(path);
-        assert!(
-            matches!(problem, Some(Error::InvalidZoom { .. })),
-            "{value}"
-        );
-        assert_eq!(settings.zoom("bad").percent(), 100);
-        assert_eq!(settings.zoom("good").percent(), 120);
-    }
+#[rstest]
+#[case("'large'")]
+#[case("nan")]
+#[case("100.0")]
+#[case("40")]
+#[case("210")]
+#[case("105")]
+fn invalid_zoom_values_use_defaults_without_discarding_good_displays(#[case] value: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(&path, format!("[displays]\nbad = {value}\ngood = 120\n")).unwrap();
+    let (settings, problem) = Settings::load_from(path);
+    assert!(
+        matches!(problem, Some(Error::InvalidZoom { .. })),
+        "{value}"
+    );
+    assert_eq!(settings.zoom("bad").percent(), 100);
+    assert_eq!(settings.zoom("good").percent(), 120);
 }
 
 #[test]
@@ -159,7 +147,7 @@ fn an_invalid_displays_table_can_be_repaired_by_a_zoom_change() {
     let (mut settings, problem) = Settings::load_from(path.clone());
     assert!(matches!(problem, Some(Error::NotDisplays)));
     settings
-        .set_zoom("panel", super::Zoom::from_percent(110).unwrap())
+        .set_zoom("panel", Zoom::from_percent(110).unwrap())
         .unwrap();
     let (loaded, problem) = Settings::load_from(path);
     assert!(problem.is_none());
@@ -167,19 +155,25 @@ fn an_invalid_displays_table_can_be_repaired_by_a_zoom_change() {
 }
 
 #[test]
-fn zoom_steps_stop_at_the_limits_and_a_failed_save_keeps_the_live_value() {
-    assert_eq!(super::Zoom::DEFAULT.stepped(-100).percent(), 50);
-    assert_eq!(super::Zoom::DEFAULT.stepped(100).percent(), 200);
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("settings.toml");
-    let (mut settings, _) = Settings::load_from(path);
-    fs::create_dir(dir.path().join("settings.toml.filepad-part")).unwrap();
-    assert!(
-        settings
-            .set_zoom("panel", super::Zoom::from_percent(130).unwrap())
-            .is_err()
-    );
-    assert_eq!(settings.zoom("panel").percent(), 130);
+fn zoom_is_whole_steps_of_ten_from_50_to_200_percent() {
+    for (percent, want) in [
+        (50, Some(50)),
+        (200, Some(200)),
+        (130, Some(130)),
+        (40, None),
+        (210, None),
+        (105, None),
+        (-100, None),
+    ] {
+        assert_eq!(
+            Zoom::from_percent(percent).map(Zoom::percent),
+            want,
+            "{percent}"
+        );
+    }
+    for (steps, want) in [(-100, 50), (-3, 70), (0, 100), (2, 120), (100, 200)] {
+        assert_eq!(Zoom::DEFAULT.stepped(steps).percent(), want, "{steps}");
+    }
 }
 
 #[test]
@@ -198,24 +192,28 @@ fn player_volume_survives_restart_and_other_settings_changes() {
     }
 }
 
-#[test]
-fn invalid_player_volume_uses_default_without_discarding_other_settings() {
-    for value in ["'loud'", "nan", "inf", "-1", "101", "true"] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        fs::write(
-            &path,
-            format!("show_hidden = false\nplayer_volume = {value}\n"),
-        )
-        .unwrap();
-        let (settings, problem) = Settings::load_from(path);
-        assert!(
-            matches!(problem, Some(Error::InvalidPlayerVolume)),
-            "{value}"
-        );
-        assert_eq!(settings.player_volume, 100.0);
-        assert!(!settings.show_hidden);
-    }
+#[rstest]
+#[case("'loud'")]
+#[case("nan")]
+#[case("inf")]
+#[case("-1")]
+#[case("101")]
+#[case("true")]
+fn invalid_player_volume_uses_default_without_discarding_other_settings(#[case] value: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(
+        &path,
+        format!("show_hidden = false\nplayer_volume = {value}\n"),
+    )
+    .unwrap();
+    let (settings, problem) = Settings::load_from(path);
+    assert!(
+        matches!(problem, Some(Error::InvalidPlayerVolume)),
+        "{value}"
+    );
+    assert_eq!(settings.player_volume, 100.0);
+    assert!(!settings.show_hidden);
 }
 
 #[test]
@@ -226,12 +224,12 @@ fn a_bad_zoom_entry_is_dropped_at_the_next_save_and_reset_removes_the_entry() {
     let (mut settings, problem) = Settings::load_from(path.clone());
     assert!(matches!(problem, Some(Error::InvalidZoom { .. })));
     settings
-        .set_zoom("panel", super::Zoom::from_percent(120).unwrap())
+        .set_zoom("panel", Zoom::from_percent(120).unwrap())
         .unwrap();
     let (mut loaded, problem) = Settings::load_from(path.clone());
     assert!(problem.is_none());
     assert_eq!(loaded.zoom("TV").percent(), 140);
-    loaded.set_zoom("TV", super::Zoom::DEFAULT).unwrap();
+    loaded.set_zoom("TV", Zoom::DEFAULT).unwrap();
     let text = fs::read_to_string(path).unwrap();
     assert!(!text.contains("bad"), "{text}");
     assert!(!text.contains("TV"), "{text}");

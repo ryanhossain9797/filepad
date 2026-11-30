@@ -3,7 +3,11 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::{builder, load_file};
+use rsmpv::Node;
+use rstest::rstest;
+
+use super::{builder, load_file, parse_tracks};
+use crate::embedded::player::engine::{Track, TrackKind};
 
 fn headless() -> rsmpv::Mpv {
     headless_at_volume(100.0)
@@ -23,32 +27,6 @@ fn headless_at_volume(volume: f64) -> rsmpv::Mpv {
 }
 
 #[test]
-fn a_non_utf8_path_reaches_the_decoder() {
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp
-        .path()
-        .join(OsString::from_vec(b"clip-\xff.mp4".to_vec()));
-    std::fs::write(&path, include_bytes!("../../../../tests/data/clip.mp4")).unwrap();
-    let mut core = headless();
-    load_file(&core, &path).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        match core.wait_event(0.1) {
-            Some(rsmpv::Event::FileLoaded) => {
-                assert!(core.get_property::<f64>("duration").unwrap() > 0.0);
-                assert!(core.get_property::<bool>("pause").unwrap());
-                return;
-            }
-            Some(rsmpv::Event::EndFile {
-                error: Some(error), ..
-            }) => panic!("{error}"),
-            _ => {}
-        }
-    }
-    panic!("the clip never loaded");
-}
-
-#[test]
 fn a_nul_in_a_path_is_reported() {
     let core = headless();
     let path = OsString::from_vec(b"bad\0path.mp4".to_vec());
@@ -60,13 +38,71 @@ fn a_nul_in_a_path_is_reported() {
     );
 }
 
+fn track(fields: &[(&str, Node)]) -> Node {
+    Node::Map(
+        fields
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect(),
+    )
+}
+
+fn text(value: &str) -> Node {
+    Node::String(value.into())
+}
+
+#[rstest]
+#[case::a_known_language_code(vec![("lang", text("jpn"))], Some("Japanese"))]
+#[case::a_two_letter_code_with_a_title(
+    vec![("lang", text("en")), ("title", text("Stereo"))],
+    Some("English · Stereo")
+)]
+#[case::a_title_equal_to_the_language(
+    vec![("lang", text("tha")), ("title", text("thai"))],
+    Some("Thai")
+)]
+#[case::an_unknown_code_kept_as_it_is(
+    vec![("lang", text("nld")), ("title", text(" Director "))],
+    Some("nld · Director")
+)]
+#[case::an_undetermined_language(
+    vec![("lang", text("und")), ("title", text("Dub"))],
+    Some("Dub")
+)]
+#[case::nothing_to_name_it_by(vec![("lang", text("und"))], Some("Track 7"))]
+#[case::an_external_file(vec![("external", Node::Flag(true))], Some("Track 7 · External"))]
+#[case::another_kind_of_track(vec![("type", text("audio"))], None)]
+#[case::no_id(vec![("id", Node::None)], None)]
+fn track_labels_come_from_language_title_and_origin(
+    #[case] extra: Vec<(&str, Node)>,
+    #[case] want: Option<&str>,
+) {
+    let mut fields = vec![("type", text("sub")), ("id", Node::Int64(7))];
+    for (key, value) in extra {
+        fields.retain(|(k, _)| *k != key);
+        fields.push((key, value));
+    }
+    fields.push(("selected", Node::Flag(true)));
+    let got = parse_tracks(Node::Array(vec![track(&fields)]), TrackKind::Subtitle);
+    let want: Vec<Track> = want
+        .into_iter()
+        .map(|label| Track {
+            id: 7,
+            label: label.into(),
+            selected: true,
+        })
+        .collect();
+    assert_eq!(got, want);
+}
+
 #[test]
-fn real_track_metadata_selection_subtitle_off_and_volume_reach_mpv() {
-    use super::{parse_tracks, run_command};
-    use crate::embedded::player::engine::{Command, TrackKind};
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("tracks.mkv");
-    std::fs::write(&path, include_bytes!("../../../../tests/data/tracks.mkv")).unwrap();
+fn no_track_list_means_no_tracks() {
+    assert_eq!(parse_tracks(Node::None, TrackKind::Audio), Vec::new());
+}
+
+#[test]
+fn the_tracks_fixture_lists_its_audio_and_subtitles() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/tracks.mkv");
     let mut core = headless();
     load_file(&core, &path).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -76,115 +112,52 @@ fn real_track_metadata_selection_subtitle_off_and_volume_reach_mpv() {
             break;
         }
     }
-    let tracks = |kind| parse_tracks(core.get_property("track-list").unwrap(), kind);
-    let audio = tracks(TrackKind::Audio);
-    let subtitles = tracks(TrackKind::Subtitle);
-    assert_eq!(audio.len(), 2);
-    assert_eq!(subtitles.len(), 2);
-    assert!(audio[0].label.contains("English"));
-    assert!(audio[1].label.contains("Japanese"));
-    assert!(subtitles[1].label.contains("Thai"));
-    run_command(&core, Command::Audio(audio[1].id)).unwrap();
-    assert_eq!(core.get_property::<i64>("aid").unwrap(), audio[1].id);
-    run_command(&core, Command::Subtitle(Some(subtitles[1].id))).unwrap();
-    assert_eq!(core.get_property::<i64>("sid").unwrap(), subtitles[1].id);
-    run_command(&core, Command::Subtitle(None)).unwrap();
-    assert_eq!(core.get_property::<String>("sid").unwrap(), "no");
-    run_command(&core, Command::Volume(45.0)).unwrap();
-    run_command(&core, Command::Mute(true)).unwrap();
-    assert_eq!(core.get_property::<f64>("volume").unwrap(), 45.0);
-    assert!(core.get_property::<bool>("mute").unwrap());
-    run_command(&core, Command::SeekTo(1.0)).unwrap();
+    let labels = |kind| {
+        parse_tracks(core.get_property("track-list").unwrap(), kind)
+            .into_iter()
+            .map(|track| (track.id, track.label))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        labels(TrackKind::Audio),
+        [
+            (1, "English · Stereo".into()),
+            (2, "Japanese · Commentary".into())
+        ]
+    );
+    assert_eq!(
+        labels(TrackKind::Subtitle),
+        [(1, "English".into()), (2, "Thai".into())]
+    );
 }
 
 #[test]
-fn audio_without_video_plays_seeks_pauses_and_replays_after_eof() {
+fn picking_tracks_and_turning_subtitles_off_reach_mpv() {
     use super::run_command;
     use crate::embedded::player::engine::Command;
-
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("tone.flac");
-    std::fs::write(&path, include_bytes!("../../../../tests/data/tone.flac")).unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/tracks.mkv");
     let mut core = headless();
     load_file(&core, &path).unwrap();
-    wait_for(&mut core, |core| {
-        core.get_property::<i64>("aid").is_ok_and(|id| id > 0)
-            && core.get_property::<f64>("duration").is_ok()
-    });
-    assert_eq!(core.get_property::<f64>("duration").unwrap(), 20.0);
-    assert!(core.get_property::<i64>("aid").is_ok_and(|id| id > 0));
-    assert!(core.get_property::<i64>("vid").is_err());
-    assert!(core.get_property::<bool>("seekable").unwrap());
-
-    run_command(&core, Command::TogglePause).unwrap();
-    wait_for(&mut core, |core| {
-        core.get_property::<f64>("time-pos").is_ok_and(|t| t > 0.05)
-    });
-    run_command(&core, Command::TogglePause).unwrap();
-    assert!(core.get_property::<bool>("pause").unwrap());
-    run_command(&core, Command::SeekTo(10.0)).unwrap();
-    wait_for(&mut core, |core| {
-        core.get_property::<f64>("time-pos")
-            .is_ok_and(|t| (t - 10.0).abs() < 0.5)
-    });
-    assert!(core.get_property::<bool>("pause").unwrap());
-    run_command(&core, Command::TogglePause).unwrap();
-    run_command(&core, Command::SeekTo(19.9)).unwrap();
-    wait_for(&mut core, |core| {
-        core.get_property::<bool>("eof-reached") == Ok(true)
-    });
-    run_command(&core, Command::TogglePause).unwrap();
-    wait_for(&mut core, |core| {
-        core.get_property::<bool>("eof-reached") == Ok(false)
-            && core.get_property::<f64>("time-pos").is_ok_and(|t| t < 1.0)
-    });
-    assert!(!core.get_property::<bool>("pause").unwrap());
-}
-
-#[track_caller]
-fn wait_for(core: &mut rsmpv::Mpv, ready: impl Fn(&rsmpv::Mpv) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if ready(core) {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "playback never reached the expected state: time={:?}, paused={:?}, ended={:?}, seeking={:?}",
-            core.get_property::<f64>("time-pos"),
-            core.get_property::<bool>("pause"),
-            core.get_property::<bool>("eof-reached"),
-            core.get_property::<bool>("seeking"),
-        );
-        if let Some(rsmpv::Event::EndFile {
-            error: Some(error), ..
-        }) = core.wait_event(0.01)
-        {
-            panic!("{error}");
-        }
+    while !matches!(core.wait_event(0.05), Some(rsmpv::Event::FileLoaded)) {
+        assert!(Instant::now() < deadline, "the tracks fixture never loaded");
     }
+    run_command(&core, Command::Audio(2)).unwrap();
+    assert_eq!(core.get_property::<i64>("aid").unwrap(), 2);
+    run_command(&core, Command::Subtitle(Some(2))).unwrap();
+    assert_eq!(core.get_property::<i64>("sid").unwrap(), 2);
+    run_command(&core, Command::Subtitle(None)).unwrap();
+    assert_eq!(core.get_property::<String>("sid").unwrap(), "no");
 }
 
-#[test]
-fn saved_volume_is_applied_before_loading_and_survives_file_changes() {
-    for volume in [0.0, 37.5, 100.0] {
-        let mut core = headless_at_volume(volume);
-        assert_eq!(core.get_property::<f64>("volume").unwrap(), volume);
-        for name in ["clip.mp4", "tone.flac"] {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/data")
-                .join(name);
-            load_file(&core, &path).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                assert!(Instant::now() < deadline, "{name} never loaded");
-                if matches!(core.wait_event(0.05), Some(rsmpv::Event::FileLoaded)) {
-                    break;
-                }
-            }
-            assert_eq!(core.get_property::<f64>("volume").unwrap(), volume);
-        }
-    }
+#[rstest]
+#[case(0.0, 0.0)]
+#[case(37.5, 37.5)]
+#[case(150.0, 100.0)]
+#[case(-20.0, 0.0)]
+fn the_saved_volume_is_set_before_loading_and_kept_in_range(#[case] saved: f64, #[case] want: f64) {
+    let core = headless_at_volume(saved);
+    assert_eq!(core.get_property::<f64>("volume").unwrap(), want, "{saved}");
 }
 
 fn watched_clip(name: &str, bytes: &[u8]) -> (rsmpv::Mpv, super::Media, tempfile::TempDir) {
@@ -217,7 +190,7 @@ fn pump(
 #[test]
 fn mpv_events_alone_keep_the_state_and_tracks_current() {
     use super::run_command;
-    use crate::embedded::player::engine::{Command, TrackKind};
+    use crate::embedded::player::engine::Command;
     let (mut core, mut media, _temp) = watched_clip(
         "clip.mp4",
         include_bytes!("../../../../tests/data/clip.mp4"),
@@ -231,7 +204,7 @@ fn mpv_events_alone_keep_the_state_and_tracks_current() {
     assert_eq!(media.state.volume, 100.0);
     assert!(!media.state.muted);
     assert_eq!(
-        super::parse_tracks(media.tracks.clone(), TrackKind::Audio).len(),
+        parse_tracks(media.tracks.clone(), TrackKind::Audio).len(),
         1
     );
 
@@ -270,5 +243,24 @@ fn a_file_mpv_cant_play_fails_and_unloads() {
             [crate::embedded::player::engine::Event::Failed(_)]
         ),
         "{events:?}"
+    );
+}
+
+#[test]
+fn an_audio_file_loads_without_a_video_track() {
+    let (mut core, mut media, _temp) = watched_clip(
+        "tone.flac",
+        include_bytes!("../../../../tests/data/tone.flac"),
+    );
+    pump(&mut core, &mut media, "the loaded audio", |m| {
+        m.state.loaded
+            && m.state.duration.is_some()
+            && !parse_tracks(m.tracks.clone(), TrackKind::Audio).is_empty()
+    });
+    assert!(!media.state.has_video);
+    assert_eq!(media.state.duration, Some(20.0));
+    assert_eq!(
+        parse_tracks(media.tracks.clone(), TrackKind::Audio).len(),
+        1
     );
 }

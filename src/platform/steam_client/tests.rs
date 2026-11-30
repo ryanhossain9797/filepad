@@ -5,6 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rstest::rstest;
+
 use super::{AddError, Steam, can_add, detect, url};
 
 fn executable(path: &Path, contents: &[u8]) {
@@ -41,8 +43,19 @@ fn the_native_client_on_path_wins_then_the_flatpak_then_nothing() {
     );
 }
 
-#[test]
-fn only_launchable_files_can_be_added_judged_by_their_contents() {
+#[rstest]
+#[case("game.desktop", true)]
+#[case("Setup.EXE", true)]
+#[case("Game.AppImage", true)]
+#[case("run.sh", true)]
+#[case("movie.mp4", false)]
+#[case("plain.AppImage", false)]
+#[case("folder.exe", false)]
+#[case("missing", false)]
+fn only_launchable_files_can_be_added_judged_by_their_contents(
+    #[case] name: &str,
+    #[case] addable: bool,
+) {
     let tmp = tempfile::tempdir().unwrap();
     let file = |name: &str| tmp.path().join(name);
     fs::write(file("game.desktop"), "[Desktop Entry]\n").unwrap();
@@ -52,18 +65,7 @@ fn only_launchable_files_can_be_added_judged_by_their_contents() {
     executable(&file("movie.mp4"), b"\0\0\0\x18ftypmp42");
     fs::write(file("plain.AppImage"), b"\x7fELF\x02\x01").unwrap();
     fs::create_dir(file("folder.exe")).unwrap();
-    for (name, addable) in [
-        ("game.desktop", true),
-        ("Setup.EXE", true),
-        ("Game.AppImage", true),
-        ("run.sh", true),
-        ("movie.mp4", false),
-        ("plain.AppImage", false),
-        ("folder.exe", false),
-        ("missing", false),
-    ] {
-        assert_eq!(can_add(&file(name)), addable, "{name}");
-    }
+    assert_eq!(can_add(&file(name)), addable, "{name}");
 }
 
 #[test]
@@ -101,12 +103,16 @@ fn adding_writes_the_sentinel_and_hands_steam_the_url() {
     }
     assert!(sentinel.exists());
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !seen.exists() {
-        assert!(Instant::now() < deadline, "the fake steam never ran");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    std::thread::sleep(Duration::from_millis(50));
-    assert_eq!(fs::read_to_string(&seen).unwrap(), url(&game));
+    let ran = loop {
+        match fs::read_to_string(&seen) {
+            Ok(text) if !text.is_empty() => break text,
+            _ => {
+                assert!(Instant::now() < deadline, "the fake steam never ran");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    assert_eq!(ran, url(&game));
 }
 
 #[test]

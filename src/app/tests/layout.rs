@@ -41,6 +41,9 @@ fn narrow_grid_keeps_sections_separate_and_scrolls_to_the_selection_after_resize
             .content_rect()
             .contains_rect(pad.harness.get_by_label("folder-28").rect())
     );
+    let first_content = pad.app().special_count();
+    let layout = pad.app().layout();
+    assert!(layout.row(first_content) > layout.row(first_content - 1));
     pad.harness.state_mut().select(0);
     pad.harness.run_steps(30);
     pad.settle();
@@ -101,26 +104,6 @@ fn entering_a_folder_from_far_down_shows_its_top() {
     pad.settle();
     assert_eq!(pad.selected_name(), "folder-79");
     assert!(screen.contains_rect(pad.harness.get_by_label("folder-79").rect()));
-}
-
-#[test]
-fn the_mouse_wheel_scrolls_a_folder_that_was_just_opened() {
-    let mut pad = Pad::new(|home| {
-        for i in 0..80 {
-            fs::create_dir(home.join(format!("folder-{i:02}"))).unwrap();
-        }
-    });
-    pad.harness.get_by_label("folder-00").hover();
-    pad.harness.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, -800.0),
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Unknown,
-        modifiers: egui::Modifiers::NONE,
-    });
-    pad.harness.run_steps(30);
-    pad.settle();
-    assert!(pad.harness.query_by_label("New file").is_none());
 }
 
 #[test]

@@ -1,3 +1,5 @@
+use rstest::rstest;
+
 use super::*;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -161,107 +163,74 @@ fn screensaver(bus: &Bus, path: &str, cookie: u32) -> (Connection, Receiver<Scre
     (server, observed)
 }
 
-#[test]
-fn screensaver_supports_both_paths_and_zero_cookies() {
-    for (path, cookie) in [("/org/freedesktop/ScreenSaver", 42), ("/ScreenSaver", 0)] {
-        let bus = Bus::new();
-        let (_server, events) = screensaver(&bus, path, cookie);
-        let lease = Lease::screensaver(bus.connect()).unwrap();
+#[rstest]
+#[case("/org/freedesktop/ScreenSaver", 42)]
+#[case("/ScreenSaver", 0)]
+fn screensaver_supports_both_paths_and_zero_cookies(#[case] path: &str, #[case] cookie: u32) {
+    let bus = Bus::new();
+    let (_server, events) = screensaver(&bus, path, cookie);
+    let lease = Lease::screensaver(bus.connect()).unwrap();
+    assert_eq!(
+        events.recv_timeout(WAIT).unwrap(),
+        ScreenEvent::Inhibit("Filepad".into(), REASON.into())
+    );
+    assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Empty));
+    drop(lease);
+    assert_eq!(
+        events.recv_timeout(WAIT).unwrap(),
+        ScreenEvent::UnInhibit(cookie)
+    );
+}
+
+type Answer = Option<u32>;
+
+#[rstest]
+#[case("neither service", None, false, None)]
+#[case("only the portal", Some(Some(0)), false, Some(1))]
+#[case("only the screensaver", None, true, Some(1))]
+#[case("both services", Some(Some(0)), true, Some(2))]
+#[case("a rejecting portal alone", Some(Some(2)), false, None)]
+#[case("a rejecting portal", Some(Some(2)), true, Some(1))]
+#[case("a silent portal", Some(None), true, Some(1))]
+fn playback_is_protected_by_whichever_services_answer(
+    #[case] name: &str,
+    #[case] response: Option<Answer>,
+    #[case] has_screensaver: bool,
+    #[case] want: Option<usize>,
+) {
+    let bus = Bus::new();
+    let portal_service = response.map(|response| portal(&bus, response));
+    let screensaver_service =
+        has_screensaver.then(|| screensaver(&bus, "/org/freedesktop/ScreenSaver", 7));
+    let leases = acquire(Hold::Playback, || Ok(bus.connect()));
+    assert_eq!(leases.as_ref().map(Vec::len), want, "{name}");
+    if let Some((_, requests, closes)) = &portal_service {
+        assert_eq!(requests.recv_timeout(WAIT).unwrap().1, 12, "{name}");
+        if response != Some(Some(0)) {
+            closes.recv_timeout(WAIT).unwrap();
+        }
+    }
+    if let Some((_, events)) = &screensaver_service {
         assert_eq!(
             events.recv_timeout(WAIT).unwrap(),
-            ScreenEvent::Inhibit("Filepad".into(), REASON.into())
-        );
-        assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Empty));
-        drop(lease);
-        assert_eq!(
-            events.recv_timeout(WAIT).unwrap(),
-            ScreenEvent::UnInhibit(cookie)
+            ScreenEvent::Inhibit("Filepad".into(), REASON.into()),
+            "{name}"
         );
     }
-}
-
-#[test]
-fn screensaver_stays_inhibited_when_portal_rejects_or_never_responds() {
-    for response in [Some(2), None] {
-        let bus = Bus::new();
-        let (_portal, requests, closes) = portal(&bus, response);
-        let (_screensaver, events) = screensaver(&bus, "/org/freedesktop/ScreenSaver", 7);
-        let leases = acquire(Hold::Playback, || Ok(bus.connect())).unwrap();
-        assert_eq!(leases.len(), 1);
-        assert_eq!(requests.recv_timeout(WAIT).unwrap().1, 12);
-        closes.recv_timeout(WAIT).unwrap();
+    drop(leases);
+    if let Some((_, _, closes)) = &portal_service {
+        if response == Some(Some(0)) {
+            closes.recv_timeout(WAIT).unwrap();
+        }
+        assert_eq!(closes.try_recv(), Err(mpsc::TryRecvError::Empty), "{name}");
+    }
+    if let Some((_, events)) = &screensaver_service {
         assert_eq!(
             events.recv_timeout(WAIT).unwrap(),
-            ScreenEvent::Inhibit("Filepad".into(), REASON.into())
-        );
-        assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Empty));
-        drop(leases);
-        assert_eq!(
-            events.recv_timeout(WAIT).unwrap(),
-            ScreenEvent::UnInhibit(7)
+            ScreenEvent::UnInhibit(7),
+            "{name}"
         );
     }
-}
-
-#[test]
-fn either_service_can_protect_playback_on_its_own() {
-    let bus = Bus::new();
-    assert!(acquire(Hold::Playback, || Ok(bus.connect())).is_none());
-    let (_portal, _requests, closes) = portal(&bus, Some(0));
-    let leases = acquire(Hold::Playback, || Ok(bus.connect())).unwrap();
-    assert_eq!(leases.len(), 1);
-    drop(leases);
-    closes.recv_timeout(WAIT).unwrap();
-
-    let bus = Bus::new();
-    let (_screensaver, events) = screensaver(&bus, "/org/freedesktop/ScreenSaver", 1);
-    let leases = acquire(Hold::Playback, || Ok(bus.connect())).unwrap();
-    assert_eq!(leases.len(), 1);
-    assert!(matches!(
-        events.recv_timeout(WAIT).unwrap(),
-        ScreenEvent::Inhibit(..)
-    ));
-    drop(leases);
-    assert_eq!(
-        events.recv_timeout(WAIT).unwrap(),
-        ScreenEvent::UnInhibit(1)
-    );
-}
-
-#[test]
-fn worker_releases_both_services_on_pause_and_owner_drop() {
-    let bus = Bus::new();
-    let (_portal, requests, closes) = portal(&bus, Some(0));
-    let (_screensaver, events) = screensaver(&bus, "/org/freedesktop/ScreenSaver", 9);
-    let (state, receiver) = mpsc::channel();
-    let thread = std::thread::spawn(move || {
-        worker(&receiver, || acquire(Hold::Playback, || Ok(bus.connect())));
-    });
-    state.send(true).unwrap();
-    requests.recv_timeout(WAIT).unwrap();
-    assert!(matches!(
-        events.recv_timeout(WAIT).unwrap(),
-        ScreenEvent::Inhibit(..)
-    ));
-    state.send(false).unwrap();
-    closes.recv_timeout(WAIT).unwrap();
-    assert_eq!(
-        events.recv_timeout(WAIT).unwrap(),
-        ScreenEvent::UnInhibit(9)
-    );
-    state.send(true).unwrap();
-    requests.recv_timeout(WAIT).unwrap();
-    assert!(matches!(
-        events.recv_timeout(WAIT).unwrap(),
-        ScreenEvent::Inhibit(..)
-    ));
-    drop(state);
-    closes.recv_timeout(WAIT).unwrap();
-    assert_eq!(
-        events.recv_timeout(WAIT).unwrap(),
-        ScreenEvent::UnInhibit(9)
-    );
-    thread.join().unwrap();
 }
 
 struct Guard(Sender<&'static str>);

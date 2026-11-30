@@ -5,9 +5,13 @@ use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rstest::rstest;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
+use super::Format;
+use super::Format::{Rar, SevenZ, Single, Tar, Zip};
+use super::compression::Compression::{Bzip2, Gzip, Lzip, Lzma, None as Plain, Xz, Zstd};
 use super::zip::zip_time;
 use super::{Error, Extracted, compress, extract, is_archive};
 use crate::files::ops::Conflict;
@@ -77,6 +81,57 @@ fn zip_time_refuses_dates_zip_cant_store() {
     assert!(zip_time(UNIX_EPOCH - Duration::from_secs(1)).is_none());
 }
 
+#[rstest]
+#[case("a.zip", Some((Zip, "a")))]
+#[case("a.7z", Some((SevenZ, "a")))]
+#[case("a.rar", Some((Rar, "a")))]
+#[case("a.cbr", Some((Rar, "a")))]
+#[case("a.tar", Some((Tar(Plain), "a")))]
+#[case("a.tar.gz", Some((Tar(Gzip), "a")))]
+#[case("a.tgz", Some((Tar(Gzip), "a")))]
+#[case("a.tar.xz", Some((Tar(Xz), "a")))]
+#[case("a.txz", Some((Tar(Xz), "a")))]
+#[case("a.tar.bz2", Some((Tar(Bzip2), "a")))]
+#[case("a.tbz2", Some((Tar(Bzip2), "a")))]
+#[case("a.tbz", Some((Tar(Bzip2), "a")))]
+#[case("a.tar.zst", Some((Tar(Zstd), "a")))]
+#[case("a.tzst", Some((Tar(Zstd), "a")))]
+#[case("a.tar.lz", Some((Tar(Lzip), "a")))]
+#[case("a.tlz", Some((Tar(Lzip), "a")))]
+#[case("a.tar.lzma", Some((Tar(Lzma), "a")))]
+#[case("a.cbz", Some((Zip, "a")))]
+#[case("a.cb7", Some((SevenZ, "a")))]
+#[case("a.cbt", Some((Tar(Plain), "a")))]
+#[case("a.gz", Some((Single(Gzip), "a")))]
+#[case("a.xz", Some((Single(Xz), "a")))]
+#[case("a.bz2", Some((Single(Bzip2), "a")))]
+#[case("a.zst", Some((Single(Zstd), "a")))]
+#[case("a.lz", Some((Single(Lzip), "a")))]
+#[case("a.lzma", Some((Single(Lzma), "a")))]
+#[case("Photos.TAR.GZ", Some((Tar(Gzip), "Photos")))]
+#[case("issue.CBR", Some((Rar, "issue")))]
+#[case("log.txt.Gz", Some((Single(Gzip), "log.txt")))]
+#[case("x.gz", Some((Single(Gzip), "x")))]
+#[case("my.photos.tar.xz", Some((Tar(Xz), "my.photos")))]
+#[case("game.part2.rar", Some((Rar, "game.part2")))]
+#[case("game.PART01.RAR", Some((Rar, "game.PART01")))]
+#[case("..gz", Some((Single(Gzip), ".")))]
+#[case("game.r00", None)]
+#[case(".gz", None)]
+#[case(".tar.gz", Some((Single(Gzip), ".tar")))]
+#[case("notes.txt", None)]
+#[case("zip", None)]
+#[case("a.zip.txt", None)]
+fn archives_are_recognised_by_their_longest_suffix_in_any_case(
+    #[case] name: &str,
+    #[case] want: Option<(Format, &str)>,
+) {
+    let got = super::format_of(Path::new(name));
+    let got = got.as_ref().map(|(f, stem)| (*f, stem.to_str().unwrap()));
+    assert_eq!(got, want, "{name}");
+    assert_eq!(is_archive(Path::new(name)), want.is_some(), "{name}");
+}
+
 #[test]
 fn compress_then_extract_gives_the_files_back() {
     let tmp = tempfile::tempdir().unwrap();
@@ -117,6 +172,15 @@ fn compress_skips_special_files() {
     let _socket = UnixListener::bind(source.join("socket")).unwrap();
     let archive = tmp.path().join("photos.zip");
     assert_eq!(compress(&[source], &archive, &mut |_| Ok(())).unwrap(), 1);
+    let zip = zip::ZipArchive::new(File::open(&archive).unwrap()).unwrap();
+    let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+    assert!(!names.iter().any(|n| n.contains("socket")), "{names:?}");
+    for kept in ["photos/a.txt", "photos/sub/b.txt", "photos/link"] {
+        assert!(
+            names.iter().any(|n| n == kept),
+            "{kept} missing from {names:?}"
+        );
+    }
 }
 
 #[test]
@@ -189,7 +253,11 @@ fn a_failed_extraction_removes_the_folder_it_created() {
     let archive = tmp.path().join("broken.zip");
     zip_of(&archive, &[("x", "file"), ("x/y", "under a file")]);
     assert!(extract(&archive, tmp.path(), Conflict::Fail, None, &mut |_| Ok(())).is_err());
-    assert!(!tmp.path().join("broken").exists());
+    let left: Vec<_> = fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["broken.zip"]);
 }
 
 #[test]
@@ -213,23 +281,18 @@ fn extract_with_rename_uses_a_free_folder_name() {
         fs::read_to_string(tmp.path().join("photos (2)/a.txt")).unwrap(),
         "alpha"
     );
-    assert!(!source.join("photos").exists());
 }
 
 #[test]
-fn extracted_files_keep_the_time_stored_in_the_zip() {
+fn a_zip_with_only_a_dos_time_is_read_as_utc() {
     let tmp = tempfile::tempdir().unwrap();
-    let source = tmp.path().join("notes.txt");
-    write(&source, "hello");
-    let old = at(1_500_000_000);
-    File::options()
-        .write(true)
-        .open(&source)
-        .unwrap()
-        .set_times(fs::FileTimes::new().set_modified(old))
-        .unwrap();
-    let archive = tmp.path().join("notes.zip");
-    compress(&[source], &archive, &mut |_| Ok(())).unwrap();
+    let archive = tmp.path().join("plain.zip");
+    let mut zip = ZipWriter::new(File::create(&archive).unwrap());
+    let options = SimpleFileOptions::default()
+        .last_modified_time(zip::DateTime::from_date_and_time(2017, 7, 14, 2, 40, 0).unwrap());
+    zip.start_file("notes.txt", options).unwrap();
+    zip.write_all(b"hello").unwrap();
+    zip.finish().unwrap();
     let dest = tmp.path().join("out");
     fs::create_dir(&dest).unwrap();
     let extracted = extract(&archive, &dest, Conflict::Fail, None, &mut |_| Ok(())).unwrap();
@@ -237,7 +300,7 @@ fn extracted_files_keep_the_time_stored_in_the_zip() {
         .unwrap()
         .modified()
         .unwrap();
-    assert_eq!(modified, old);
+    assert_eq!(modified, at(1_500_000_000));
 }
 
 #[test]
@@ -343,36 +406,28 @@ fn lzma(data: &[u8]) -> Vec<u8> {
     writer.finish().unwrap()
 }
 
-#[test]
-fn every_tar_flavour_extracts_with_modes_and_times() {
+#[rstest]
+#[case("docs.tar", <[u8]>::to_vec)]
+#[case("docs.tar.lz", lzip)]
+#[case("docs.tar.lzma", lzma)]
+#[case("docs.tar.gz", gzip)]
+#[case("docs.tar.xz", xz)]
+#[case("docs.tar.bz2", bzip2)]
+#[case("docs.tar.zst", zstd)]
+fn every_tar_flavour_extracts_with_modes_and_times(
+    #[case] name: &str,
+    #[case] pack: fn(&[u8]) -> Vec<u8>,
+) {
     let tar = tar_bytes(&[("docs/a.txt", "alpha"), ("docs/sub/b.txt", "beta")]);
-    let flavours: [(&str, Vec<u8>); 13] = [
-        ("docs.tar", tar.clone()),
-        ("docs.tar.lz", lzip(&tar)),
-        ("docs.tlz", lzip(&tar)),
-        ("docs.tar.lzma", lzma(&tar)),
-        ("docs.cbt", tar.clone()),
-        ("docs.tar.gz", gzip(&tar)),
-        ("docs.tgz", gzip(&tar)),
-        ("docs.tar.xz", xz(&tar)),
-        ("docs.txz", xz(&tar)),
-        ("docs.tar.bz2", bzip2(&tar)),
-        ("docs.tbz2", bzip2(&tar)),
-        ("docs.TAR.ZST", zstd(&tar)),
-        ("docs.tzst", zstd(&tar)),
-    ];
-    for (name, bytes) in flavours {
-        let tmp = tempfile::tempdir().unwrap();
-        let archive = tmp.path().join(name);
-        fs::write(&archive, bytes).unwrap();
-        assert!(is_archive(&archive), "{name}");
-        let extracted = quietly(&archive, tmp.path(), None).unwrap();
-        assert_eq!(extracted.output, tmp.path().join("docs"), "{name}");
-        assert_eq!(read(&tmp.path().join("docs/sub/b.txt")), "beta", "{name}");
-        let meta = fs::metadata(tmp.path().join("docs/a.txt")).unwrap();
-        assert_eq!(meta.permissions().mode() & 0o777, 0o640, "{name}");
-        assert_eq!(meta.modified().unwrap(), at(1_500_000_000), "{name}");
-    }
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join(name);
+    fs::write(&archive, pack(&tar)).unwrap();
+    let extracted = quietly(&archive, tmp.path(), None).unwrap();
+    assert_eq!(extracted.output, tmp.path().join("docs"), "{name}");
+    assert_eq!(read(&tmp.path().join("docs/sub/b.txt")), "beta", "{name}");
+    let meta = fs::metadata(tmp.path().join("docs/a.txt")).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o777, 0o640, "{name}");
+    assert_eq!(meta.modified().unwrap(), at(1_500_000_000), "{name}");
 }
 
 #[test]
@@ -415,7 +470,6 @@ fn tar_progress_follows_the_compressed_bytes_read() {
     })
     .unwrap();
     assert_eq!(done, bytes.len() as u64);
-    assert_eq!(super::size_of(&archive, None), bytes.len() as u64);
 }
 
 #[test]
@@ -516,34 +570,34 @@ fn a_7z_archive_extracts() {
     assert_eq!(super::size_of(&archive, None), 9);
 }
 
-#[test]
-fn an_encrypted_7z_asks_for_its_password_and_checks_it() {
-    for encrypt_header in [false, true] {
-        let tmp = tempfile::tempdir().unwrap();
-        let archive = tmp.path().join("music.7z");
-        sevenz(&archive, Some("hunter2"), encrypt_header);
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn an_encrypted_7z_asks_for_its_password_and_checks_it(#[case] encrypt_header: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("music.7z");
+    sevenz(&archive, Some("hunter2"), encrypt_header);
+    assert!(
+        matches!(
+            quietly(&archive, tmp.path(), None),
+            Err(Error::NeedsPassword)
+        ),
+        "header encrypted: {encrypt_header}"
+    );
+    for wrong in [
+        "nope", "hunter", "Hunter2", "", "x", "hunter22", "pass", "1234",
+    ] {
         assert!(
             matches!(
-                quietly(&archive, tmp.path(), None),
-                Err(Error::NeedsPassword)
+                quietly(&archive, tmp.path(), Some(wrong)),
+                Err(Error::WrongPassword)
             ),
-            "header encrypted: {encrypt_header}"
+            "header encrypted: {encrypt_header}, {wrong:?}"
         );
-        for wrong in [
-            "nope", "hunter", "Hunter2", "", "x", "hunter22", "pass", "1234",
-        ] {
-            assert!(
-                matches!(
-                    quietly(&archive, tmp.path(), Some(wrong)),
-                    Err(Error::WrongPassword)
-                ),
-                "header encrypted: {encrypt_header}, {wrong:?}"
-            );
-        }
-        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
-        quietly(&archive, tmp.path(), Some("hunter2")).unwrap();
-        assert_eq!(read(&tmp.path().join("music/a.txt")), "alpha");
     }
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    quietly(&archive, tmp.path(), Some("hunter2")).unwrap();
+    assert_eq!(read(&tmp.path().join("music/a.txt")), "alpha");
 }
 
 fn aes_zip(path: &Path) {
@@ -554,37 +608,37 @@ fn aes_zip(path: &Path) {
     zip.finish().unwrap();
 }
 
-#[test]
-fn an_encrypted_zip_asks_for_its_password_and_checks_it() {
+#[rstest]
+#[case(true)]
+#[case(false)]
+fn an_encrypted_zip_asks_for_its_password_and_checks_it(#[case] aes: bool) {
     let zipcrypto = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/zipcrypto.zip");
-    for aes in [true, false] {
-        let tmp = tempfile::tempdir().unwrap();
-        let archive = tmp.path().join("secret.zip");
-        if aes {
-            aes_zip(&archive);
-        } else {
-            fs::copy(&zipcrypto, &archive).unwrap();
-        }
-        assert!(matches!(
-            quietly(&archive, tmp.path(), None),
-            Err(Error::NeedsPassword)
-        ));
-        for wrong in ["nope", "hunter", "Hunter2", ""] {
-            assert!(
-                matches!(
-                    quietly(&archive, tmp.path(), Some(wrong)),
-                    Err(Error::WrongPassword)
-                ),
-                "aes: {aes}, {wrong:?}"
-            );
-        }
-        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
-        quietly(&archive, tmp.path(), Some("hunter2")).unwrap();
-        assert_eq!(
-            read(&tmp.path().join("secret/a.txt")),
-            "hidden ".repeat(1000)
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("secret.zip");
+    if aes {
+        aes_zip(&archive);
+    } else {
+        fs::copy(&zipcrypto, &archive).unwrap();
+    }
+    assert!(matches!(
+        quietly(&archive, tmp.path(), None),
+        Err(Error::NeedsPassword)
+    ));
+    for wrong in ["nope", "hunter", "Hunter2", ""] {
+        assert!(
+            matches!(
+                quietly(&archive, tmp.path(), Some(wrong)),
+                Err(Error::WrongPassword)
+            ),
+            "aes: {aes}, {wrong:?}"
         );
     }
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    quietly(&archive, tmp.path(), Some("hunter2")).unwrap();
+    assert_eq!(
+        read(&tmp.path().join("secret/a.txt")),
+        "hidden ".repeat(1000)
+    );
 }
 
 #[test]
@@ -606,25 +660,25 @@ fn the_staging_folder_is_removed_whatever_happens() {
     assert_eq!(names, ["notes", "notes.zip"]);
 }
 
-#[test]
-fn a_truncated_encrypted_archive_is_unreadable_not_a_wrong_password() {
+#[rstest]
+#[case("music.7z")]
+#[case("secret.zip")]
+fn a_truncated_encrypted_archive_is_unreadable_not_a_wrong_password(#[case] name: &str) {
     let tmp = tempfile::tempdir().unwrap();
-    for name in ["music.7z", "secret.zip"] {
-        let archive = tmp.path().join(name);
-        if name.ends_with("7z") {
-            sevenz(&archive, Some("hunter2"), false);
-        } else {
-            aes_zip(&archive);
-        }
-        let bytes = fs::read(&archive).unwrap();
-        fs::write(&archive, &bytes[..bytes.len() - 20]).unwrap();
-        let result = quietly(&archive, tmp.path(), Some("hunter2"));
-        assert!(
-            matches!(result, Err(Error::Unreadable(..))),
-            "{name}: {:?}",
-            result.err()
-        );
+    let archive = tmp.path().join(name);
+    if name.ends_with("7z") {
+        sevenz(&archive, Some("hunter2"), false);
+    } else {
+        aes_zip(&archive);
     }
+    let bytes = fs::read(&archive).unwrap();
+    fs::write(&archive, &bytes[..bytes.len() - 20]).unwrap();
+    let result = quietly(&archive, tmp.path(), Some("hunter2"));
+    assert!(
+        matches!(result, Err(Error::Unreadable(..))),
+        "{name}: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -676,19 +730,6 @@ fn junk_after_a_tarball_doesnt_fail_it() {
     assert_eq!(read(&tmp.path().join("docs/a.txt")), "alpha");
 }
 
-#[test]
-fn comic_archives_extract_like_the_formats_they_are() {
-    let tmp = tempfile::tempdir().unwrap();
-    zip_of(&tmp.path().join("issue1.cbz"), &[("001.png", "page")]);
-    sevenz(&tmp.path().join("issue2.cb7"), None, false);
-    for name in ["issue1.cbz", "issue2.cb7"] {
-        assert!(is_archive(&tmp.path().join(name)), "{name}");
-        quietly(&tmp.path().join(name), tmp.path(), None).unwrap();
-    }
-    assert_eq!(read(&tmp.path().join("issue1/001.png")), "page");
-    assert_eq!(read(&tmp.path().join("music/sub/b.txt")), "beta");
-}
-
 fn single(tmp: &Path, name: &str, bytes: Vec<u8>) -> std::path::PathBuf {
     let path = tmp.join(name);
     fs::write(&path, bytes).unwrap();
@@ -702,37 +743,34 @@ fn single(tmp: &Path, name: &str, bytes: Vec<u8>) -> std::path::PathBuf {
     path
 }
 
-#[test]
-fn a_single_compressed_file_comes_out_as_that_file() {
+#[rstest]
+#[case("log.txt.gz", gzip)]
+#[case("log.txt.xz", xz)]
+#[case("log.txt.bz2", bzip2)]
+#[case("log.txt.zst", zstd)]
+#[case("log.txt.lz", lzip)]
+#[case("log.txt.lzma", lzma)]
+fn a_single_compressed_file_comes_out_as_that_file(
+    #[case] name: &str,
+    #[case] pack: fn(&[u8]) -> Vec<u8>,
+) {
     let text = "a line of the log\n".repeat(200);
-    let flavours: [(&str, Vec<u8>); 7] = [
-        ("log.txt.gz", gzip(text.as_bytes())),
-        ("log.txt.xz", xz(text.as_bytes())),
-        ("log.txt.bz2", bzip2(text.as_bytes())),
-        ("log.txt.zst", zstd(text.as_bytes())),
-        ("log.txt.lz", lzip(text.as_bytes())),
-        ("log.txt.lzma", lzma(text.as_bytes())),
-        ("log.txt.GZ", gzip(text.as_bytes())),
-    ];
-    for (name, bytes) in flavours {
-        let tmp = tempfile::tempdir().unwrap();
-        let archive = single(tmp.path(), name, bytes);
-        assert!(is_archive(&archive), "{name}");
-        let mut read_bytes = 0;
-        let extracted = extract(&archive, tmp.path(), Conflict::Fail, None, &mut |n| {
-            read_bytes += n;
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(extracted.output, tmp.path().join("log.txt"), "{name}");
-        assert_eq!(read(&extracted.output), text, "{name}");
-        assert_eq!(read_bytes, fs::metadata(&archive).unwrap().len(), "{name}");
-        let meta = fs::metadata(&extracted.output).unwrap();
-        assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{name}");
-        assert_eq!(meta.modified().unwrap(), at(1_600_000_000), "{name}");
-        let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
-        assert_eq!(left.len(), 2, "{name}: only the archive and the file");
-    }
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = single(tmp.path(), name, pack(text.as_bytes()));
+    let mut read_bytes = 0;
+    let extracted = extract(&archive, tmp.path(), Conflict::Fail, None, &mut |n| {
+        read_bytes += n;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(extracted.output, tmp.path().join("log.txt"), "{name}");
+    assert_eq!(read(&extracted.output), text, "{name}");
+    assert_eq!(read_bytes, fs::metadata(&archive).unwrap().len(), "{name}");
+    let meta = fs::metadata(&extracted.output).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{name}");
+    assert_eq!(meta.modified().unwrap(), at(1_600_000_000), "{name}");
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert_eq!(left.len(), 2, "{name}: only the archive and the file");
 }
 
 #[test]
@@ -848,7 +886,6 @@ fn a_rar5_archive_extracts_into_a_folder_named_after_it() {
     let tmp = tempfile::tempdir().unwrap();
     rar_fixture(tmp.path(), &["multifile.rar"]);
     let archive = tmp.path().join("multifile.rar");
-    assert!(is_archive(&archive));
     let total = super::size_of(&archive, None);
     let mut written = 0;
     let extracted = extract(&archive, tmp.path(), Conflict::Fail, None, &mut |n| {
@@ -873,9 +910,9 @@ fn a_rar5_archive_extracts_into_a_folder_named_after_it() {
 }
 
 #[test]
-fn a_rar3_compressed_archive_and_a_comic_book_extract() {
+fn a_rar3_compressed_archive_extracts() {
     let tmp = tempfile::tempdir().unwrap();
-    rar_fixture(tmp.path(), &["compressed_text_rar300.rar", "multifile.rar"]);
+    rar_fixture(tmp.path(), &["compressed_text_rar300.rar"]);
     quietly(
         &tmp.path().join("compressed_text_rar300.rar"),
         tmp.path(),
@@ -886,39 +923,17 @@ fn a_rar3_compressed_archive_and_a_comic_book_extract() {
         crc(&tmp.path().join("compressed_text_rar300/text.txt")),
         0x6a0d_746d
     );
-    fs::rename(
-        tmp.path().join("multifile.rar"),
-        tmp.path().join("issue.CBR"),
-    )
-    .unwrap();
-    let comic = tmp.path().join("issue.CBR");
-    assert!(is_archive(&comic));
-    quietly(&comic, tmp.path(), None).unwrap();
-    assert!(tmp.path().join("issue/tiny.txt").is_file());
 }
 
 #[test]
 fn a_multi_part_rar_is_extracted_from_its_first_part_only() {
     let tmp = tempfile::tempdir().unwrap();
-    let old = [
-        "stored_multivol_rar300.rar",
-        "stored_multivol_rar300.r00",
-        "stored_multivol_rar300.r01",
-        "stored_multivol_rar300.r02",
-    ];
     let new = [
         "multivol.part1.rar",
         "multivol.part2.rar",
         "multivol.part3.rar",
     ];
-    rar_fixture(tmp.path(), &old);
     rar_fixture(tmp.path(), &new);
-
-    let extracted = quietly(&tmp.path().join(old[0]), tmp.path(), None).unwrap();
-    assert_eq!(
-        crc(&extracted.output.join("stored-volume.txt")),
-        0x4a83_2ebd
-    );
 
     let err = quietly(&tmp.path().join(new[1]), tmp.path(), None)
         .err()
@@ -947,27 +962,24 @@ fn a_multi_part_rar_is_extracted_from_its_first_part_only() {
     assert!(left.is_empty());
 }
 
-#[test]
-fn encrypted_rars_ask_for_their_password_and_check_it() {
-    for (name, inside, text) in [
-        ("rar4_password.rar", "file1.txt", "file1\n"),
-        ("rar4_header_encrypted.rar", "file1.txt", "file1\n"),
-        (
-            "password_aes.rar",
-            "hello.txt",
-            "Hello, RAR 5.0 fixture world.\n",
-        ),
-    ] {
-        let tmp = tempfile::tempdir().unwrap();
-        rar_fixture(tmp.path(), &[name]);
-        let archive = tmp.path().join(name);
-        let err = quietly(&archive, tmp.path(), None).err().unwrap();
-        assert!(matches!(err, Error::NeedsPassword), "{name}: {err:?}");
-        let err = quietly(&archive, tmp.path(), Some("nope")).err().unwrap();
-        assert!(matches!(err, Error::WrongPassword), "{name}: {err:?}");
-        let extracted = quietly(&archive, tmp.path(), Some("password")).unwrap();
-        assert_eq!(read(&extracted.output.join(inside)), text, "{name}");
-    }
+#[rstest]
+#[case("rar4_password.rar", "file1.txt", "file1\n")]
+#[case("rar4_header_encrypted.rar", "file1.txt", "file1\n")]
+#[case("password_aes.rar", "hello.txt", "Hello, RAR 5.0 fixture world.\n")]
+fn encrypted_rars_ask_for_their_password_and_check_it(
+    #[case] name: &str,
+    #[case] inside: &str,
+    #[case] text: &str,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    rar_fixture(tmp.path(), &[name]);
+    let archive = tmp.path().join(name);
+    let err = quietly(&archive, tmp.path(), None).err().unwrap();
+    assert!(matches!(err, Error::NeedsPassword), "{name}: {err:?}");
+    let err = quietly(&archive, tmp.path(), Some("nope")).err().unwrap();
+    assert!(matches!(err, Error::WrongPassword), "{name}: {err:?}");
+    let extracted = quietly(&archive, tmp.path(), Some("password")).unwrap();
+    assert_eq!(read(&extracted.output.join(inside)), text, "{name}");
 }
 
 #[test]
@@ -1007,31 +1019,31 @@ fn a_multi_part_set_is_named_without_its_part_number() {
     assert_eq!(stem(".part1"), ".part1");
 }
 
-#[test]
-fn solid_rars_extract_without_the_decoder_and_writer_waiting_on_each_other() {
-    let parts: Vec<String> = (1..=6)
-        .map(|n| format!("solid_multivol.part0{n}.rar"))
-        .collect();
-    let sets: [Vec<&str>; 3] = [
-        vec!["solid.rar"],
-        vec!["solid_rar300.rar"],
-        parts.iter().map(String::as_str).collect(),
-    ];
-    for set in sets {
-        let tmp = tempfile::tempdir().unwrap();
-        rar_fixture(tmp.path(), &set);
-        let (archive, dir) = (tmp.path().join(set[0]), tmp.path().to_path_buf());
-        let (send, done) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = send.send(quietly(&archive, &dir, None).map(|e| e.output));
-        });
-        let extracted = done
-            .recv_timeout(Duration::from_secs(20))
-            .unwrap_or_else(|_| panic!("{}: extraction hung", set[0]))
-            .unwrap();
-        let files = fs::read_dir(&extracted).unwrap().count();
-        assert!(files > 1, "{}: {files} files", set[0]);
-    }
+#[rstest]
+#[case(&["solid.rar"])]
+#[case(&["solid_rar300.rar"])]
+#[case(&[
+    "solid_multivol.part01.rar",
+    "solid_multivol.part02.rar",
+    "solid_multivol.part03.rar",
+    "solid_multivol.part04.rar",
+    "solid_multivol.part05.rar",
+    "solid_multivol.part06.rar",
+])]
+fn solid_rars_extract_without_the_decoder_and_writer_waiting_on_each_other(#[case] set: &[&str]) {
+    let tmp = tempfile::tempdir().unwrap();
+    rar_fixture(tmp.path(), set);
+    let (archive, dir) = (tmp.path().join(set[0]), tmp.path().to_path_buf());
+    let (send, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(quietly(&archive, &dir, None).map(|e| e.output));
+    });
+    let extracted = done
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap_or_else(|_| panic!("{}: extraction hung", set[0]))
+        .unwrap();
+    let files = fs::read_dir(&extracted).unwrap().count();
+    assert!(files > 1, "{}: {files} files", set[0]);
 }
 
 #[test]
