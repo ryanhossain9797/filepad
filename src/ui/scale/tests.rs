@@ -1,3 +1,5 @@
+use rstest::rstest;
+
 use super::*;
 
 fn settings() -> (tempfile::TempDir, Settings) {
@@ -21,14 +23,15 @@ fn display(name: &str) -> Display {
     }
 }
 
-#[test]
-fn fitting_uses_real_pixels_and_ignores_guessed_dpi() {
-    for native in [1.0, 2.25, 3.0] {
-        assert_eq!(base_scale(true, native, vec2(1280.0, 800.0)), 1.0);
-        assert_eq!(base_scale(true, native, vec2(1920.0, 1080.0)), 1.35);
-        assert_eq!(base_scale(true, native, vec2(3840.0, 2160.0)), 2.7);
-        assert_eq!(base_scale(false, native, vec2(3840.0, 2160.0)), native);
-    }
+#[rstest]
+#[case(1.0)]
+#[case(2.25)]
+#[case(3.0)]
+fn fitting_uses_real_pixels_and_ignores_guessed_dpi(#[case] native: f32) {
+    assert_eq!(base_scale(true, native, vec2(1280.0, 800.0)), 1.0);
+    assert_eq!(base_scale(true, native, vec2(1920.0, 1080.0)), 1.35);
+    assert_eq!(base_scale(true, native, vec2(3840.0, 2160.0)), 2.7);
+    assert_eq!(base_scale(false, native, vec2(3840.0, 2160.0)), native);
 }
 
 fn at(scale: &mut Scale, name: &str, now: f64, settings: &Settings) {

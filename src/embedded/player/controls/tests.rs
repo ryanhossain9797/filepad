@@ -1,3 +1,5 @@
+use rstest::rstest;
+
 use super::*;
 use crate::ui::autohide::HIDE_AFTER;
 
@@ -160,17 +162,14 @@ fn track_picker_stays_visible_for_reading_until_explicitly_hidden() {
     assert!(!controls.bar.visible);
 }
 
-#[test]
-fn seek_steps_grow_every_half_second_and_stop_at_two_minutes() {
+#[rstest]
+#[case(0, 10.0)]
+#[case(499, 10.0)]
+#[case(500, 30.0)]
+#[case(1000, 60.0)]
+#[case(1500, 120.0)]
+#[case(60_000, 120.0)]
+fn seek_steps_grow_every_half_second_and_stop_at_two_minutes(#[case] held: u64, #[case] step: f64) {
     let ms = std::time::Duration::from_millis;
-    for (held, step) in [
-        (0, 10.0),
-        (499, 10.0),
-        (500, 30.0),
-        (1000, 60.0),
-        (1500, 120.0),
-        (60_000, 120.0),
-    ] {
-        assert_eq!(seek_step(ms(held)), step, "{held} ms");
-    }
+    assert_eq!(seek_step(ms(held)), step, "{held} ms");
 }

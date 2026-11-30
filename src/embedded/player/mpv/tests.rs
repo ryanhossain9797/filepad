@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rsmpv::Node;
+use rstest::rstest;
 
 use super::{builder, load_file, parse_tracks};
 use crate::embedded::player::engine::{Track, TrackKind};
@@ -50,65 +51,48 @@ fn text(value: &str) -> Node {
     Node::String(value.into())
 }
 
-#[test]
-fn track_labels_come_from_language_title_and_origin() {
-    let cases = [
-        (
-            "a known language code",
-            vec![("lang", text("jpn"))],
-            Some("Japanese"),
-        ),
-        (
-            "a two-letter code with a title",
-            vec![("lang", text("en")), ("title", text("Stereo"))],
-            Some("English · Stereo"),
-        ),
-        (
-            "a title equal to the language",
-            vec![("lang", text("tha")), ("title", text("thai"))],
-            Some("Thai"),
-        ),
-        (
-            "an unknown code kept as it is",
-            vec![("lang", text("nld")), ("title", text(" Director "))],
-            Some("nld · Director"),
-        ),
-        (
-            "an undetermined language",
-            vec![("lang", text("und")), ("title", text("Dub"))],
-            Some("Dub"),
-        ),
-        (
-            "nothing to name it by",
-            vec![("lang", text("und"))],
-            Some("Track 7"),
-        ),
-        (
-            "an external file",
-            vec![("external", Node::Flag(true))],
-            Some("Track 7 · External"),
-        ),
-        ("another kind of track", vec![("type", text("audio"))], None),
-        ("no id", vec![("id", Node::None)], None),
-    ];
-    for (name, extra, want) in cases {
-        let mut fields = vec![("type", text("sub")), ("id", Node::Int64(7))];
-        for (key, value) in extra {
-            fields.retain(|(k, _)| *k != key);
-            fields.push((key, value));
-        }
-        fields.push(("selected", Node::Flag(true)));
-        let got = parse_tracks(Node::Array(vec![track(&fields)]), TrackKind::Subtitle);
-        let want: Vec<Track> = want
-            .into_iter()
-            .map(|label| Track {
-                id: 7,
-                label: label.into(),
-                selected: true,
-            })
-            .collect();
-        assert_eq!(got, want, "{name}");
+#[rstest]
+#[case::a_known_language_code(vec![("lang", text("jpn"))], Some("Japanese"))]
+#[case::a_two_letter_code_with_a_title(
+    vec![("lang", text("en")), ("title", text("Stereo"))],
+    Some("English · Stereo")
+)]
+#[case::a_title_equal_to_the_language(
+    vec![("lang", text("tha")), ("title", text("thai"))],
+    Some("Thai")
+)]
+#[case::an_unknown_code_kept_as_it_is(
+    vec![("lang", text("nld")), ("title", text(" Director "))],
+    Some("nld · Director")
+)]
+#[case::an_undetermined_language(
+    vec![("lang", text("und")), ("title", text("Dub"))],
+    Some("Dub")
+)]
+#[case::nothing_to_name_it_by(vec![("lang", text("und"))], Some("Track 7"))]
+#[case::an_external_file(vec![("external", Node::Flag(true))], Some("Track 7 · External"))]
+#[case::another_kind_of_track(vec![("type", text("audio"))], None)]
+#[case::no_id(vec![("id", Node::None)], None)]
+fn track_labels_come_from_language_title_and_origin(
+    #[case] extra: Vec<(&str, Node)>,
+    #[case] want: Option<&str>,
+) {
+    let mut fields = vec![("type", text("sub")), ("id", Node::Int64(7))];
+    for (key, value) in extra {
+        fields.retain(|(k, _)| *k != key);
+        fields.push((key, value));
     }
+    fields.push(("selected", Node::Flag(true)));
+    let got = parse_tracks(Node::Array(vec![track(&fields)]), TrackKind::Subtitle);
+    let want: Vec<Track> = want
+        .into_iter()
+        .map(|label| Track {
+            id: 7,
+            label: label.into(),
+            selected: true,
+        })
+        .collect();
+    assert_eq!(got, want);
     assert_eq!(parse_tracks(Node::None, TrackKind::Audio), Vec::new());
 }
 
@@ -162,12 +146,14 @@ fn picking_tracks_and_turning_subtitles_off_reach_mpv() {
     assert_eq!(core.get_property::<String>("sid").unwrap(), "no");
 }
 
-#[test]
-fn the_saved_volume_is_set_before_loading_and_kept_in_range() {
-    for (saved, want) in [(0.0, 0.0), (37.5, 37.5), (150.0, 100.0), (-20.0, 0.0)] {
-        let core = headless_at_volume(saved);
-        assert_eq!(core.get_property::<f64>("volume").unwrap(), want, "{saved}");
-    }
+#[rstest]
+#[case(0.0, 0.0)]
+#[case(37.5, 37.5)]
+#[case(150.0, 100.0)]
+#[case(-20.0, 0.0)]
+fn the_saved_volume_is_set_before_loading_and_kept_in_range(#[case] saved: f64, #[case] want: f64) {
+    let core = headless_at_volume(saved);
+    assert_eq!(core.get_property::<f64>("volume").unwrap(), want, "{saved}");
 }
 
 fn watched_clip(name: &str, bytes: &[u8]) -> (rsmpv::Mpv, super::Media, tempfile::TempDir) {

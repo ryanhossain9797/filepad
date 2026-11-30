@@ -1,5 +1,7 @@
 use std::fs;
 
+use rstest::rstest;
+
 use super::{Error, Settings, Zoom};
 
 #[test]
@@ -117,20 +119,24 @@ fn zoom_is_saved_per_display_without_losing_other_or_unknown_settings() {
     assert!(text.contains("show_hidden = false"), "{text}");
 }
 
-#[test]
-fn invalid_zoom_values_use_defaults_without_discarding_good_displays() {
-    for value in ["'large'", "nan", "100.0", "40", "210", "105"] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        fs::write(&path, format!("[displays]\nbad = {value}\ngood = 120\n")).unwrap();
-        let (settings, problem) = Settings::load_from(path);
-        assert!(
-            matches!(problem, Some(Error::InvalidZoom { .. })),
-            "{value}"
-        );
-        assert_eq!(settings.zoom("bad").percent(), 100);
-        assert_eq!(settings.zoom("good").percent(), 120);
-    }
+#[rstest]
+#[case("'large'")]
+#[case("nan")]
+#[case("100.0")]
+#[case("40")]
+#[case("210")]
+#[case("105")]
+fn invalid_zoom_values_use_defaults_without_discarding_good_displays(#[case] value: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(&path, format!("[displays]\nbad = {value}\ngood = 120\n")).unwrap();
+    let (settings, problem) = Settings::load_from(path);
+    assert!(
+        matches!(problem, Some(Error::InvalidZoom { .. })),
+        "{value}"
+    );
+    assert_eq!(settings.zoom("bad").percent(), 100);
+    assert_eq!(settings.zoom("good").percent(), 120);
 }
 
 #[test]
@@ -186,24 +192,28 @@ fn player_volume_survives_restart_and_other_settings_changes() {
     }
 }
 
-#[test]
-fn invalid_player_volume_uses_default_without_discarding_other_settings() {
-    for value in ["'loud'", "nan", "inf", "-1", "101", "true"] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        fs::write(
-            &path,
-            format!("show_hidden = false\nplayer_volume = {value}\n"),
-        )
-        .unwrap();
-        let (settings, problem) = Settings::load_from(path);
-        assert!(
-            matches!(problem, Some(Error::InvalidPlayerVolume)),
-            "{value}"
-        );
-        assert_eq!(settings.player_volume, 100.0);
-        assert!(!settings.show_hidden);
-    }
+#[rstest]
+#[case("'loud'")]
+#[case("nan")]
+#[case("inf")]
+#[case("-1")]
+#[case("101")]
+#[case("true")]
+fn invalid_player_volume_uses_default_without_discarding_other_settings(#[case] value: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(
+        &path,
+        format!("show_hidden = false\nplayer_volume = {value}\n"),
+    )
+    .unwrap();
+    let (settings, problem) = Settings::load_from(path);
+    assert!(
+        matches!(problem, Some(Error::InvalidPlayerVolume)),
+        "{value}"
+    );
+    assert_eq!(settings.player_volume, 100.0);
+    assert!(!settings.show_hidden);
 }
 
 #[test]

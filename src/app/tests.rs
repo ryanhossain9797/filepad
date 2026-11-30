@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use rstest::rstest;
 
 use super::{Filepad, Focus, Overlay, Screen};
 use crate::embedded::EmbeddedApp;
@@ -471,20 +472,20 @@ fn one_file(name: &'static str) -> impl FnOnce(&Path) {
     move |home: &Path| fs::write(home.join(name), "").unwrap()
 }
 
-#[test]
-fn play_comes_first_for_video_and_audio_and_needs_opengl() {
-    for name in ["clip.mp4", "song.flac"] {
-        let mut pad = Pad::new(one_file(name));
-        assert_eq!(pad.selected_name(), name);
-        pad.presses(&[Start, A]);
-        assert!(pad.app().app().is_none(), "{name} opened something");
-        let notice = pad.notice().unwrap_or_default();
-        assert!(
-            notice.starts_with(&format!("Can't play {name}: ")),
-            "{notice}"
-        );
-        assert!(notice.contains("needs OpenGL"), "{notice}");
-    }
+#[rstest]
+#[case("clip.mp4")]
+#[case("song.flac")]
+fn play_comes_first_for_video_and_audio_and_needs_opengl(#[case] name: &'static str) {
+    let mut pad = Pad::new(one_file(name));
+    assert_eq!(pad.selected_name(), name);
+    pad.presses(&[Start, A]);
+    assert!(pad.app().app().is_none(), "{name} opened something");
+    let notice = pad.notice().unwrap_or_default();
+    assert!(
+        notice.starts_with(&format!("Can't play {name}: ")),
+        "{notice}"
+    );
+    assert!(notice.contains("needs OpenGL"), "{notice}");
 }
 
 #[test]
