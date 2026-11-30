@@ -38,7 +38,7 @@ make install
 meson setup "$work/placebo-build" "$work/libplacebo-7.349.0" \
     --prefix="$prefix" --libdir=lib --buildtype=release --wrap-mode=nofallback \
     -Ddefault_library=shared -Dauto_features=disabled -Ddemos=false -Dtests=false \
-    "-Dcpp_link_args=['-static-libstdc++', '-Wl,--exclude-libs,ALL']" \
+    "-Dcpp_link_args=['-static-libstdc++', '-Wl,--exclude-libs,ALL', '-Wl,--gc-sections']" \
     -Dvulkan=disabled -Dshaderc=disabled -Dglslang=disabled
 ninja -C "$work/placebo-build" -j"$BUILD_JOBS"
 ninja -C "$work/placebo-build" install
@@ -54,6 +54,19 @@ meson setup "$work/mpv-build" "$work/mpv-0.41.0" \
     -Dpipewire=enabled -Dpulse=enabled -Dalsa=enabled -Dzlib=enabled
 ninja -C "$work/mpv-build" -j"$BUILD_JOBS"
 ninja -C "$work/mpv-build" install
+expat=$(sed -n 's/^expat=//p' /src/packaging/mpv/debian-sources.lock)
+mkdir -p "$sources/debian"
+(cd "$sources/debian" && apt-get source --download-only "expat=$expat" && grep '  expat_' /src/packaging/mpv/debian-sources.sha256 | sha256sum -c)
+dpkg-source -x "$sources/debian/expat_${expat#*:}.dsc" "$work/expat"
+cd "$work/expat/expat"
+./buildconf.sh
+./configure --prefix="$prefix" --libdir="$prefix/lib" --disable-static \
+    --without-docbook --without-xmlwf --without-examples --without-tests \
+    CFLAGS="$(dpkg-buildflags --get CFLAGS) -DXML_GE=1" CPPFLAGS="$(dpkg-buildflags --get CPPFLAGS)" \
+    LDFLAGS="-Wl,-Bsymbolic-functions $(dpkg-buildflags --get LDFLAGS)"
+sed -i '/define HAVE_ARC4RANDOM/d' expat_config.h
+make -j"$BUILD_JOBS"
+make install
 python3 /src/scripts/stage-mpv.py "$prefix" "$out" "$work"
 mkdir -p "$out/sources/build/scripts" "$out/sources/build/packaging/mpv"
 cp /src/scripts/{build-mpv.sh,compile-mpv.sh,stage-mpv.py,check-bundle.py} "$out/sources/build/scripts/"

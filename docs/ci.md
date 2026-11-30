@@ -38,7 +38,7 @@ The command stops on any failure and runs, for the machine's architecture:
 6. A production AppImage build without dev-tools and the native bundle audit.
 7. A smoke start of the production AppImage (it must still be running after
    8 seconds under headless Weston, with no panic) and a glibc floor check
-   (nothing may need newer than GLIBC 2.36) in the bundle audit.
+   (nothing may need newer than GLIBC 2.35) in the bundle audit.
 8. Only from a clean tree: the AppImage, its corresponding native
    source archive and a `COMMIT` file with the commit they were built from, in
    `target/dist/<version>/<arch>/`. With uncommitted changes the checks still

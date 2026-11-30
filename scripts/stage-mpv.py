@@ -25,6 +25,19 @@ for file in (prefix / "lib").glob("*.so*"):
 packages = {"hwdata"}
 queue = [prefix / "lib/libmpv.so.2", pathlib.Path(subprocess.check_output(["gcc", "-print-file-name=libgcc_s.so.1"], text=True).strip())]
 seen = set()
+
+
+def owner(file):
+    real = file.resolve()
+    candidates = [str(real), str(file)]
+    if str(real).startswith("/usr/lib/"):
+        candidates.append(str(real).removeprefix("/usr"))
+    owners = subprocess.run(["dpkg-query", "-S", *candidates], text=True, capture_output=True)
+    if not owners.stdout:
+        raise RuntimeError(f"no Debian source package owns {real}")
+    return owners.stdout.splitlines()[0].split(": ")[0]
+
+
 while queue:
     file = queue.pop()
     real = file.resolve()
@@ -36,16 +49,15 @@ while queue:
     if soname and soname != real.name:
         (lib / soname).symlink_to(real.name)
     for name, resolved in bundle.dependencies(real):
-        if not bundle.HOST.fullmatch(name):
-            queue.append(resolved)
+        if bundle.HOST.fullmatch(name):
+            continue
+        rebuilt = prefix / "lib" / name
+        if rebuilt.exists() and not resolved.resolve().is_relative_to(prefix):
+            packages.add(owner(resolved))
+            resolved = rebuilt
+        queue.append(resolved)
     if not real.is_relative_to(prefix):
-        candidates = [str(real), str(file)]
-        if str(real).startswith("/usr/lib/"):
-            candidates.append(str(real).removeprefix("/usr"))
-        owners = subprocess.run(["dpkg-query", "-S", *candidates], text=True, capture_output=True)
-        if not owners.stdout:
-            raise RuntimeError(f"no Debian source package owns {real}")
-        packages.add(owners.stdout.splitlines()[0].split(": ")[0])
+        packages.add(owner(file))
 
 (lib / "libmpv.so").symlink_to("libmpv.so.2")
 for file in lib.iterdir():
@@ -64,6 +76,7 @@ notice = [
     "FFmpeg: GPL and nonfree disabled; no encoders, muxers, devices or programs.",
     "mpv: GPL, Lua and JavaScript disabled; libmpv, OpenGL/EGL, VAAPI, PipeWire, PulseAudio and ALSA enabled.",
     "libplacebo: Vulkan, shaderc and glslang disabled.",
+    "expat: built from its Debian source below, with Debian's patches, without arc4random so it runs on glibc 2.35.",
     "\nDebian dependencies (exact source versions and license texts below):",
 ]
 for name, directory in [("mpv", "mpv-0.41.0"), ("ffmpeg", "ffmpeg-7.1.5"), ("libplacebo", "libplacebo-7.349.0"), ("libdisplay-info", "libdisplay-info-0.2.0")]:

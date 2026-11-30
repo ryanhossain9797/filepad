@@ -28,7 +28,9 @@ Debian 12 supplies libass, freetype, harfbuzz, fribidi, fontconfig, dav1d, libva
 
 `check-bundle.py` runs `ldd` on every library and the executable. Unresolved dependencies, absolute build RUNPATHs and dependencies outside the bundle fail the build. The allowed host set is glibc and its loader, plus the GL/EGL/GBM/DRM graphics stack. VAAPI drivers remain on the host; libva itself is bundled. An incompatible or missing hardware decoder falls back to software through `hwdec=auto-safe`.
 
-libplacebo links its C++ runtime statically with hidden symbols. Shipping Debian 12’s shared `libstdc++` prevented newer Mesa drivers from loading (`GLIBCXX_3.4.31` was missing); the audit rejects such a bundle. The host graphics driver can load its own C++ runtime. GCC’s matching source and runtime licence notices are included.
+libplacebo links its C++ runtime statically with hidden symbols. Shipping Debian 12’s shared `libstdc++` prevented newer Mesa drivers from loading (`GLIBCXX_3.4.31` was missing); the audit rejects such a bundle. The host graphics driver can load its own C++ runtime. GCC’s matching source and runtime licence notices are included. It links with `--gc-sections`, so unused C++ runtime code is left out; otherwise `std::random_device` came along and needed glibc 2.36's `arc4random`.
+
+expat is the one Debian library built here rather than copied: Debian 12's build uses glibc 2.36's `arc4random_buf`. `compile-mpv.sh` builds it from the locked Debian source with Debian's patches and flags, minus `arc4random` (it falls back to `getrandom`), and `stage-mpv.py` bundles that build in place of Debian's. Together these keep the bundle at glibc 2.35, so it runs on Ubuntu 22.04.
 
 No launcher changes `LD_LIBRARY_PATH`. The AppImage's `AppRun` points straight at the executable, and the terminal inherits no media library search-path override.
 
