@@ -38,4 +38,4 @@ pipewire=0.3.65-3+deb12u1
 pulseaudio=16.1+dfsg1-2
 systemd=252.39-1~deb12u2
 xz-utils=5.4.1-1+deb12u2
-zlib=1:1.2.13.dfsg-1
+zlib=1:1.2.13.dfsg-1+deb12u1
