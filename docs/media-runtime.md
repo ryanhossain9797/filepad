@@ -30,6 +30,8 @@ Debian 12 supplies libass, freetype, harfbuzz, fribidi, fontconfig, dav1d, libva
 
 libplacebo links its C++ runtime statically with hidden symbols. Shipping Debian 12’s shared `libstdc++` prevented newer Mesa drivers from loading (`GLIBCXX_3.4.31` was missing); the audit rejects such a bundle. The host graphics driver can load its own C++ runtime. GCC’s matching source and runtime licence notices are included. It links with `--gc-sections`, so unused C++ runtime code is left out; otherwise `std::random_device` came along and needed glibc 2.36's `arc4random`.
 
+`libxkbcommon-x11` (with `libxkbcommon` and `libxcb-xkb`) is bundled too, though nothing links it: winit loads it with `dlopen` on X11 and panics without it, and minimal systems such as the AppImage catalog's Ubuntu 22.04 test machine don't have it. It isn't on AppImage's exclude list, so it's bundled like any dependency; `stage-mpv.py` names it as an extra root of the dependency walk, as linuxdeploy's `--library` would, and the executable's RUNPATH lets `dlopen` find it. The smoke test starts the AppImage on Wayland and on X11 (Xvfb) in a container without it.
+
 expat is the one Debian library built here rather than copied: Debian 12's build uses glibc 2.36's `arc4random_buf`. `compile-mpv.sh` builds it from the locked Debian source with Debian's patches and flags, minus `arc4random` (it falls back to `getrandom`), and `stage-mpv.py` bundles that build in place of Debian's. Together these keep the bundle at glibc 2.35, so it runs on Ubuntu 22.04.
 
 No launcher changes `LD_LIBRARY_PATH`. The AppImage's `AppRun` points straight at the executable, and the terminal inherits no media library search-path override.

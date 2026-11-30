@@ -64,7 +64,7 @@ scripts/build-appimage.sh x86_64       # AppImage, built in a Debian 12 containe
 scripts/build-appimage.sh aarch64
 ```
 
-The Rust toolchain is pinned in `rust-toolchain.toml`. The UI and file operations are Rust; video uses the `rsmpv` wrapper and bundled LGPL media libraries. Build those first with `scripts/build-mpv.sh` on a matching x86_64 or aarch64 machine, or install your distribution’s `libmpv-dev` for development. GL, Wayland, X11 and fontconfig are loaded at runtime. See [the media runtime](docs/media-runtime.md) for source versions, packaging and validation.
+The Rust toolchain is pinned in `rust-toolchain.toml`. The UI and file operations are Rust; video uses the `rsmpv` wrapper and bundled LGPL media libraries. Build those first with `scripts/build-mpv.sh` on a matching x86_64 or aarch64 machine, or install your distribution’s `libmpv-dev` for development. GL, Wayland, X11 and fontconfig are loaded at runtime; the X11 keyboard library (`libxkbcommon-x11`) is bundled, since minimal systems lack it. See [the media runtime](docs/media-runtime.md) for source versions, packaging and validation.
 
 CI runs `scripts/check-linux.sh` on x86_64 and aarch64 for every pull request, and the same script runs locally.
 See [checks and releases](docs/ci.md)

@@ -22,4 +22,11 @@ docker run --rm --network none -u "$(id -u):$(id -g)" -v "$root:/src:ro" -w /src
             cat "$work/filepad.log" >&2
             exit 1
         fi
-        echo "production AppImage started and kept running"'
+        status=0
+        WAYLAND_DISPLAY= dbus-run-session -- xvfb-run -a timeout 8 squashfs-root/AppRun >"$work/filepad-x11.log" 2>&1 || status=$?
+        if [[ $status != 124 ]] || grep -q panicked "$work/filepad-x11.log"; then
+            echo "The production AppImage exited early on X11 (status $status):" >&2
+            cat "$work/filepad-x11.log" >&2
+            exit 1
+        fi
+        echo "production AppImage started and kept running on Wayland and X11"'

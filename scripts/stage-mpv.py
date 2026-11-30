@@ -23,7 +23,12 @@ for file in (prefix / "lib").glob("*.so*"):
         subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(file)], check=True)
 
 packages = {"hwdata"}
-queue = [prefix / "lib/libmpv.so.2", pathlib.Path(subprocess.check_output(["gcc", "-print-file-name=libgcc_s.so.1"], text=True).strip())]
+triplet = subprocess.check_output(["gcc", "-dumpmachine"], text=True).strip()
+queue = [
+    prefix / "lib/libmpv.so.2",
+    pathlib.Path(subprocess.check_output(["gcc", "-print-file-name=libgcc_s.so.1"], text=True).strip()),
+    pathlib.Path(f"/usr/lib/{triplet}/libxkbcommon-x11.so.0"),
+]
 seen = set()
 
 
