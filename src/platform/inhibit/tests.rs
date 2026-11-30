@@ -1,3 +1,5 @@
+use rstest::rstest;
+
 use super::*;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -161,70 +163,73 @@ fn screensaver(bus: &Bus, path: &str, cookie: u32) -> (Connection, Receiver<Scre
     (server, observed)
 }
 
-#[test]
-fn screensaver_supports_both_paths_and_zero_cookies() {
-    for (path, cookie) in [("/org/freedesktop/ScreenSaver", 42), ("/ScreenSaver", 0)] {
-        let bus = Bus::new();
-        let (_server, events) = screensaver(&bus, path, cookie);
-        let lease = Lease::screensaver(bus.connect()).unwrap();
-        assert_eq!(
-            events.recv_timeout(WAIT).unwrap(),
-            ScreenEvent::Inhibit("Filepad".into(), REASON.into())
-        );
-        assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Empty));
-        drop(lease);
-        assert_eq!(
-            events.recv_timeout(WAIT).unwrap(),
-            ScreenEvent::UnInhibit(cookie)
-        );
-    }
+#[rstest]
+#[case("/org/freedesktop/ScreenSaver", 42)]
+#[case("/ScreenSaver", 0)]
+fn screensaver_supports_both_paths_and_zero_cookies(#[case] path: &str, #[case] cookie: u32) {
+    let bus = Bus::new();
+    let (_server, events) = screensaver(&bus, path, cookie);
+    let lease = Lease::screensaver(bus.connect()).unwrap();
+    assert_eq!(
+        events.recv_timeout(WAIT).unwrap(),
+        ScreenEvent::Inhibit("Filepad".into(), REASON.into())
+    );
+    assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Empty));
+    drop(lease);
+    assert_eq!(
+        events.recv_timeout(WAIT).unwrap(),
+        ScreenEvent::UnInhibit(cookie)
+    );
 }
 
-#[test]
-fn playback_is_protected_by_whichever_services_answer() {
-    let cases = [
-        ("neither service", None, false, None),
-        ("only the portal", Some(Some(0)), false, Some(1)),
-        ("only the screensaver", None, true, Some(1)),
-        ("both services", Some(Some(0)), true, Some(2)),
-        ("a rejecting portal alone", Some(Some(2)), false, None),
-        ("a rejecting portal", Some(Some(2)), true, Some(1)),
-        ("a silent portal", Some(None), true, Some(1)),
-    ];
-    for (name, response, has_screensaver, want) in cases {
-        let bus = Bus::new();
-        let portal_service = response.map(|response| portal(&bus, response));
-        let screensaver_service =
-            has_screensaver.then(|| screensaver(&bus, "/org/freedesktop/ScreenSaver", 7));
-        let leases = acquire(Hold::Playback, || Ok(bus.connect()));
-        assert_eq!(leases.as_ref().map(Vec::len), want, "{name}");
-        if let Some((_, requests, closes)) = &portal_service {
-            assert_eq!(requests.recv_timeout(WAIT).unwrap().1, 12, "{name}");
-            if response != Some(Some(0)) {
-                closes.recv_timeout(WAIT).unwrap();
-            }
+type Answer = Option<u32>;
+
+#[rstest]
+#[case("neither service", None, false, None)]
+#[case("only the portal", Some(Some(0)), false, Some(1))]
+#[case("only the screensaver", None, true, Some(1))]
+#[case("both services", Some(Some(0)), true, Some(2))]
+#[case("a rejecting portal alone", Some(Some(2)), false, None)]
+#[case("a rejecting portal", Some(Some(2)), true, Some(1))]
+#[case("a silent portal", Some(None), true, Some(1))]
+fn playback_is_protected_by_whichever_services_answer(
+    #[case] name: &str,
+    #[case] response: Option<Answer>,
+    #[case] has_screensaver: bool,
+    #[case] want: Option<usize>,
+) {
+    let bus = Bus::new();
+    let portal_service = response.map(|response| portal(&bus, response));
+    let screensaver_service =
+        has_screensaver.then(|| screensaver(&bus, "/org/freedesktop/ScreenSaver", 7));
+    let leases = acquire(Hold::Playback, || Ok(bus.connect()));
+    assert_eq!(leases.as_ref().map(Vec::len), want, "{name}");
+    if let Some((_, requests, closes)) = &portal_service {
+        assert_eq!(requests.recv_timeout(WAIT).unwrap().1, 12, "{name}");
+        if response != Some(Some(0)) {
+            closes.recv_timeout(WAIT).unwrap();
         }
-        if let Some((_, events)) = &screensaver_service {
-            assert_eq!(
-                events.recv_timeout(WAIT).unwrap(),
-                ScreenEvent::Inhibit("Filepad".into(), REASON.into()),
-                "{name}"
-            );
+    }
+    if let Some((_, events)) = &screensaver_service {
+        assert_eq!(
+            events.recv_timeout(WAIT).unwrap(),
+            ScreenEvent::Inhibit("Filepad".into(), REASON.into()),
+            "{name}"
+        );
+    }
+    drop(leases);
+    if let Some((_, _, closes)) = &portal_service {
+        if response == Some(Some(0)) {
+            closes.recv_timeout(WAIT).unwrap();
         }
-        drop(leases);
-        if let Some((_, _, closes)) = &portal_service {
-            if response == Some(Some(0)) {
-                closes.recv_timeout(WAIT).unwrap();
-            }
-            assert_eq!(closes.try_recv(), Err(mpsc::TryRecvError::Empty), "{name}");
-        }
-        if let Some((_, events)) = &screensaver_service {
-            assert_eq!(
-                events.recv_timeout(WAIT).unwrap(),
-                ScreenEvent::UnInhibit(7),
-                "{name}"
-            );
-        }
+        assert_eq!(closes.try_recv(), Err(mpsc::TryRecvError::Empty), "{name}");
+    }
+    if let Some((_, events)) = &screensaver_service {
+        assert_eq!(
+            events.recv_timeout(WAIT).unwrap(),
+            ScreenEvent::UnInhibit(7),
+            "{name}"
+        );
     }
 }
 

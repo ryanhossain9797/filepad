@@ -1,3 +1,5 @@
+use rstest::rstest;
+
 use super::*;
 
 fn identity(serial: u32) -> Vec<u8> {
@@ -105,21 +107,25 @@ fn sysfs_scan_ignores_disconnected_outputs_and_accepts_missing_edid() {
     );
 }
 
-#[test]
-fn fit_mode_uses_the_matching_monitor_before_the_virtual_output_fallback() {
+#[rstest]
+#[case("eDP-1", 1)]
+#[case("DP-2", 3)]
+#[case("HDMI-1", 4)]
+fn fit_mode_uses_the_matching_monitor_before_the_virtual_output_fallback(
+    #[case] name: &str,
+    #[case] serial: u32,
+) {
     let connectors = [
         connector("eDP-1", 1, true),
         connector("DP-1", 2, true),
         connector("DP-2", 3, true),
         connector("HDMI-A-1", 4, true),
     ];
-    for (name, serial) in [("eDP-1", 1), ("DP-2", 3), ("HDMI-1", 4)] {
-        assert_eq!(
-            identify(&connectors, Some(name), [3840, 2160], true),
-            edid(&identity(serial)).unwrap(),
-            "wrong zoom identity for {name}",
-        );
-    }
+    assert_eq!(
+        identify(&connectors, Some(name), [3840, 2160], true),
+        edid(&identity(serial)).unwrap(),
+        "wrong zoom identity for {name}",
+    );
 }
 
 #[test]
@@ -168,24 +174,24 @@ fn amdgpu_x11_names_match_their_kernel_connectors() {
     assert_eq!(display("DP-1"), edid(&identity(2)).unwrap());
 }
 
-#[test]
-fn the_same_connector_name_on_two_gpus_isnt_guessed() {
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn the_same_connector_name_on_two_gpus_isnt_guessed(#[case] fit: bool) {
     let connectors = [connector("DP-1", 1, true), connector("DP-1", 2, true)];
-    for fit in [false, true] {
-        assert_eq!(
-            identify(&connectors, Some("DP-1"), [2560, 1440], fit).key,
-            "DP-1-2560x1440"
-        );
-    }
+    assert_eq!(
+        identify(&connectors, Some("DP-1"), [2560, 1440], fit).key,
+        "DP-1-2560x1440"
+    );
 }
 
-#[test]
-fn nvidia_x11_names_are_not_renumbered() {
+#[rstest]
+#[case("DP-0")]
+#[case("HDMI-0")]
+fn nvidia_x11_names_are_not_renumbered(#[case] name: &str) {
     let connectors = [connector("DP-1", 1, true), connector("HDMI-A-1", 2, true)];
-    for name in ["DP-0", "HDMI-0"] {
-        assert_eq!(
-            identify(&connectors, Some(name), [1920, 1080], false).key,
-            format!("{name}-1920x1080")
-        );
-    }
+    assert_eq!(
+        identify(&connectors, Some(name), [1920, 1080], false).key,
+        format!("{name}-1920x1080")
+    );
 }

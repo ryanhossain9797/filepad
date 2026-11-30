@@ -1,5 +1,7 @@
 use std::fs;
 
+use rstest::rstest;
+
 use super::*;
 
 #[test]
@@ -9,32 +11,30 @@ fn posix_names_only_refuse_slash_and_nul() {
     assert_eq!(posix_name("con:name?.txt "), None);
 }
 
-#[test]
-fn windows_names_refuse_its_characters_devices_and_trailing_dots() {
-    for (name, c) in [
-        ("a:b", ':'),
-        ("a\\b", '\\'),
-        ("what?", '?'),
-        ("tab\t", '\t'),
-    ] {
-        assert_eq!(windows_name(name), Some(BadName::Char(c)), "{name}");
-    }
-    for name in [
-        "CON", "nul.txt", "Com1", "lpt9.log", "aux .txt", "notes.", "notes ",
-    ] {
-        assert_eq!(windows_name(name), Some(BadName::Reserved), "{name}");
-    }
-    for name in [
-        "console",
-        "com0",
-        "com10",
-        "lpt",
-        "notes.txt",
-        ".bashrc",
-        "del\u{7f}",
-    ] {
-        assert_eq!(windows_name(name), None, "{name}");
-    }
+#[rstest]
+#[case("a:b", Some(BadName::Char(':')))]
+#[case("a\\b", Some(BadName::Char('\\')))]
+#[case("what?", Some(BadName::Char('?')))]
+#[case("tab\t", Some(BadName::Char('\t')))]
+#[case("CON", Some(BadName::Reserved))]
+#[case("nul.txt", Some(BadName::Reserved))]
+#[case("Com1", Some(BadName::Reserved))]
+#[case("lpt9.log", Some(BadName::Reserved))]
+#[case("aux .txt", Some(BadName::Reserved))]
+#[case("notes.", Some(BadName::Reserved))]
+#[case("notes ", Some(BadName::Reserved))]
+#[case("console", None)]
+#[case("com0", None)]
+#[case("com10", None)]
+#[case("lpt", None)]
+#[case("notes.txt", None)]
+#[case(".bashrc", None)]
+#[case("del\u{7f}", None)]
+fn windows_names_refuse_its_characters_devices_and_trailing_dots(
+    #[case] name: &str,
+    #[case] want: Option<BadName>,
+) {
+    assert_eq!(windows_name(name), want, "{name}");
 }
 
 #[test]

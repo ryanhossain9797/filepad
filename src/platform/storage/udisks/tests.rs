@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
+use rstest::rstest;
 use zbus::{
     Connection, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant, Variant, connection,
 };
@@ -782,37 +783,37 @@ fn a_busy_drive_isnt_powered_off_and_says_why() {
     assert!(storage.volumes()[0].mount.is_some());
 }
 
-#[test]
-fn a_card_reader_ejects_and_an_sd_slot_only_unmounts() {
-    for (drive, expected) in [
-        (stoppable(true, "usb", false, true), Some("Eject")),
-        (stoppable(false, "sdio", false, false), None),
-    ] {
-        let bus = Bus::new();
-        let fake = Fake::start(
-            &bus,
-            vec![
-                ("drives/usb", drive),
-                (
-                    "block_devices/sdb1",
-                    mounted(
-                        partition(&Partition {
-                            label: "CARD",
-                            ..Partition::default()
-                        }),
-                        "/run/media/deck/CARD",
-                    ),
+#[rstest]
+#[case(stoppable(true, "usb", false, true), Some("Eject"))]
+#[case(stoppable(false, "sdio", false, false), None)]
+fn a_card_reader_ejects_and_an_sd_slot_only_unmounts(
+    #[case] drive: Interfaces,
+    #[case] expected: Option<&str>,
+) {
+    let bus = Bus::new();
+    let fake = Fake::start(
+        &bus,
+        vec![
+            ("drives/usb", drive),
+            (
+                "block_devices/sdb1",
+                mounted(
+                    partition(&Partition {
+                        label: "CARD",
+                        ..Partition::default()
+                    }),
+                    "/run/media/deck/CARD",
                 ),
-            ],
-        );
-        let mut storage = storage(&bus);
-        until(&mut storage, "the card", |s, _| s.volumes().len() == 1);
-        assert_eq!(release(&mut storage, "CARD"), Ok(()));
-        until(&mut storage, "the unmount", |s, _| {
-            s.volumes()[0].mount.is_none()
-        });
-        let calls = fake.state.lock().unwrap().calls.clone();
-        let stopped: Vec<_> = calls.iter().skip(1).map(|(m, _)| m.as_str()).collect();
-        assert_eq!(stopped, expected.into_iter().collect::<Vec<_>>());
-    }
+            ),
+        ],
+    );
+    let mut storage = storage(&bus);
+    until(&mut storage, "the card", |s, _| s.volumes().len() == 1);
+    assert_eq!(release(&mut storage, "CARD"), Ok(()));
+    until(&mut storage, "the unmount", |s, _| {
+        s.volumes()[0].mount.is_none()
+    });
+    let calls = fake.state.lock().unwrap().calls.clone();
+    let stopped: Vec<_> = calls.iter().skip(1).map(|(m, _)| m.as_str()).collect();
+    assert_eq!(stopped, expected.into_iter().collect::<Vec<_>>());
 }
