@@ -4,6 +4,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 
+use rstest::rstest;
+
 use super::{
     Clash, IntoItself, NameError, available, check_name, copy, create, free_name, is_inside,
     move_to, rename, replace_via_part,
@@ -394,24 +396,21 @@ fn a_cancelled_copy_removes_what_it_wrote_and_says_why() {
     assert!(from.join("big.bin").exists());
 }
 
-#[test]
-fn make_executable_adds_execute_wherever_read_is_allowed() {
+#[rstest]
+#[case(0o644, 0o755)]
+#[case(0o600, 0o700)]
+#[case(0o640, 0o750)]
+#[case(0o200, 0o300)]
+fn make_executable_adds_execute_wherever_read_is_allowed(#[case] before: u32, #[case] after: u32) {
     let tmp = tempfile::tempdir().unwrap();
-    for (before, after) in [
-        (0o644, 0o755),
-        (0o600, 0o700),
-        (0o640, 0o750),
-        (0o200, 0o300),
-    ] {
-        let file = tmp.path().join(format!("f{before:o}"));
-        fs::write(&file, "#!/bin/sh\n").unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(before)).unwrap();
-        super::make_executable(&file).unwrap();
-        assert_eq!(
-            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-            after,
-            "{before:o}"
-        );
-        assert!(super::is_executable(&file));
-    }
+    let file = tmp.path().join(format!("f{before:o}"));
+    fs::write(&file, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(before)).unwrap();
+    super::make_executable(&file).unwrap();
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        after,
+        "{before:o}"
+    );
+    assert!(super::is_executable(&file));
 }

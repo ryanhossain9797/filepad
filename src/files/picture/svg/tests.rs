@@ -1,4 +1,5 @@
 use image::{ImageEncoder, Rgb, RgbImage};
+use rstest::rstest;
 
 use super::*;
 
@@ -60,24 +61,20 @@ fn with_fonts(families: &[&str]) -> fontdb::Database {
     fonts
 }
 
-#[test]
-fn the_first_installed_family_wanted_is_used_or_else_any_installed_one() {
-    let hack = Some("Hack".to_owned());
-    for (installed_families, wanted, want) in [
-        (&[][..], &MONO[..], None),
-        (&["Hack"], &MONO, hack.clone()),
-        (&["Hack"], &SANS, hack.clone()),
-        (&["Ubuntu", "Hack"], &["Nope", "Hack", "Ubuntu"], hack),
-        (
-            &["Hack", "Ubuntu"],
-            &["Ubuntu", "Hack"],
-            Some("Ubuntu".to_owned()),
-        ),
-    ] {
-        assert_eq!(
-            installed(&with_fonts(installed_families), wanted),
-            want,
-            "{wanted:?} with {installed_families:?}"
-        );
-    }
+#[rstest]
+#[case(&[], &MONO, None)]
+#[case(&["Hack"], &MONO, Some("Hack"))]
+#[case(&["Hack"], &SANS, Some("Hack"))]
+#[case(&["Ubuntu", "Hack"], &["Nope", "Hack", "Ubuntu"], Some("Hack"))]
+#[case(&["Hack", "Ubuntu"], &["Ubuntu", "Hack"], Some("Ubuntu"))]
+fn the_first_installed_family_wanted_is_used_or_else_any_installed_one(
+    #[case] installed_families: &[&str],
+    #[case] wanted: &[&str],
+    #[case] want: Option<&str>,
+) {
+    assert_eq!(
+        installed(&with_fonts(installed_families), wanted).as_deref(),
+        want,
+        "{wanted:?} with {installed_families:?}"
+    );
 }

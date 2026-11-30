@@ -1,40 +1,44 @@
 use std::path::Path;
 
-use super::FileType;
+use rstest::rstest;
 
-#[test]
-fn the_last_extension_picks_the_type_and_the_execute_bit_only_fills_in() {
-    for (name, executable, want) in [
-        ("notes.txt", false, FileType::Text),
-        ("main.rs", false, FileType::Code),
-        ("book.pdf", false, FileType::Document),
-        ("photo.jpg", false, FileType::Image),
-        ("clip.mp4", false, FileType::Video),
-        ("clip.mkv", false, FileType::Video),
-        ("song.flac", false, FileType::Audio),
-        ("song.m4a", false, FileType::Audio),
-        ("song.wav", false, FileType::Audio),
-        ("backup.zip", false, FileType::Archive),
-        ("Filepad-x86_64.AppImage", false, FileType::Executable),
-        ("PHOTO.JPG", false, FileType::Image),
-        ("SONG.MP3", false, FileType::Audio),
-        ("Song.Mp3", false, FileType::Audio),
-        ("photos.tar.gz", false, FileType::Archive),
-        ("notes.txt.bak", false, FileType::Other),
-        ("README", false, FileType::Other),
-        ("data.xyz", false, FileType::Other),
-        (".bashrc", false, FileType::Other),
-        ("game", true, FileType::Executable),
-        ("build.sh", true, FileType::Code),
-        ("photo.png", true, FileType::Image),
-        ("Movie.en.srt", true, FileType::Text),
-        ("Movie.ass", true, FileType::Text),
-        ("save.dat", true, FileType::Other),
-    ] {
-        assert_eq!(
-            FileType::of(Path::new(name), executable),
-            want,
-            "{name} (executable: {executable})"
-        );
-    }
+use super::FileType;
+use super::FileType::{Archive, Audio, Code, Document, Executable, Image, Other, Text, Video};
+
+#[rstest]
+#[case("notes.txt", false, Text)]
+#[case("main.rs", false, Code)]
+#[case("book.pdf", false, Document)]
+#[case("photo.jpg", false, Image)]
+#[case("clip.mp4", false, Video)]
+#[case("clip.mkv", false, Video)]
+#[case("song.flac", false, Audio)]
+#[case("song.m4a", false, Audio)]
+#[case("song.wav", false, Audio)]
+#[case("backup.zip", false, Archive)]
+#[case("Filepad-x86_64.AppImage", false, Executable)]
+#[case("PHOTO.JPG", false, Image)]
+#[case("SONG.MP3", false, Audio)]
+#[case("Song.Mp3", false, Audio)]
+#[case("photos.tar.gz", false, Archive)]
+#[case("notes.txt.bak", false, Other)]
+#[case("README", false, Other)]
+#[case("data.xyz", false, Other)]
+#[case(".bashrc", false, Other)]
+#[case("game", true, Executable)]
+#[case("build.sh", true, Code)]
+#[case("photo.png", true, Image)]
+#[case("Movie.en.srt", true, Text)]
+#[case("Movie.ass", true, Text)]
+#[case("save.dat", true, Other)]
+fn the_last_extension_picks_the_type_and_the_execute_bit_only_fills_in(
+    #[case] name: &str,
+    #[case] executable: bool,
+    #[case] want: FileType,
+) {
+    assert_eq!(
+        FileType::of(Path::new(name), executable),
+        want,
+        "{name} (executable: {executable})"
+    );
 }
