@@ -23,7 +23,7 @@ const OPTIONS: [(&str, &str); 8] = [
     ("video-timing-offset", "0"),
 ];
 
-const OBSERVED: [(&str, Format); 8] = [
+const OBSERVED: [(&str, Format); 9] = [
     ("vid", Format::Int64),
     ("duration", Format::Double),
     ("pause", Format::Flag),
@@ -32,6 +32,7 @@ const OBSERVED: [(&str, Format); 8] = [
     ("volume", Format::Double),
     ("mute", Format::Flag),
     ("track-list", Format::Node),
+    ("sub-delay", Format::Double),
 ];
 
 pub struct Mpv {
@@ -70,6 +71,7 @@ impl Media {
                 ("eof-reached", data) => state.ended = data == PropertyData::Flag(true),
                 ("volume", PropertyData::Double(value)) => state.volume = value,
                 ("mute", data) => state.muted = data == PropertyData::Flag(true),
+                ("sub-delay", PropertyData::Double(value)) => state.sub_delay = value,
                 ("track-list", PropertyData::Node(node)) => self.tracks = node,
                 ("track-list", _) => self.tracks = Node::default(),
                 _ => {}
@@ -255,6 +257,9 @@ fn run_command(core: &rsmpv::Handle, command: Command) -> Result<(), String> {
         Command::Audio(id) => core.set_property("aid", id),
         Command::Subtitle(Some(id)) => core.set_property("sid", id),
         Command::Subtitle(None) => core.set_property("sid", "no"),
+        Command::SubtitleDelay(seconds) => {
+            core.set_property("sub-delay", seconds.clamp(-60.0, 60.0))
+        }
     }
     .map_err(|err| err.to_string())
 }

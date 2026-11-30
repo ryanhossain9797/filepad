@@ -48,6 +48,7 @@ pub enum Icon {
     Volume,
     Audio,
     Tracks,
+    Sync,
     Fullscreen,
     Hide,
     Keyboard,

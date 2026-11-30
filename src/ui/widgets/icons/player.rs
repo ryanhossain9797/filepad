@@ -85,6 +85,7 @@ pub(super) fn paint_icon(p: &Painter, r: Rect, icon: Icon) {
                 |c| c,
             );
         }
+        Icon::Sync => paint_sync(p, r, gold, purple, blue, ink),
         Icon::Fullscreen => paint_fullscreen(p, r, blue, purple, ink),
         Icon::Hide => paint_hide(p, r, blue, ink),
         _ => {}
@@ -145,4 +146,31 @@ fn paint_hide(p: &Painter, r: Rect, blue: Color32, ink: Color32) {
         [point(0.16, 0.1), point(0.84, 0.9)],
         Stroke::new(size * 0.1, Color32::from_rgb(0xE5, 0x73, 0x73)),
     );
+}
+
+fn paint_sync(p: &Painter, r: Rect, gold: Color32, purple: Color32, blue: Color32, ink: Color32) {
+    let point = |x, y| r.lerp_inside(vec2(x, y));
+    let size = r.width().min(r.height());
+    let caption = Rect::from_min_max(point(0.0, 0.02), point(1.0, 0.42));
+    p.rect_filled(caption, (size * 0.1).round() as u8, purple);
+    for (from, to) in [(0.14, 0.38), (0.62, 0.86)] {
+        p.line_segment(
+            [point(from, 0.22), point(to, 0.22)],
+            Stroke::new(size * 0.1, ink),
+        );
+    }
+    let baseline = 0.98;
+    for (i, height) in [0.22, 0.4, 0.3, 0.46, 0.2].iter().enumerate() {
+        let x = 0.02 + i as f32 * 0.2;
+        p.rect_filled(
+            Rect::from_min_max(point(x, baseline - height), point(x + 0.15, baseline)),
+            (size * 0.05).round() as u8,
+            blue,
+        );
+    }
+    p.line_segment(
+        [point(0.5, 0.3), point(0.5, 1.0)],
+        Stroke::new(size * 0.11, gold),
+    );
+    p.circle_filled(point(0.5, 0.3), size * 0.13, gold);
 }

@@ -81,6 +81,10 @@ impl Player {
         if self.controls.menu == Some(Menu::Tracks) {
             self.reload_tracks(false);
         }
+        if self.controls.menu == Some(Menu::Sync) {
+            self.sync_panel(&ctx, screen);
+            return;
+        }
         let state = self.engine.state();
         egui::Area::new(egui::Id::unique("player-controls"))
             .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -8.0))
@@ -243,6 +247,7 @@ impl Player {
             match menu {
                 Menu::Volume => self.volume_menu(ui),
                 Menu::Tracks => self.track_menu(ui),
+                Menu::Sync => {}
             }
             if let Some(notice) = &self.notice {
                 ui.colored_label(ui.visuals().error_fg_color, notice);
@@ -305,6 +310,16 @@ impl Player {
                 for row in 0..layout.rows() {
                     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
                     for (col, index) in layout.items(row).enumerate() {
+                        let tile = Rect::from_min_size(
+                            rect.min + vec2(col as f32 * (tile_width + 10.0), 0.0),
+                            vec2(tile_width, height),
+                        );
+                        if index == self.sync_index() {
+                            if self.sync_tile(ui, tile, follow) {
+                                chosen = Some(index);
+                            }
+                            continue;
+                        }
                         let (kind, active, key) = match index.cmp(&self.audio.len()) {
                             std::cmp::Ordering::Less => {
                                 let track = &self.audio[index];
@@ -320,10 +335,6 @@ impl Player {
                                 (FileType::Text, track.selected, ("subtitle", Some(track.id)))
                             }
                         };
-                        let tile = Rect::from_min_size(
-                            rect.min + vec2(col as f32 * (tile_width + 10.0), 0.0),
-                            vec2(tile_width, height),
-                        );
                         let response = widgets::track_tile(
                             ui,
                             tile,
@@ -356,6 +367,25 @@ impl Player {
                 .small()
                 .weak(),
         );
+    }
+
+    fn sync_tile(&self, ui: &Ui, tile: Rect, follow: bool) -> bool {
+        let focused = self.controls.selected == self.sync_index();
+        let response = widgets::picker_tile(
+            ui,
+            tile,
+            ui.scope_id().with("sync"),
+            (Icon::Sync, "Sync subtitles"),
+            focused,
+            self.sync_ready(),
+        );
+        if follow && focused {
+            response.scroll_to_me_animation(
+                Some(egui::Align::Center),
+                egui::style::ScrollAnimation::none(),
+            );
+        }
+        response.clicked()
     }
 
     fn volume_menu(&mut self, ui: &mut Ui) {

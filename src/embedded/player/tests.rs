@@ -86,6 +86,7 @@ impl Engine for Fake {
                     track.selected = Some(track.id) == id;
                 }
             }
+            Command::SubtitleDelay(seconds) => self.state.sub_delay = seconds,
             _ => {}
         }
         Ok(())
@@ -982,4 +983,85 @@ fn a_volume_drag_cut_short_by_hiding_the_controls_still_saves() {
     harness.state_mut().0.handle(Input::Menu, &ctx);
     harness.run_steps(3);
     assert_eq!(Settings::load_from(path).0.player_volume, dragged);
+}
+
+fn to_sync_tile(player: &mut Player, ctx: &egui::Context) {
+    for input in [
+        Input::Right,
+        Input::Right,
+        Input::Confirm,
+        Input::Down,
+        Input::Right,
+        Input::Right,
+        Input::Right,
+    ] {
+        player.handle(input, ctx);
+    }
+    assert_eq!(
+        player.track_label(player.controls.selected),
+        "Sync subtitles"
+    );
+}
+
+#[test]
+fn sync_subtitles_is_the_last_tile_in_tracks_and_pauses_until_its_closed() {
+    let engine = Fake::default();
+    let ran = engine.ran.clone();
+    let mut player = player(engine);
+    let ctx = egui::Context::default();
+    to_sync_tile(&mut player, &ctx);
+    player.reload_tracks(false);
+    assert_eq!(player.controls.selected, player.sync_index());
+    player.handle(Input::Confirm, &ctx);
+    assert_eq!(player.controls.menu, Some(Menu::Sync));
+    assert!(player.engine.state().paused);
+    for _ in 0..3 {
+        player.handle(Input::Left, &ctx);
+    }
+    player.handle(Input::Back, &ctx);
+    assert_eq!(player.controls.menu, None);
+    assert!(!player.engine.state().paused);
+    assert_eq!(
+        *ran.borrow(),
+        [
+            Command::TogglePause,
+            Command::SubtitleDelay(-0.1),
+            Command::SubtitleDelay(-0.2),
+            Command::SubtitleDelay(-0.3),
+            Command::TogglePause,
+        ]
+    );
+}
+
+#[test]
+fn a_paused_video_stays_paused_after_syncing() {
+    let mut engine = Fake::default();
+    engine.state.paused = true;
+    let ran = engine.ran.clone();
+    let mut player = player(engine);
+    let ctx = egui::Context::default();
+    to_sync_tile(&mut player, &ctx);
+    player.handle(Input::Confirm, &ctx);
+    player.handle(Input::Back, &ctx);
+    assert!(player.engine.state().paused);
+    assert_eq!(*ran.borrow(), []);
+}
+
+#[test]
+fn sync_subtitles_is_refused_with_subtitles_off() {
+    let mut engine = Fake::default();
+    for track in &mut engine.subtitles {
+        track.selected = false;
+    }
+    let ran = engine.ran.clone();
+    let mut player = player(engine);
+    let ctx = egui::Context::default();
+    to_sync_tile(&mut player, &ctx);
+    player.handle(Input::Confirm, &ctx);
+    assert_eq!(player.controls.menu, Some(Menu::Tracks));
+    assert_eq!(
+        player.notice.as_deref(),
+        Some("Choose a subtitle track first")
+    );
+    assert_eq!(*ran.borrow(), []);
 }

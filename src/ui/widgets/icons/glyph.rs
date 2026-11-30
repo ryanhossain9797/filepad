@@ -40,7 +40,13 @@ pub(in crate::ui::widgets) fn paint_icon(
         Icon::Previous => paint_chevron(painter, rect, color, false),
         Icon::Next => paint_chevron(painter, rect, color, true),
         Icon::Rotate => paint_rotate(painter, rect, color),
-        Icon::Pause | Icon::Volume | Icon::Audio | Icon::Tracks | Icon::Fullscreen | Icon::Hide => {
+        Icon::Pause
+        | Icon::Volume
+        | Icon::Audio
+        | Icon::Tracks
+        | Icon::Sync
+        | Icon::Fullscreen
+        | Icon::Hide => {
             super::player::paint_icon(painter, rect, icon);
         }
     }
