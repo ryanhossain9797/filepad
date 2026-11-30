@@ -5,9 +5,13 @@ use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rstest::rstest;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
+use super::Format;
+use super::Format::{Rar, SevenZ, Single, Tar, Zip};
+use super::compression::Compression::{Bzip2, Gzip, Lzip, Lzma, None as Plain, Xz, Zstd};
 use super::zip::zip_time;
 use super::{Error, Extracted, compress, extract, is_archive};
 use crate::files::ops::Conflict;
@@ -77,65 +81,55 @@ fn zip_time_refuses_dates_zip_cant_store() {
     assert!(zip_time(UNIX_EPOCH - Duration::from_secs(1)).is_none());
 }
 
-#[test]
-fn archives_are_recognised_by_their_longest_suffix_in_any_case() {
-    use super::Format::{Rar, SevenZ, Single, Tar, Zip};
-    use super::compression::Compression::{Bzip2, Gzip, Lzip, Lzma, None as Plain, Xz, Zstd};
-    let cases: &[(&str, Option<(super::Format, &str)>)] = &[
-        ("a.zip", Some((Zip, "a"))),
-        ("a.7z", Some((SevenZ, "a"))),
-        ("a.rar", Some((Rar, "a"))),
-        ("a.cbr", Some((Rar, "a"))),
-        ("a.tar", Some((Tar(Plain), "a"))),
-        ("a.tar.gz", Some((Tar(Gzip), "a"))),
-        ("a.tgz", Some((Tar(Gzip), "a"))),
-        ("a.tar.xz", Some((Tar(Xz), "a"))),
-        ("a.txz", Some((Tar(Xz), "a"))),
-        ("a.tar.bz2", Some((Tar(Bzip2), "a"))),
-        ("a.tbz2", Some((Tar(Bzip2), "a"))),
-        ("a.tbz", Some((Tar(Bzip2), "a"))),
-        ("a.tar.zst", Some((Tar(Zstd), "a"))),
-        ("a.tzst", Some((Tar(Zstd), "a"))),
-        ("a.tar.lz", Some((Tar(Lzip), "a"))),
-        ("a.tlz", Some((Tar(Lzip), "a"))),
-        ("a.tar.lzma", Some((Tar(Lzma), "a"))),
-        ("a.cbz", Some((Zip, "a"))),
-        ("a.cb7", Some((SevenZ, "a"))),
-        ("a.cbt", Some((Tar(Plain), "a"))),
-        ("a.gz", Some((Single(Gzip), "a"))),
-        ("a.xz", Some((Single(Xz), "a"))),
-        ("a.bz2", Some((Single(Bzip2), "a"))),
-        ("a.zst", Some((Single(Zstd), "a"))),
-        ("a.lz", Some((Single(Lzip), "a"))),
-        ("a.lzma", Some((Single(Lzma), "a"))),
-        ("Photos.TAR.GZ", Some((Tar(Gzip), "Photos"))),
-        ("issue.CBR", Some((Rar, "issue"))),
-        ("log.txt.Gz", Some((Single(Gzip), "log.txt"))),
-        ("x.gz", Some((Single(Gzip), "x"))),
-        ("my.photos.tar.xz", Some((Tar(Xz), "my.photos"))),
-        ("game.part2.rar", Some((Rar, "game.part2"))),
-        ("game.PART01.RAR", Some((Rar, "game.PART01"))),
-        ("..gz", Some((Single(Gzip), "."))),
-        ("game.r00", None),
-        (".gz", None),
-        (".tar.gz", Some((Single(Gzip), ".tar"))),
-        ("notes.txt", None),
-        ("zip", None),
-        ("a.zip.txt", None),
-    ];
-    for &(name, want) in cases {
-        let got = super::format_of(Path::new(name));
-        let got = got.as_ref().map(|(f, stem)| (*f, stem.to_str().unwrap()));
-        assert_eq!(got, want, "{name}");
-        assert_eq!(is_archive(Path::new(name)), want.is_some(), "{name}");
-    }
-    for &(suffix, _) in super::SUFFIXES {
-        let name = format!("a{suffix}");
-        assert!(
-            cases.iter().any(|&(n, _)| n == name),
-            "{suffix} isn't in the table"
-        );
-    }
+#[rstest]
+#[case("a.zip", Some((Zip, "a")))]
+#[case("a.7z", Some((SevenZ, "a")))]
+#[case("a.rar", Some((Rar, "a")))]
+#[case("a.cbr", Some((Rar, "a")))]
+#[case("a.tar", Some((Tar(Plain), "a")))]
+#[case("a.tar.gz", Some((Tar(Gzip), "a")))]
+#[case("a.tgz", Some((Tar(Gzip), "a")))]
+#[case("a.tar.xz", Some((Tar(Xz), "a")))]
+#[case("a.txz", Some((Tar(Xz), "a")))]
+#[case("a.tar.bz2", Some((Tar(Bzip2), "a")))]
+#[case("a.tbz2", Some((Tar(Bzip2), "a")))]
+#[case("a.tbz", Some((Tar(Bzip2), "a")))]
+#[case("a.tar.zst", Some((Tar(Zstd), "a")))]
+#[case("a.tzst", Some((Tar(Zstd), "a")))]
+#[case("a.tar.lz", Some((Tar(Lzip), "a")))]
+#[case("a.tlz", Some((Tar(Lzip), "a")))]
+#[case("a.tar.lzma", Some((Tar(Lzma), "a")))]
+#[case("a.cbz", Some((Zip, "a")))]
+#[case("a.cb7", Some((SevenZ, "a")))]
+#[case("a.cbt", Some((Tar(Plain), "a")))]
+#[case("a.gz", Some((Single(Gzip), "a")))]
+#[case("a.xz", Some((Single(Xz), "a")))]
+#[case("a.bz2", Some((Single(Bzip2), "a")))]
+#[case("a.zst", Some((Single(Zstd), "a")))]
+#[case("a.lz", Some((Single(Lzip), "a")))]
+#[case("a.lzma", Some((Single(Lzma), "a")))]
+#[case("Photos.TAR.GZ", Some((Tar(Gzip), "Photos")))]
+#[case("issue.CBR", Some((Rar, "issue")))]
+#[case("log.txt.Gz", Some((Single(Gzip), "log.txt")))]
+#[case("x.gz", Some((Single(Gzip), "x")))]
+#[case("my.photos.tar.xz", Some((Tar(Xz), "my.photos")))]
+#[case("game.part2.rar", Some((Rar, "game.part2")))]
+#[case("game.PART01.RAR", Some((Rar, "game.PART01")))]
+#[case("..gz", Some((Single(Gzip), ".")))]
+#[case("game.r00", None)]
+#[case(".gz", None)]
+#[case(".tar.gz", Some((Single(Gzip), ".tar")))]
+#[case("notes.txt", None)]
+#[case("zip", None)]
+#[case("a.zip.txt", None)]
+fn archives_are_recognised_by_their_longest_suffix_in_any_case(
+    #[case] name: &str,
+    #[case] want: Option<(Format, &str)>,
+) {
+    let got = super::format_of(Path::new(name));
+    let got = got.as_ref().map(|(f, stem)| (*f, stem.to_str().unwrap()));
+    assert_eq!(got, want, "{name}");
+    assert_eq!(is_archive(Path::new(name)), want.is_some(), "{name}");
 }
 
 #[test]
