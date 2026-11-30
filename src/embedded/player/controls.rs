@@ -12,11 +12,13 @@ const HELD_STEPS: [(Duration, f64); 3] = [
     (Duration::from_millis(500), 30.0),
 ];
 pub const BUTTONS: usize = 5;
+pub const SYNC_BUTTONS: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
     Volume,
     Tracks,
+    Sync,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,6 +31,8 @@ pub enum Action {
     Volume(i8),
     Mute,
     Fullscreen,
+    Delay(f64),
+    ResetDelay,
 }
 
 pub struct Controls {
@@ -39,6 +43,7 @@ pub struct Controls {
     pub selected: usize,
     pub follow: bool,
     pub held: Duration,
+    pub sync_focus: usize,
 }
 
 impl Default for Controls {
@@ -51,6 +56,7 @@ impl Default for Controls {
             selected: 0,
             follow: true,
             held: Duration::ZERO,
+            sync_focus: 0,
         }
     }
 }
@@ -80,7 +86,7 @@ impl Controls {
     }
 
     pub fn tick(&mut self, now: f64) -> Option<f64> {
-        if !self.bar.visible || self.menu == Some(Menu::Tracks) {
+        if !self.bar.visible || matches!(self.menu, Some(Menu::Tracks | Menu::Sync)) {
             return None;
         }
         let remaining = self.bar.tick(now);
@@ -110,6 +116,10 @@ impl Controls {
         state: State,
         tracks: &Layout,
     ) -> Action {
+        if input == Input::Back && self.menu == Some(Menu::Sync) {
+            self.menu = None;
+            return Action::Ignore;
+        }
         if input == Input::Back {
             return if self.bar.visible {
                 self.hide();
@@ -148,6 +158,28 @@ impl Controls {
                 Input::Confirm => Action::Mute,
                 _ => Action::Ignore,
             },
+            Some(Menu::Sync) => match (input, self.sync_focus) {
+                (Input::Up, _) => {
+                    self.sync_focus = 0;
+                    Action::Ignore
+                }
+                (Input::Down, 0) => {
+                    self.sync_focus = 2;
+                    Action::Ignore
+                }
+                (Input::Left, 0) => Action::Delay(-0.1),
+                (Input::Right, 0) => Action::Delay(0.1),
+                (Input::Left, focus) => {
+                    self.sync_focus = focus.saturating_sub(1).max(1);
+                    Action::Ignore
+                }
+                (Input::Right, focus) => {
+                    self.sync_focus = (focus + 1).min(SYNC_BUTTONS);
+                    Action::Ignore
+                }
+                (Input::Confirm, focus) => self.press_sync(focus),
+                _ => Action::Ignore,
+            },
             Some(Menu::Tracks) => {
                 let row = tracks.items(tracks.row(self.selected));
                 match input {
@@ -180,6 +212,22 @@ impl Controls {
                 }
                 Action::Ignore
             }
+        }
+    }
+}
+
+impl Controls {
+    pub fn press_sync(&mut self, focus: usize) -> Action {
+        self.sync_focus = focus;
+        match focus {
+            1 => Action::Delay(-0.1),
+            3 => Action::Delay(0.1),
+            2 | 4 => Action::ResetDelay,
+            5 => {
+                self.menu = None;
+                Action::Ignore
+            }
+            _ => Action::Ignore,
         }
     }
 }

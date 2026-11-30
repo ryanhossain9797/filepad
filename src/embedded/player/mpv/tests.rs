@@ -264,3 +264,20 @@ fn an_audio_file_loads_without_a_video_track() {
         1
     );
 }
+
+#[rstest]
+#[case::earlier(-1.2, -1.2)]
+#[case::later(0.3, 0.3)]
+#[case::clamped_late(90.0, 60.0)]
+#[case::clamped_early(-90.0, -60.0)]
+fn the_subtitle_delay_reaches_mpv_within_a_minute_either_way(
+    #[case] asked: f64,
+    #[case] want: f64,
+) {
+    use super::run_command;
+    use crate::embedded::player::engine::Command;
+    let core = headless();
+    run_command(&core, Command::SubtitleDelay(asked)).unwrap();
+    let got = core.get_property::<f64>("sub-delay").unwrap();
+    assert!((got - want).abs() < 1e-6, "{got} for {asked}");
+}

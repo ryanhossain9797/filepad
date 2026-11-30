@@ -168,6 +168,58 @@ pub fn track_tile(
     response.on_hover_text(label)
 }
 
+pub fn picker_tile(
+    ui: &Ui,
+    rect: Rect,
+    id: egui::Id,
+    (icon, label): (Icon, &str),
+    focused: bool,
+    enabled: bool,
+) -> egui::Response {
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    paint_highlight(
+        ui,
+        rect,
+        if focused {
+            Highlight::Focused
+        } else {
+            Highlight::None
+        },
+    );
+    let visuals = ui.visuals();
+    let mut painter = ui.painter().clone();
+    if !enabled {
+        painter.multiply_opacity(HIDDEN_OPACITY);
+    }
+    let color = if focused {
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    let icon_height = (rect.height() - 48.0).clamp(18.0, 52.0);
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + 12.0 + icon_height / 2.0),
+        Vec2::splat(icon_height),
+    );
+    paint_icon(&painter, icon_rect, icon, color, Color32::TRANSPARENT);
+    let mut job = LayoutJob::simple(
+        label.to_owned(),
+        FontId::proportional(15.0),
+        color,
+        rect.width() - 8.0,
+    );
+    job.wrap.max_rows = 2;
+    job.halign = Align::Center;
+    let galley = painter.layout_job(job);
+    painter.galley(
+        pos2(rect.center().x, icon_rect.bottom() + 6.0),
+        galley,
+        color,
+    );
+    response
+}
+
 pub fn action_tile(
     ui: &mut Ui,
     (icon, label): (ActionIcon, &str),

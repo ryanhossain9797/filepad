@@ -1,6 +1,7 @@
 pub mod controls;
 pub mod engine;
 mod mpv;
+mod sync;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -94,6 +95,7 @@ pub struct Player {
     inhibit: Option<Inhibitor>,
     volume_changed: Option<f64>,
     dragging_volume: bool,
+    sync_resume: bool,
 }
 
 impl Player {
@@ -130,6 +132,7 @@ impl Player {
             inhibit: None,
             volume_changed: None,
             dragging_volume: false,
+            sync_resume: false,
         }
     }
 
@@ -141,10 +144,15 @@ impl Player {
         self.notice = None;
         let state = self.engine.state();
         let layout = self.track_layout(ctx);
+        let syncing = self.controls.menu == Some(Menu::Sync);
         let action = self
             .controls
             .handle(input, ctx.input(|i| i.time), state, &layout);
-        self.perform(action, ctx)
+        let close = self.perform(action, ctx);
+        if syncing && self.controls.menu != Some(Menu::Sync) {
+            self.close_sync();
+        }
+        close
     }
 
     fn run(&mut self, command: Command) {
@@ -176,8 +184,16 @@ impl Player {
         }
     }
 
-    fn track_count(&self) -> usize {
+    fn sync_index(&self) -> usize {
         self.audio.len() + 1 + self.subtitles.len()
+    }
+
+    fn track_count(&self) -> usize {
+        self.sync_index() + 1
+    }
+
+    fn sync_ready(&self) -> bool {
+        self.subtitles.iter().any(|t| t.selected)
     }
 
     fn track_command(&self, index: usize) -> Option<Command> {
@@ -192,6 +208,9 @@ impl Player {
     }
 
     fn track_label(&self, index: usize) -> &str {
+        if index == self.sync_index() {
+            return "Sync subtitles";
+        }
         self.audio
             .get(index)
             .or_else(|| {
@@ -203,6 +222,7 @@ impl Player {
     }
 
     fn reload_tracks(&mut self, opening: bool) {
+        let on_sync = self.controls.selected == self.sync_index();
         let focused = self.track_command(self.controls.selected);
         let audio = self.engine.tracks(TrackKind::Audio);
         let subtitles = self.engine.tracks(TrackKind::Subtitle);
@@ -220,6 +240,8 @@ impl Player {
         self.subtitles = subtitles;
         self.controls.selected = if opening {
             self.audio.iter().position(|t| t.selected).unwrap_or(0)
+        } else if on_sync {
+            self.sync_index()
         } else {
             (0..self.track_count())
                 .find(|&i| self.track_command(i) == focused)
@@ -246,6 +268,14 @@ impl Player {
                     self.reload_tracks(true);
                 }
             }
+            Action::ChooseTrack(index) if index == self.sync_index() => {
+                self.controls.selected = index;
+                if self.sync_ready() {
+                    self.open_sync();
+                } else {
+                    self.notice = Some("Choose a subtitle track first".to_owned());
+                }
+            }
             Action::ChooseTrack(index) => {
                 if self.controls.menu == Some(Menu::Tracks)
                     && let Some(command) = self.track_command(index)
@@ -262,6 +292,11 @@ impl Player {
                 ));
             }
             Action::Mute => self.run(Command::Mute(!self.engine.state().muted)),
+            Action::Delay(step) => {
+                let delay = ((self.engine.state().sub_delay + step) * 10.0).round() / 10.0;
+                self.run(Command::SubtitleDelay(delay));
+            }
+            Action::ResetDelay => self.run(Command::SubtitleDelay(0.0)),
         }
         false
     }

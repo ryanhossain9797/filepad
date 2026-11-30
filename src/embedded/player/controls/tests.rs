@@ -173,3 +173,59 @@ fn seek_steps_grow_every_half_second_and_stop_at_two_minutes(#[case] held: u64, 
     let ms = std::time::Duration::from_millis;
     assert_eq!(seek_step(ms(held)), step, "{held} ms");
 }
+
+fn syncing() -> Controls {
+    let mut ui = Controls::default();
+    ui.handle(Input::Right, 0.0, state(true), &Layout::new(1, 0, 1));
+    ui.menu = Some(Menu::Sync);
+    ui
+}
+
+#[rstest]
+#[case::track_left_moves_earlier(0, Input::Left, Action::Delay(-0.1), 0)]
+#[case::track_right_moves_later(0, Input::Right, Action::Delay(0.1), 0)]
+#[case::down_lands_on_the_value(0, Input::Down, Action::Ignore, 2)]
+#[case::up_returns_to_the_track(4, Input::Up, Action::Ignore, 0)]
+#[case::left_stops_at_minus(1, Input::Left, Action::Ignore, 1)]
+#[case::right_stops_at_done(5, Input::Right, Action::Ignore, 5)]
+#[case::minus(1, Input::Confirm, Action::Delay(-0.1), 1)]
+#[case::the_value_resets(2, Input::Confirm, Action::ResetDelay, 2)]
+#[case::plus(3, Input::Confirm, Action::Delay(0.1), 3)]
+#[case::reset(4, Input::Confirm, Action::ResetDelay, 4)]
+fn the_sync_panel_moves_between_the_track_and_its_buttons(
+    #[case] focus: usize,
+    #[case] input: Input,
+    #[case] want: Action,
+    #[case] focus_after: usize,
+) {
+    let mut ui = syncing();
+    ui.sync_focus = focus;
+    assert_eq!(
+        ui.handle(input, 1.0, state(true), &Layout::new(1, 0, 1)),
+        want
+    );
+    assert_eq!(ui.sync_focus, focus_after);
+    assert_eq!(ui.menu, Some(Menu::Sync));
+}
+
+#[rstest]
+#[case::done(Input::Confirm, 5)]
+#[case::back(Input::Back, 0)]
+fn done_and_back_close_only_the_sync_panel(#[case] input: Input, #[case] focus: usize) {
+    let mut ui = syncing();
+    ui.sync_focus = focus;
+    assert_eq!(
+        ui.handle(input, 1.0, state(true), &Layout::new(1, 0, 1)),
+        Action::Ignore
+    );
+    assert_eq!(ui.menu, None);
+    assert!(ui.bar.visible);
+}
+
+#[test]
+fn the_sync_panel_stays_up_while_idle() {
+    let mut ui = syncing();
+    assert!(ui.tick(100.0).is_none());
+    assert_eq!(ui.menu, Some(Menu::Sync));
+    assert!(ui.bar.visible);
+}

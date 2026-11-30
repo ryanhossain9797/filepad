@@ -20,6 +20,7 @@ pub enum Command {
     Mute(bool),
     Audio(i64),
     Subtitle(Option<i64>),
+    SubtitleDelay(f64),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -33,6 +34,7 @@ pub struct State {
     pub ended: bool,
     pub volume: f64,
     pub muted: bool,
+    pub sub_delay: f64,
 }
 
 #[derive(Debug, PartialEq)]

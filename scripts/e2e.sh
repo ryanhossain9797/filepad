@@ -137,6 +137,11 @@ scenario player_fullscreen_back \
     '! video_shown 0.15 && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log" && [[ -f clip.mp4 ]]' \
     "cp '$clip' ."
 
+FILEPAD_MPV_DIAGNOSTICS=1 scenario subtitle_sync \
+    "right right start $W a $W a right right a down right right right a $W left left $W" \
+    'grep -q "Filepad player command: SubtitleDelay(-0.2)" "$work/$name.log" && grep -q "Filepad player command: SubtitleDelay(-0.1)" "$work/$name.log"' \
+    "cp '$tracks' ."
+
 audio=$root/tests/data/tone.flac
 FILEPAD_MPV_DIAGNOSTICS=1 scenario player_audio \
     "right right start $W a $W a up right $W b b $W start $W a $W right a down a a b $W" \
