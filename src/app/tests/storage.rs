@@ -190,8 +190,8 @@ fn removal_closes_paste_before_a_queued_confirm_can_overwrite_home() {
 }
 
 #[rstest]
-#[case(false)]
-#[case(true)]
+#[case::item_popup(false)]
+#[case::paste_popup(true)]
 fn a_mount_reply_closes_the_old_folders_item_and_paste_popups(#[case] paste: bool) {
     let mut pad = Pad::new(folders);
     let (storage, requests, events) = Storage::recording();
@@ -280,8 +280,8 @@ fn opening_and_canceling_an_embedded_app_cancels_pending_mount_navigation() {
 }
 
 #[rstest]
-#[case(false)]
-#[case(true)]
+#[case::target_kept(false)]
+#[case::target_removed(true)]
 fn removal_returns_home_through_symlinks_even_after_the_target_disappears(
     #[case] remove_target: bool,
 ) {
@@ -333,8 +333,8 @@ fn revisiting_a_mounting_drive_reuses_the_operation_and_current_open_intent() {
 }
 
 #[rstest]
-#[case(true)]
-#[case(false)]
+#[case::accessible_folder(true)]
+#[case::missing_folder(false)]
 fn mount_completion_clears_status_and_preserves_directory_errors(#[case] accessible: bool) {
     let mut pad = Pad::new(folders);
     let (storage, requests, events) = Storage::recording();

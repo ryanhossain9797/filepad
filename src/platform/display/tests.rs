@@ -175,8 +175,8 @@ fn amdgpu_x11_names_match_their_kernel_connectors() {
 }
 
 #[rstest]
-#[case(false)]
-#[case(true)]
+#[case::without_fit(false)]
+#[case::with_fit(true)]
 fn the_same_connector_name_on_two_gpus_isnt_guessed(#[case] fit: bool) {
     let connectors = [connector("DP-1", 1, true), connector("DP-1", 2, true)];
     assert_eq!(

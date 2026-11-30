@@ -182,7 +182,7 @@ fn screensaver_supports_both_paths_and_zero_cookies(#[case] path: &str, #[case] 
     );
 }
 
-type Answer = Option<u32>;
+type PortalReply = Option<u32>;
 
 #[rstest]
 #[case("neither service", None, false, None)]
@@ -194,7 +194,7 @@ type Answer = Option<u32>;
 #[case("a silent portal", Some(None), true, Some(1))]
 fn playback_is_protected_by_whichever_services_answer(
     #[case] name: &str,
-    #[case] response: Option<Answer>,
+    #[case] response: Option<PortalReply>,
     #[case] has_screensaver: bool,
     #[case] want: Option<usize>,
 ) {
