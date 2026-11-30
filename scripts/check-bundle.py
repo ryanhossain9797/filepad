@@ -52,7 +52,7 @@ def check(directory):
     print(f"checked {len(files)} bundled libraries: all dependencies resolve inside the bundle or allowed host stack")
 
 
-GLIBC_FLOOR = (2, 36)
+GLIBC_FLOOR = (2, 35)
 
 
 def check_glibc(paths):

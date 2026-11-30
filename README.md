@@ -49,7 +49,7 @@ Typing uses a physical keyboard or Steam's on-screen keyboard (Steam + X). With 
 
 **When docked to a TV,** set the shortcut's **Properties → Game Resolution** to **Native** for a sharp picture.
 
-Requires Linux with glibc 2.36 or newer: SteamOS, Bazzite, ChimeraOS, Fedora, Arch, Ubuntu 24.04+, Debian 12+. Settings live in `~/.config/filepad/settings.toml`. Use **Zoom** above Exit to adjust the UI for each display; see [display scaling](docs/scaling.md).
+Requires Linux with glibc 2.35 or newer: SteamOS, Bazzite, ChimeraOS, Fedora, Arch, Ubuntu 22.04+ (and Linux Mint 21+), Debian 12+. Settings live in `~/.config/filepad/settings.toml`. Use **Zoom** above Exit to adjust the UI for each display; see [display scaling](docs/scaling.md).
 
 Removable-drive discovery and mounting talk to the system's UDisks2 service over D-Bus directly. Mounting follows your desktop's authorization policy; encrypted drives must be unlocked using the desktop first. See [storage](docs/storage.md) for runtime details.
 
