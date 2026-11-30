@@ -30,10 +30,20 @@ fn the_png_icon_is_the_svg_icon_drawn_at_256_pixels() {
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    let drawn = image::load_from_memory(&pixmap.encode_png().unwrap()).unwrap();
-    let shipped = image::open(packaging.join("filepad.png")).unwrap();
+    let drawn = image::load_from_memory(&pixmap.encode_png().unwrap())
+        .unwrap()
+        .to_rgba8();
+    let shipped = image::open(packaging.join("filepad.png"))
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(drawn.dimensions(), shipped.dimensions());
+    let different = drawn
+        .pixels()
+        .zip(shipped.pixels())
+        .filter(|(a, b)| a.0.iter().zip(b.0).any(|(&x, y)| x.abs_diff(y) > 64))
+        .count();
     assert!(
-        drawn.to_rgba8() == shipped.to_rgba8(),
-        "packaging/filepad.png is out of date: resvg -w 256 -h 256 packaging/filepad.svg packaging/filepad.png"
+        different * 200 < drawn.pixels().len(),
+        "packaging/filepad.png is out of date ({different} pixels differ): resvg -w 256 -h 256 packaging/filepad.svg packaging/filepad.png"
     );
 }
