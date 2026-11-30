@@ -93,6 +93,10 @@ fn track_labels_come_from_language_title_and_origin(
         })
         .collect();
     assert_eq!(got, want);
+}
+
+#[test]
+fn no_track_list_means_no_tracks() {
     assert_eq!(parse_tracks(Node::None, TrackKind::Audio), Vec::new());
 }
 
