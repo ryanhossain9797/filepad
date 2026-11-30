@@ -34,7 +34,10 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$root:/src" -w /src \
         mkdir -p "$appdir/usr/share/doc/filepad"
         cp LICENSE "$appdir/usr/share/doc/filepad/LICENSE"
         patchelf --set-rpath '\''$ORIGIN/../lib/filepad'\'' "$appdir/usr/bin/filepad"
-        cp packaging/filepad.desktop packaging/filepad.svg "$appdir/"
+        cp packaging/filepad.desktop packaging/filepad.png "$appdir/"
+        mkdir -p "$appdir/usr/share/icons/hicolor/256x256/apps" "$appdir/usr/share/icons/hicolor/scalable/apps"
+        cp packaging/filepad.png "$appdir/usr/share/icons/hicolor/256x256/apps/"
+        cp packaging/filepad.svg "$appdir/usr/share/icons/hicolor/scalable/apps/"
         cp packaging/AppRun "$appdir/AppRun"
         python3 scripts/check-bundle.py "$appdir/usr/lib/filepad" "$appdir/usr/bin/filepad"
         ldd "$appdir/usr/bin/filepad"'
