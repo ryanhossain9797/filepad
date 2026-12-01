@@ -118,6 +118,4 @@ fn rgba(shot: &Node) -> Option<RgbaImage> {
 }
 
 #[cfg(test)]
-pub mod outside;
-#[cfg(test)]
 mod tests;

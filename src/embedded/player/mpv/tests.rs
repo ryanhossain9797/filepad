@@ -283,26 +283,9 @@ fn the_subtitle_delay_reaches_mpv_within_a_minute_either_way(
 }
 
 #[test]
-fn playing_a_file_never_reaches_a_server_it_names() {
-    let server = crate::files::frame::outside::Server::new();
-    let tmp = tempfile::tempdir().unwrap();
-    for path in server.lures(tmp.path()) {
-        let mut core = builder(false, 0.0)
-            .unwrap()
-            .set_property("vo", "null")
-            .unwrap()
-            .set_property("ao", "null")
-            .unwrap()
-            .build()
-            .unwrap();
-        for (name, value) in crate::files::frame::CONTAINED {
-            assert_eq!(core.get_property::<String>(name).unwrap(), value, "{name}");
-        }
-        load_file(&core, &path).unwrap();
-        let deadline = Instant::now() + Duration::from_millis(1500);
-        while Instant::now() < deadline && !server.contacted() {
-            core.wait_event(0.1);
-        }
-        assert!(!server.contacted(), "{} connected", path.display());
+fn the_player_never_follows_references_inside_a_file() {
+    let core = headless();
+    for (name, value) in crate::files::frame::CONTAINED {
+        assert_eq!(core.get_property::<String>(name).unwrap(), value, "{name}");
     }
 }

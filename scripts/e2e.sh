@@ -14,21 +14,28 @@ export PULSE_SERVER=unix:$work/no-pulse
 export PIPEWIRE_REMOTE=$work/no-pipewire
 wait_steps=$(printf 'wait %.0s' $(seq 25))
 failed=0
+traced=$work/traced
+printf '#!/bin/sh\nexec strace --seccomp-bpf -f -qq -e trace=socket,connect -o "$FILEPAD_TRACE" "$FILEPAD_TRACED" "$@"\n' >"$traced"
+chmod +x "$traced"
 
 scenario() {
     local name=$1 script=$2 check=$3 setup=${4:-}
-    local home=$work/$name shot=$work/$1.ppm
+    local home=$work/$name shot=$work/$1.ppm trace=$work/$1.strace
     mkdir -p "$home/a" "$home/b"
     printf 'hello\n' >"$home/a/note.txt"
     (cd "$home" && eval "$setup")
     if ! HOME=$home SHELL=/bin/bash XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$home/.config \
-        BIN=$bin FILEPAD_SCREENSHOT_DELAY_MS=${DELAY_MS:-1000} \
+        BIN=$traced FILEPAD_TRACED=$bin FILEPAD_TRACE=$trace FILEPAD_SCREENSHOT_DELAY_MS=${DELAY_MS:-1000} \
         FILEPAD_SCRIPT=$script timeout --kill-after=10 120 "$root/scripts/headless-shot.sh" "$work/$name.ppm" \
         >"$work/$name.log" 2>&1; then
         echo "FAIL $name: Filepad didn't run to the end"
         failed=1
     elif grep -q panicked "$work/$name.log"; then
         echo "FAIL $name: panicked"
+        failed=1
+    elif grep -E 'socket\(AF_INET6?,' "$trace" >"$work/$name.net"; then
+        echo "FAIL $name: opened an internet socket"
+        cat "$work/$name.net"
         failed=1
     elif [[ ! -s $work/$name.ppm ]]; then
         echo "FAIL $name: no screenshot"
@@ -45,6 +52,7 @@ scenario() {
         mkdir -p "$E2E_ARTIFACTS"
         cp "$work/$name.log" "$E2E_ARTIFACTS/" 2>/dev/null || true
         cp "$work/$name.ppm" "$E2E_ARTIFACTS/" 2>/dev/null || true
+        cp "$trace" "$E2E_ARTIFACTS/" 2>/dev/null || true
     fi
 }
 
@@ -141,6 +149,11 @@ FILEPAD_MPV_DIAGNOSTICS=1 scenario subtitle_sync \
     "right right start $W a $W a right right a down right right right a $W left left $W" \
     'grep -q "Filepad player command: SubtitleDelay(-0.2)" "$work/$name.log" && grep -q "Filepad player command: SubtitleDelay(-0.1)" "$work/$name.log"' \
     "cp '$tracks' ."
+
+lures='printf "# mpv EDL v0\nhttp://192.0.2.1/a.mp4,0,1\n" >edl.mp4
+printf "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhttp://example.com/a.ts\n#EXT-X-ENDLIST\n" >hls.mp4
+printf "#EXTM3U\nhttp://example.com/b.mp4\n" >playlist.mp4'
+scenario offline "right right start $W a $W $W" '[[ -f edl.mp4 ]]' "$lures"
 
 audio=$root/tests/data/tone.flac
 FILEPAD_MPV_DIAGNOSTICS=1 scenario player_audio \
