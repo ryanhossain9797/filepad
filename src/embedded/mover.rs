@@ -2,12 +2,8 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, RichText, Ui};
-
 use super::{Control, NameApp};
-use crate::files::entries::format_size;
 use crate::files::operation::{Event, Operation, State, Task};
-use crate::ui::widgets;
 
 pub const SHOW_AFTER: Duration = Duration::from_millis(150);
 const SPEED_WINDOW: Duration = Duration::from_secs(4);
@@ -102,7 +98,7 @@ impl Mover {
     pub fn controls(&self) -> &'static [Control] {
         match &self.phase {
             Phase::Running => &[Control::Cancel],
-            Phase::Confirming => &[Control::Stop, Control::KeepGoing],
+            Phase::Confirming => &[Control::KeepGoing, Control::Stop],
             Phase::Asking(name) if name.revealed() => &[
                 Control::Extract,
                 Control::Conceal,
@@ -169,12 +165,14 @@ impl Mover {
     }
 
     pub fn fraction(&self) -> f32 {
+        if self.finished() == self.items.len() {
+            return 1.0;
+        }
         let (done, total) = self.bytes;
         if total > 0 {
             return (done as f32 / total as f32).min(1.0);
         }
-        let finished = self.items.iter().filter(|(_, s)| is_finished(s)).count();
-        finished as f32 / self.items.len().max(1) as f32
+        self.finished() as f32 / self.items.len().max(1) as f32
     }
 
     fn speed(&self) -> Option<f64> {
@@ -183,84 +181,15 @@ impl Mover {
         (seconds >= 0.5).then(|| last.1.saturating_sub(first.1) as f64 / seconds)
     }
 
-    pub fn summary(&self) -> String {
+    fn finished(&self) -> usize {
+        self.items.iter().filter(|(_, s)| is_finished(s)).count()
+    }
+
+    fn rate(&self) -> Option<(f64, Option<String>)> {
+        let speed = self.speed().filter(|_| self.working())?;
         let (done, total) = self.bytes;
-        let finished = self.items.iter().filter(|(_, s)| is_finished(s)).count();
-        let mut parts = Vec::new();
-        if total > 0 {
-            parts.push(format!("{} of {}", format_size(done), format_size(total)));
-        }
-        parts.push(format!("{finished} of {} items", self.items.len()));
-        if let Some(speed) = self.speed().filter(|_| self.working()) {
-            parts.push(format!("{}/s", format_size(speed as u64)));
-            if speed > 0.0 && total > done {
-                parts.push(time_left((total - done) as f64 / speed));
-            }
-        }
-        parts.join(" · ")
-    }
-
-    pub fn show(&self, ui: &mut Ui) {
-        widgets::card(ui).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_height(ui.available_height());
-            ui.add_space(8.0);
-            ui.add(
-                egui::ProgressBar::new(self.fraction())
-                    .show_percentage()
-                    .desired_height(20.0),
-            );
-            ui.add_space(10.0);
-            ui.label(RichText::new(self.summary()).size(18.0));
-            if let Some((name, _)) = self.items.iter().find(|(_, s)| *s == State::Working) {
-                let weak = ui.visuals().weak_text_color();
-                ui.label(RichText::new(format!("Now: {name}")).color(weak));
-            }
-            ui.add_space(14.0);
-            self.list(ui);
-        });
-    }
-
-    fn list(&self, ui: &mut Ui) {
-        let row = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
-        let name_width = (ui.available_width() * 0.4).min(420.0);
-        egui::ScrollArea::vertical().auto_shrink(false).show_rows(
-            ui,
-            row,
-            self.items.len(),
-            |ui, rows| {
-                for (name, state) in &self.items[rows] {
-                    let (text, color) = self.describe(ui, state);
-                    ui.horizontal(|ui| {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(name_width, row),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.set_min_width(name_width);
-                                ui.add(egui::Label::new(name.as_str()).truncate());
-                            },
-                        );
-                        ui.add_space(12.0);
-                        ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
-                    });
-                }
-            },
-        );
-    }
-
-    fn describe(&self, ui: &Ui, state: &State) -> (String, Color32) {
-        let visuals = ui.visuals();
-        let ended = !self.working();
-        match state {
-            State::Waiting if ended => ("Not done".to_owned(), visuals.weak_text_color()),
-            State::Waiting => ("Waiting".to_owned(), visuals.weak_text_color()),
-            State::Working => ("In progress".to_owned(), visuals.strong_text_color()),
-            State::Done => ("Done".to_owned(), visuals.text_color()),
-            State::As(name) => (format!("Done, as {name}"), visuals.text_color()),
-            State::Locked => ("Needs a password".to_owned(), visuals.warn_fg_color),
-            State::Skipped(why) => (format!("Skipped: {why}"), visuals.warn_fg_color),
-            State::Failed(why) => (format!("Failed: {why}"), visuals.error_fg_color),
-        }
+        let left = (speed > 0.0 && total > done).then(|| time_left((total - done) as f64 / speed));
+        Some((speed, left))
     }
 }
 
@@ -274,15 +203,13 @@ fn is_finished(state: &State) -> bool {
 fn time_left(seconds: f64) -> String {
     let seconds = seconds.ceil() as u64;
     match seconds {
-        0..60 => format!("{seconds} s left"),
-        60..3600 => format!("about {} min left", seconds.div_ceil(60)),
-        _ => format!(
-            "about {} h {} min left",
-            seconds / 3600,
-            seconds % 3600 / 60
-        ),
+        0..60 => format!("{seconds} s"),
+        60..3600 => format!("about {} min", seconds.div_ceil(60)),
+        _ => format!("about {} h {} min", seconds / 3600, seconds % 3600 / 60),
     }
 }
+
+mod view;
 
 #[cfg(test)]
 mod tests;
