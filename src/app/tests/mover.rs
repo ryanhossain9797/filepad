@@ -113,6 +113,11 @@ fn cancel_asks_first_and_then_shows_what_wasnt_done() {
     pad.press(B);
     assert!(matches!(mover(&pad).unwrap().phase, Phase::Running));
     pad.presses(&[A, A]);
+    assert!(
+        matches!(mover(&pad).unwrap().phase, Phase::Running),
+        "Keep going is focused first"
+    );
+    pad.presses(&[A, Right, A]);
     assert!(matches!(mover(&pad).unwrap().phase, Phase::Stopping));
 
     let writer = release(&pad);

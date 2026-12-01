@@ -24,6 +24,7 @@ const OPTION_ICON: f32 = 34.0;
 const ICON_HEIGHT: f32 = 96.0;
 const THUMBNAIL: Vec2 = vec2(134.0, 92.0);
 pub const SIDEBAR_ROW_HEIGHT: f32 = 48.0;
+pub const CORAL: Color32 = Color32::from_rgb(0xE5, 0x73, 0x73);
 const HIDDEN_OPACITY: f32 = 0.45;
 const CHECK_SIZE: f32 = 22.0;
 
