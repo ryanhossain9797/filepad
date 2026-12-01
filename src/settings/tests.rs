@@ -329,3 +329,27 @@ fn a_folder_listed_twice_is_kept_once_and_a_blank_label_is_none() {
         ]
     );
 }
+
+#[test]
+fn sidebar_folders_save_alongside_every_other_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let (mut settings, _) = Settings::load_from(path.clone());
+    settings
+        .set_sidebar_folders(vec![SidebarFolder::new(
+            PathBuf::from("/srv"),
+            Some("Server"),
+        )])
+        .unwrap();
+    settings
+        .set_zoom("Deck", Zoom::from_percent(150).unwrap())
+        .unwrap();
+    settings.set_show_hidden(false).unwrap();
+    settings.set_player_volume(40.0).unwrap();
+    let (loaded, problem) = Settings::load_from(path);
+    assert!(problem.is_none());
+    assert_eq!(loaded.sidebar_folders(), settings.sidebar_folders());
+    assert_eq!(loaded.zoom("Deck").percent(), 150);
+    assert!(!loaded.show_hidden);
+    assert_eq!(loaded.player_volume, 40.0);
+}
