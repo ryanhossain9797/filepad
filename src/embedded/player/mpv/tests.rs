@@ -295,6 +295,9 @@ fn playing_a_file_never_reaches_a_server_it_names() {
             .unwrap()
             .build()
             .unwrap();
+        for (name, value) in crate::files::frame::CONTAINED {
+            assert_eq!(core.get_property::<String>(name).unwrap(), value, "{name}");
+        }
         load_file(&core, &path).unwrap();
         let deadline = Instant::now() + Duration::from_millis(1500);
         while Instant::now() < deadline && !server.contacted() {
