@@ -73,13 +73,18 @@ impl Mover {
     fn compact(&self, ui: &mut Ui) {
         let (row, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), TILE_HEIGHT), Sense::hover());
-        let ring = Rect::from_min_size(row.min, vec2(TILE_HEIGHT, TILE_HEIGHT));
-        let tiles = Rect::from_min_max(egui::pos2(ring.right() + TILE_GAP, row.top()), row.max);
-        let tiles_list = self.tiles(true);
-        let width = TILE_HEIGHT + TILE_GAP + tiles_width(tiles.width(), tiles_list.len());
-        let shift = vec2((row.width() - width).max(0.0) / 2.0, 0.0);
-        self.ring(ui, ring.translate(shift), false);
-        paint_tiles(ui, tiles.translate(shift), &tiles_list);
+        let tiles = self.tiles(true);
+        let room = row.width() - TILE_HEIGHT - TILE_GAP;
+        let tiles_width = tiles_width(room, tiles.len());
+        let gap = if tiles.is_empty() { 0.0 } else { TILE_GAP };
+        let left = row.center().x - (TILE_HEIGHT + gap + tiles_width) / 2.0;
+        let ring = Rect::from_min_size(egui::pos2(left, row.top()), vec2(TILE_HEIGHT, TILE_HEIGHT));
+        let tiles_row = Rect::from_min_size(
+            egui::pos2(ring.right() + gap, row.top()),
+            vec2(tiles_width, TILE_HEIGHT),
+        );
+        self.ring(ui, ring, false);
+        paint_tiles(ui, tiles_row, &tiles);
     }
 
     fn ring_color(&self, ui: &Ui) -> Color32 {
@@ -157,7 +162,7 @@ impl Mover {
 
     fn tiles(&self, compact: bool) -> Vec<(&'static str, String)> {
         let mut tiles = Vec::new();
-        if compact {
+        if compact && self.bytes.1 > 0 {
             tiles.push(("Done", self.amount()));
         }
         if let Some((speed, left)) = self.rate() {
@@ -260,12 +265,17 @@ impl Mover {
 }
 
 fn tiles_width(room: f32, count: usize) -> f32 {
+    if count == 0 {
+        return 0.0;
+    }
     let count = count as f32;
     count * (tile_width(room, count) + TILE_GAP) - TILE_GAP
 }
 
 fn tile_width(room: f32, count: f32) -> f32 {
-    TILE_WIDTH.min((room - (count - 1.0) * TILE_GAP) / count)
+    TILE_WIDTH
+        .min((room - (count - 1.0) * TILE_GAP) / count.max(1.0))
+        .max(1.0)
 }
 
 fn paint_tiles(ui: &Ui, row: Rect, tiles: &[(&str, String)]) {
