@@ -104,7 +104,7 @@ fn load_file(core: &rsmpv::Mpv, path: &Path) -> Result<(), Error> {
 fn builder(software_gl: bool, volume: f64) -> Result<rsmpv::Builder, Error> {
     let builder = rsmpv::Mpv::builder().map_err(|err| error("start", err))?;
     let options: &rsmpv::Handle = &builder;
-    for (name, value) in OPTIONS {
+    for (name, value) in frame::CONTAINED.into_iter().chain(OPTIONS) {
         options
             .set_property(name, value)
             .map_err(|err| error("set its options", err))?;

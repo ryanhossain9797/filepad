@@ -13,7 +13,7 @@ The source archives in `packaging/mpv/sources.sha256` are downloaded and verifie
 | Component | Version | Configuration |
 |---|---|---|
 | mpv | 0.41.0 | LGPL; library only; no GPL, Lua or JavaScript; OpenGL/EGL, VAAPI/DRM, PipeWire, PulseAudio, ALSA |
-| FFmpeg | 7.1.5 | LGPL; no GPL or nonfree; decoding, demuxing, filters and VAAPI; no encoders, muxers, devices or executables |
+| FFmpeg | 7.1.5 | LGPL; no GPL or nonfree; decoding, demuxing, filters and VAAPI; no encoders, muxers, devices, network protocols or executables |
 | libplacebo | 7.349.0 | Shared library; no Vulkan, shaderc or glslang |
 | libdisplay-info | 0.2.0 | MIT; supports mpv's DRM build |
 

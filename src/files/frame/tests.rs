@@ -108,29 +108,21 @@ fn an_anamorphic_video_comes_out_at_its_display_shape() {
 
 #[test]
 fn files_it_references_are_never_opened() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let server = format!("http://{}", listener.local_addr().unwrap());
-    let clip = data("clip.mp4");
+    let server = outside::Server::new();
     let tmp = tempfile::tempdir().unwrap();
-    for (name, contents) in [
-        ("edl.mp4", format!("# mpv EDL v0\n{server}/a.mp4,0,1\n")),
-        (
-            "local-edl.mp4",
-            format!("# mpv EDL v0\n{},0,1\n", clip.display()),
-        ),
-        (
-            "hls.mp4",
-            format!(
-                "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n{server}/a.ts\n#EXT-X-ENDLIST\n"
-            ),
-        ),
-        ("playlist.mp4", format!("#EXTM3U\n{server}/b.mp4\n")),
-    ] {
-        let path = tmp.path().join(name);
-        std::fs::write(&path, contents).unwrap();
+    let local = tmp.path().join("local-edl.mp4");
+    std::fs::write(
+        &local,
+        format!("# mpv EDL v0\n{},0,1\n", data("clip.mp4").display()),
+    )
+    .unwrap();
+    for path in server.lures(tmp.path()).into_iter().chain([local]) {
         let err = grab(&path, 128).unwrap_err();
-        assert!(matches!(err, Error::NoPicture), "{name}: {err:?}");
-        assert!(listener.accept().is_err(), "{name} connected");
+        assert!(
+            matches!(err, Error::NoPicture),
+            "{}: {err:?}",
+            path.display()
+        );
+        assert!(!server.contacted(), "{} connected", path.display());
     }
 }

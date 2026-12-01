@@ -94,7 +94,18 @@ def check_codecs(lib):
     state = ctypes.c_void_p()
     if avformat.av_muxer_iterate(ctypes.byref(state)):
         raise RuntimeError("FFmpeg includes a muxer")
-    print("checked LGPL FFmpeg, required video/audio decoders, and absence of encoders/muxers")
+    avformat.avio_enum_protocols.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_int]
+    avformat.avio_enum_protocols.restype = ctypes.c_char_p
+    state = ctypes.c_void_p()
+    protocols = set()
+    while name := avformat.avio_enum_protocols(ctypes.byref(state), 0):
+        protocols.add(name.decode())
+    if "file" not in protocols:
+        raise RuntimeError("FFmpeg can't read files")
+    network = protocols & {"tcp", "udp", "unix", "http", "https", "tls", "rtmp", "rtp", "rtsp", "ftp", "srt"}
+    if network:
+        raise RuntimeError(f"FFmpeg includes network protocols: {', '.join(sorted(network))}")
+    print("checked LGPL FFmpeg, required video/audio decoders, and absence of encoders/muxers/network protocols")
 
 
 if __name__ == "__main__":

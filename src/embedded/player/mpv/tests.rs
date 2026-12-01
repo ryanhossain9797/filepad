@@ -281,3 +281,25 @@ fn the_subtitle_delay_reaches_mpv_within_a_minute_either_way(
     let got = core.get_property::<f64>("sub-delay").unwrap();
     assert!((got - want).abs() < 1e-6, "{got} for {asked}");
 }
+
+#[test]
+fn playing_a_file_never_reaches_a_server_it_names() {
+    let server = crate::files::frame::outside::Server::new();
+    let tmp = tempfile::tempdir().unwrap();
+    for path in server.lures(tmp.path()) {
+        let mut core = builder(false, 0.0)
+            .unwrap()
+            .set_property("vo", "null")
+            .unwrap()
+            .set_property("ao", "null")
+            .unwrap()
+            .build()
+            .unwrap();
+        load_file(&core, &path).unwrap();
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < deadline && !server.contacted() {
+            core.wait_event(0.1);
+        }
+        assert!(!server.contacted(), "{} connected", path.display());
+    }
+}

@@ -31,7 +31,7 @@ cd "$work/ffmpeg-7.1.5"
     --enable-shared --disable-static --enable-pic \
     --disable-autodetect --disable-gpl --disable-nonfree \
     --disable-programs --disable-doc --disable-debug \
-    --disable-encoders --disable-muxers --disable-devices --disable-avdevice --disable-postproc \
+    --disable-encoders --disable-muxers --disable-devices --disable-avdevice --disable-postproc --disable-network \
     --enable-vaapi --enable-libdav1d --enable-zlib
 make -j"$BUILD_JOBS"
 make install

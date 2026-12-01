@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 use image::{DynamicImage, RgbaImage};
 use rsmpv::{Event, Node};
 
-const OPTIONS: [(&str, &str); 13] = [
-    ("access-references", "no"),
+pub const CONTAINED: [(&str, &str); 2] =
+    [("access-references", "no"), ("load-unsafe-playlists", "no")];
+const OPTIONS: [(&str, &str); 11] = [
     ("vo", "null"),
     ("ao", "null"),
     ("aid", "no"),
@@ -18,7 +19,6 @@ const OPTIONS: [(&str, &str); 13] = [
     ("config", "no"),
     ("terminal", "no"),
     ("input-default-bindings", "no"),
-    ("load-unsafe-playlists", "no"),
 ];
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -54,7 +54,7 @@ pub fn grab(path: &Path, max_side: u32) -> Result<RgbaImage, Error> {
     }
     let builder = rsmpv::Mpv::builder().map_err(|err| Error::Mpv("start", err))?;
     let options: &rsmpv::Handle = &builder;
-    for (name, value) in OPTIONS {
+    for (name, value) in CONTAINED.into_iter().chain(OPTIONS) {
         options
             .set_property(name, value)
             .map_err(|err| Error::Mpv("set its options", err))?;
@@ -117,5 +117,7 @@ fn rgba(shot: &Node) -> Option<RgbaImage> {
     )
 }
 
+#[cfg(test)]
+pub mod outside;
 #[cfg(test)]
 mod tests;
