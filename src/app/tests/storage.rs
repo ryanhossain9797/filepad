@@ -1,7 +1,7 @@
 use rstest::rstest;
 
 use super::*;
-use crate::app::view::SidebarRow;
+use crate::app::sidebar::SidebarRow;
 use crate::platform::storage::{Event, Storage, Volume};
 
 fn volume(id: &str, label: &str, mount: Option<PathBuf>) -> Volume {
@@ -61,7 +61,7 @@ fn hotplug_preserves_selected_settings_and_volume_identity() {
         pad.app().sidebar_row(pad.app().sidebar_sel),
         SidebarRow::Zoom
     );
-    pad.presses(&[Up, Up, Up]);
+    pad.presses(&[Up, Up, Up, Up]);
     assert_eq!(
         pad.app().sidebar_row(pad.app().sidebar_sel),
         SidebarRow::Volume(0)
@@ -73,9 +73,11 @@ fn hotplug_preserves_selected_settings_and_volume_identity() {
         SidebarRow::Volume(1)
     );
     update(&mut pad, vec![sd]);
-    assert!(pad.app().sidebar_sel < pad.app().sidebar_rows());
-    pad.press(A);
-    assert!(pad.app().select_mode);
+    assert_eq!(
+        pad.app().sidebar_row(pad.app().sidebar_sel),
+        SidebarRow::Folder(0),
+        "the row below the removed drive takes its place"
+    );
 }
 
 #[test]

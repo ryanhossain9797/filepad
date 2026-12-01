@@ -291,6 +291,12 @@ impl Filepad {
             }
             Purpose::Rename { from, name } => ops::rename(from, &app.text)
                 .map(|to| (to, format!("Renamed {name} to {}", app.text))),
+            Purpose::Label { .. } => {
+                let (folder, text) = (app.dir.clone(), app.text.clone());
+                self.close_app();
+                self.label_folder(&folder, &text);
+                return;
+            }
             Purpose::NewFile | Purpose::NewFolder => {
                 let folder = matches!(app.purpose, Purpose::NewFolder);
                 ops::create(&app.dir, &app.text, folder).map(|path| {
@@ -530,6 +536,13 @@ pub(super) fn name_field(ui: &mut Ui, rename: &mut NameApp) -> bool {
         match &rename.purpose {
             Purpose::Rename { name, .. } => {
                 ui.label(RichText::new(format!("Currently {name}")).weak());
+            }
+            Purpose::Label { .. } => {
+                let hint = format!(
+                    "The sidebar's name for {}. Leave it empty to use the folder's own name",
+                    rename.dir.display()
+                );
+                ui.label(RichText::new(hint).weak());
             }
             Purpose::Password { archive, .. } => {
                 let name = archive.file_name().unwrap_or_default().display();

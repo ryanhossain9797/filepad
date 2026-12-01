@@ -1,5 +1,6 @@
 mod layout;
 mod mover;
+mod sidebar;
 mod storage;
 mod trash;
 mod viewer;
@@ -647,7 +648,10 @@ fn sidebar_follows_selection_after_resizing_at_200_percent_and_allows_mouse_scro
     pad.settle();
     assert!(visible(&pad), "resizing hid the selected Zoom row");
     assert_eq!(pad.app().focus, Focus::Sidebar);
-    assert_eq!(pad.app().sidebar_sel, pad.app().places.len() + 2);
+    assert_eq!(
+        pad.app().sidebar_row(pad.app().sidebar_sel),
+        crate::app::sidebar::SidebarRow::Zoom
+    );
     pad.harness.get_by_label("Zoom 200%").hover();
     pad.harness.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use directories::ProjectDirs;
 use toml::{Table, Value};
 
-use crate::files::ops;
+use crate::files::{ops, uri};
 
 const FILE: &str = "settings.toml";
 
@@ -43,6 +43,8 @@ pub enum Error {
     NotBool { key: &'static str },
     #[error("player_volume in settings.toml must be a number from 0 to 100")]
     InvalidPlayerVolume,
+    #[error("sidebar_folders in settings.toml must be a list of folders, each with a file:// path")]
+    InvalidSidebarFolders,
     #[error("displays in settings.toml must be a table of display zoom percentages")]
     NotDisplays,
     #[error("Zoom for {display} in settings.toml must be 50 to 200 in steps of 10")]
@@ -67,12 +69,28 @@ fn kept_note(path: &Path, kept: bool) -> String {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SidebarFolder {
+    pub path: PathBuf,
+    pub label: Option<String>,
+}
+
+impl SidebarFolder {
+    pub fn new(path: PathBuf, label: Option<&str>) -> Self {
+        Self {
+            path,
+            label: label.map(str::to_owned),
+        }
+    }
+}
+
 pub struct Settings {
     path: Option<PathBuf>,
     table: Table,
     pub show_hidden: bool,
     pub keyboard_visible: bool,
     pub player_volume: f64,
+    sidebar_folders: Vec<SidebarFolder>,
 }
 
 impl Settings {
@@ -122,6 +140,7 @@ impl Settings {
             show_hidden: true,
             keyboard_visible: true,
             player_volume: 100.0,
+            sidebar_folders: Vec::new(),
         }
     }
 
@@ -148,6 +167,13 @@ impl Settings {
             match volume_value(value) {
                 Some(volume) => settings.player_volume = volume,
                 None => problem = problem.or(Some(Error::InvalidPlayerVolume)),
+            }
+        }
+        if let Some(value) = settings.table.get("sidebar_folders") {
+            let (folders, bad) = folders_value(value);
+            settings.sidebar_folders = folders;
+            if bad {
+                problem = problem.or(Some(Error::InvalidSidebarFolders));
             }
         }
         let zoom_problem = match settings.table.get_mut("displays") {
@@ -222,6 +248,34 @@ impl Settings {
         self.save()
     }
 
+    pub fn sidebar_defaults(&mut self, folders: impl FnOnce() -> Vec<SidebarFolder>) {
+        if !self.table.contains_key("sidebar_folders") {
+            self.sidebar_folders = folders();
+        }
+    }
+
+    pub fn sidebar_folders(&self) -> &[SidebarFolder] {
+        &self.sidebar_folders
+    }
+
+    pub fn set_sidebar_folders(&mut self, folders: Vec<SidebarFolder>) -> Result<(), Error> {
+        let entries = folders
+            .iter()
+            .map(|folder| {
+                let mut entry = Table::new();
+                entry.insert("path".to_owned(), Value::String(uri::encode(&folder.path)));
+                if let Some(label) = &folder.label {
+                    entry.insert("label".to_owned(), Value::String(label.clone()));
+                }
+                Value::Table(entry)
+            })
+            .collect();
+        self.sidebar_folders = folders;
+        self.table
+            .insert("sidebar_folders".to_owned(), Value::Array(entries));
+        self.save()
+    }
+
     fn save(&self) -> Result<(), Error> {
         let Some(path) = &self.path else {
             return Ok(());
@@ -239,6 +293,32 @@ fn volume_value(value: &Value) -> Option<f64> {
         .as_float()
         .or_else(|| value.as_integer().map(|v| v as f64))?;
     (volume.is_finite() && (0.0..=100.0).contains(&volume)).then_some(volume)
+}
+
+fn folders_value(value: &Value) -> (Vec<SidebarFolder>, bool) {
+    let Some(items) = value.as_array() else {
+        return (Vec::new(), true);
+    };
+    let mut folders: Vec<SidebarFolder> = Vec::with_capacity(items.len());
+    let mut bad = false;
+    for item in items {
+        match folder_value(item) {
+            Some(folder) if !folders.iter().any(|f| f.path == folder.path) => folders.push(folder),
+            Some(_) => {}
+            None => bad = true,
+        }
+    }
+    (folders, bad)
+}
+
+fn folder_value(item: &Value) -> Option<SidebarFolder> {
+    let entry = item.as_table()?;
+    let path = uri::decode(entry.get("path")?.as_str()?)?;
+    let label = match entry.get("label") {
+        None => None,
+        Some(label) => Some(label.as_str()?).filter(|l| !l.trim().is_empty()),
+    };
+    Some(SidebarFolder::new(path, label))
 }
 
 fn zoom_value(value: &Value) -> Option<Zoom> {

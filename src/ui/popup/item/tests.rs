@@ -45,8 +45,28 @@ fn a_file_offers_what_its_contents_allow_in_order() {
 #[test]
 fn a_folder_offers_rename_but_no_file_actions() {
     assert_eq!(
-        labels(Applies::Folder),
+        labels(Applies::Folder {
+            add_to_sidebar: false
+        }),
         ["Cut", "Copy", "Rename", "Compress", "Trash", "Delete"]
+    );
+}
+
+#[test]
+fn a_folder_not_in_the_sidebar_offers_adding_it_first() {
+    assert_eq!(
+        labels(Applies::Folder {
+            add_to_sidebar: true
+        }),
+        [
+            "Add to sidebar",
+            "Cut",
+            "Copy",
+            "Rename",
+            "Compress",
+            "Trash",
+            "Delete"
+        ]
     );
 }
 

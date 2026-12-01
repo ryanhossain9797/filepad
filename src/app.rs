@@ -3,6 +3,7 @@ mod apps;
 mod input;
 mod keyboard;
 mod popups;
+mod sidebar;
 pub mod staging;
 mod storage;
 mod view;
@@ -31,10 +32,10 @@ use crate::platform::clipboard::Clipboard;
 use crate::platform::inhibit::{Hold, Inhibitor};
 use crate::platform::steam_client::{self, Steam};
 use crate::platform::storage::{MountRequest, Storage};
-use crate::settings::Settings;
+use crate::settings::{Settings, SidebarFolder};
 use crate::ui::keyboard::{Keyboard, Press};
 use crate::ui::layout::Layout;
-use crate::ui::popup::{DrivePopup, ItemPopup, StagePopup, ZoomPopup};
+use crate::ui::popup::{DrivePopup, FolderPopup, ItemPopup, StagePopup, ZoomPopup};
 use crate::ui::scale::Scale;
 use crate::ui::thumbnails::Thumbnails;
 
@@ -84,6 +85,7 @@ enum Overlay {
     Stage(StagePopup),
     Zoom(ZoomPopup),
     Drive(DrivePopup),
+    Folder(FolderPopup),
 }
 
 struct Session {
@@ -102,11 +104,15 @@ pub struct Filepad {
     trash: Option<Vec<TrashItem>>,
     notice: Option<Notice>,
     places: Vec<Place>,
+    home: PathBuf,
     storage: Storage,
     volume_open: Option<MountRequest>,
     focus: Focus,
     grid_sel: usize,
     sidebar_sel: usize,
+    folder_fit: usize,
+    more: bool,
+    moving: Option<Vec<SidebarFolder>>,
     select_mode: bool,
     selected: HashSet<PathBuf>,
     input: Mapper,
@@ -182,7 +188,7 @@ impl Filepad {
         cc: &eframe::CreationContext<'_>,
         gamepads: Gamepads,
         home: PathBuf,
-        settings: Settings,
+        mut settings: Settings,
         fit_to_output: bool,
     ) -> Self {
         cc.egui_ctx
@@ -201,9 +207,11 @@ impl Filepad {
             }
         });
 
+        settings.sidebar_defaults(|| default_folders(&home));
         let mut app = Self {
             gamepads,
             places: places(&home),
+            home: home.clone(),
             storage: Storage::default(),
             volume_open: None,
             cwd: home.clone(),
@@ -214,6 +222,9 @@ impl Filepad {
             notice: None,
             grid_sel: 0,
             sidebar_sel: 0,
+            folder_fit: usize::MAX,
+            more: false,
+            moving: None,
             select_mode: false,
             selected: HashSet::new(),
             input: Mapper::default(),
@@ -640,6 +651,7 @@ impl eframe::App for Filepad {
                     Screen::Browser(Overlay::Stage(_)) => self.stage_popup(ui),
                     Screen::Browser(Overlay::Zoom(_)) => self.zoom_popup(ui),
                     Screen::Browser(Overlay::Drive(_)) => self.drive_popup(ui),
+                    Screen::Browser(Overlay::Folder(_)) => self.folder_popup(ui),
                     _ => {}
                 }
             }
@@ -673,9 +685,8 @@ fn display_name(path: &Path) -> String {
 }
 
 fn places(home: &Path) -> Vec<Place> {
-    let mut places = vec![
+    vec![
         Place {
-            trash: false,
             label: "Root",
             path: home
                 .ancestors()
@@ -683,32 +694,24 @@ fn places(home: &Path) -> Vec<Place> {
                 .filter(|root| root.has_root())
                 .unwrap_or(Path::new("/"))
                 .to_owned(),
-        },
-        Place {
-            label: "Home",
-            path: home.to_owned(),
             trash: false,
         },
-    ];
-    let candidates = [
-        ("Desktop", dirs::desktop_dir()),
-        ("Downloads", dirs::download_dir()),
-    ];
-    for (label, path) in candidates {
-        if let Some(path) = path.filter(|p| p.is_dir() && p != home) {
-            places.push(Place {
-                label,
-                path,
-                trash: false,
-            });
-        }
+        Place {
+            label: "Trash",
+            path: trash::home(),
+            trash: true,
+        },
+    ]
+}
+
+fn default_folders(home: &Path) -> Vec<SidebarFolder> {
+    let mut folders = vec![SidebarFolder::new(home.to_owned(), Some("Home"))];
+    if let Some(downloads) =
+        dirs::download_dir().filter(|d| d.starts_with(home) && d != home && d.is_dir())
+    {
+        folders.push(SidebarFolder::new(downloads, None));
     }
-    places.push(Place {
-        label: "Trash",
-        path: trash::home(),
-        trash: true,
-    });
-    places
+    folders
 }
 
 #[cfg(test)]

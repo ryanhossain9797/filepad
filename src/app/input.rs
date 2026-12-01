@@ -55,33 +55,27 @@ impl Filepad {
                 self.on_drive_popup(outcome);
                 return;
             }
+            Screen::Browser(Overlay::Folder(popup)) => {
+                let outcome = popup.handle(input);
+                self.on_folder_popup(outcome);
+                return;
+            }
             Screen::Browser(Overlay::None) | Screen::App(_) => {}
         }
-        let last_row = self.sidebar_rows() - 1;
+        if self.moving.is_some() {
+            self.move_input(input);
+            return;
+        }
 
         match (self.focus, input) {
             (Focus::Grid, Input::Left) if self.loading().is_some() => self.focus = Focus::Sidebar,
             (Focus::Grid, input) if self.loading().is_some() && input != Input::Back => {}
             (Focus::Grid, Input::Menu) => self.open_popup(),
+            (Focus::Sidebar, Input::Back) if self.more => self.leave_more(),
             (_, Input::Back) if self.select_mode => self.leave_select_mode(),
             (_, Input::Back) => self.go_up(),
 
-            (Focus::Sidebar, Input::Up) => {
-                self.sidebar_sel = self.sidebar_sel.checked_sub(1).unwrap_or(last_row);
-            }
-            (Focus::Sidebar, Input::Down) => {
-                self.sidebar_sel = if self.sidebar_sel == last_row {
-                    0
-                } else {
-                    self.sidebar_sel + 1
-                };
-            }
-            (Focus::Sidebar, Input::Right) => {
-                self.focus = Focus::Grid;
-                self.scroll_to_sel = true;
-            }
-            (Focus::Sidebar, Input::Confirm) => self.run_sidebar(self.sidebar_sel, ui.ctx()),
-            (Focus::Sidebar, Input::Menu) => self.open_drive_popup(self.sidebar_sel),
+            (Focus::Sidebar, input) => self.sidebar_input(input, ui.ctx()),
 
             (Focus::Grid, Input::Left) if self.layout().column(self.grid_sel) == 0 => {
                 self.focus = Focus::Sidebar;

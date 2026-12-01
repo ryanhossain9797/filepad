@@ -14,6 +14,7 @@ A file browser you drive with a game controller, made for the Steam Deck's Gamin
 - **Image viewer** for PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, JPEG XL and SVG, stepping through the folder's images with zoom, pan and rotation, and phone photos the right way up.
 - **Media player** for video and audio, with seeking, volume, audio and subtitle selection, a fullscreen toggle, and playback sleep inhibition. See [player controls](docs/player.md).
 - **Built-in terminal** that follows the folder you're browsing.
+- **Your folders in the sidebar:** Home and Downloads to start with. Add any folder from its menu, then press Start on a sidebar folder to move it, give it a name of your own or remove it. Folders that don't fit gather under More.
 - **USB drives and SD cards** in the sidebar, updated when connected or removed. Select a drive to mount it if needed and browse its files, and press Start on it (or use the tile inside it) to remove it safely.
 - **Folder actions in their own grid rows:** Back, New file, New folder, Terminal and Paste stay above the files and folders.
 - **Thumbnails** for images and videos in the grid, shared with other Linux apps through the standard thumbnail cache, and **icons by file type** for everything else. Hidden files on or off, and the setting remembered.

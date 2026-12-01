@@ -54,7 +54,9 @@ impl Filepad {
                 add_to_steam: self.steam.is_some() && steam_client::can_add(&one.path),
                 make_executable: ops::can_make_executable(&one.path),
             }),
-            [_] => Applies::Folder,
+            [one] => Applies::Folder {
+                add_to_sidebar: self.folder_index(&one.path).is_none(),
+            },
             many => Applies::Many {
                 archives: many
                     .iter()
@@ -184,6 +186,10 @@ impl Filepad {
                 let app = NameApp::compress(self.cwd.clone(), targets, title, single_file);
                 self.open_app(EmbeddedApp::Name(app));
             }
+            (ItemAction::AddToSidebar, [one]) => {
+                self.leave_select_mode();
+                self.add_folder(one.path.clone());
+            }
             (ItemAction::Rename, [one]) => {
                 let app =
                     NameApp::rename(one.path.clone(), one.name.clone(), one.kind == Kind::File);
@@ -235,6 +241,7 @@ impl Filepad {
             (
                 ItemAction::Rename
                 | ItemAction::AddToSteam
+                | ItemAction::AddToSidebar
                 | ItemAction::MakeExecutable
                 | ItemAction::Play
                 | ItemAction::View

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use egui::Ui;
 
-use super::view::SidebarRow;
+use super::sidebar::SidebarRow;
 use super::{Filepad, Overlay, Screen};
 use crate::platform::storage::Volume;
 use crate::ui::popup::{DrivePopup, Outcome};
@@ -156,7 +156,7 @@ impl Filepad {
             .current_volume()
             .is_some_and(|current| current.drive == volume.drive)
         {
-            self.open(self.places[1].path.clone(), None);
+            self.open(self.home.clone(), None);
         }
         self.show_info(format!("Removing {label} safely…"));
     }
@@ -174,22 +174,18 @@ impl Filepad {
                 break;
             };
             changed = true;
-            let volumes = self.storage.volumes();
-            let footer = self.places.len() + volumes.len();
-            self.sidebar_sel = match selected {
-                SidebarRow::Place(index) => index,
-                SidebarRow::Volume(index) => {
-                    self.places.len()
-                        + volumes
-                            .iter()
-                            .position(|v| Some(&v.id) == selected_id.as_ref())
-                            .unwrap_or(index.min(volumes.len()))
-                }
-                SidebarRow::Select => footer,
-                SidebarRow::Hidden => footer + 1,
-                SidebarRow::Zoom => footer + 2,
-                SidebarRow::Exit => footer + 3,
+            let row = match selected {
+                SidebarRow::Volume(index) => SidebarRow::Volume(
+                    self.storage
+                        .volumes()
+                        .iter()
+                        .position(|v| Some(&v.id) == selected_id.as_ref())
+                        .unwrap_or(index),
+                ),
+                other => other,
             };
+            self.sidebar_sel = self.sidebar_index(row);
+            let volumes = self.storage.volumes();
             if self
                 .volume_open
                 .as_ref()
@@ -202,7 +198,7 @@ impl Filepad {
                 _ => self.cwd.starts_with(path) || self.resolved_cwd.starts_with(path),
             }) {
                 let pending = self.volume_open.take();
-                self.open(self.places[1].path.clone(), None);
+                self.open(self.home.clone(), None);
                 self.volume_open = pending;
                 self.show_error("The drive was removed or unmounted; returned to Home");
             }

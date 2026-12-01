@@ -2,7 +2,9 @@ use std::fs;
 
 use rstest::rstest;
 
-use super::{Error, Settings, Zoom};
+use std::path::PathBuf;
+
+use super::{Error, Settings, SidebarFolder, Zoom};
 
 #[test]
 fn a_missing_file_gives_the_defaults() {
@@ -234,4 +236,120 @@ fn a_bad_zoom_entry_is_dropped_at_the_next_save_and_reset_removes_the_entry() {
     assert!(!text.contains("bad"), "{text}");
     assert!(!text.contains("TV"), "{text}");
     assert!(text.contains("panel = 120"), "{text}");
+}
+
+#[test]
+fn sidebar_folders_keep_their_order_and_labels_and_survive_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let (mut settings, _) = Settings::load_from(path.clone());
+    settings
+        .set_sidebar_folders(vec![
+            SidebarFolder::new(PathBuf::from("/home/deck"), Some("Home")),
+            SidebarFolder::new(PathBuf::from("/home/deck/My Music"), None),
+        ])
+        .unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("file:///home/deck/My%20Music"), "{text}");
+    let (loaded, problem) = Settings::load_from(path);
+    assert!(problem.is_none());
+    assert_eq!(loaded.sidebar_folders(), settings.sidebar_folders());
+}
+
+#[test]
+fn defaults_apply_only_until_the_list_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let home = || {
+        vec![SidebarFolder::new(
+            PathBuf::from("/home/deck"),
+            Some("Home"),
+        )]
+    };
+    let (mut settings, _) = Settings::load_from(path.clone());
+    settings.sidebar_defaults(home);
+    assert_eq!(settings.sidebar_folders(), home());
+    settings.set_sidebar_folders(Vec::new()).unwrap();
+    let (mut loaded, problem) = Settings::load_from(path);
+    assert!(problem.is_none());
+    loaded.sidebar_defaults(home);
+    assert!(
+        loaded.sidebar_folders().is_empty(),
+        "an emptied list stays empty"
+    );
+}
+
+#[rstest]
+#[case::not_a_list("'file:///home'")]
+#[case::bare_strings("['file:///home/deck', { path = 'file:///home/deck/Games' }]")]
+#[case::not_uris("[{ path = '/home/deck' }, { path = 'file:///home/deck/Games' }]")]
+#[case::label_not_text(
+    "[{ path = 'file:///srv', label = 3 }, { path = 'file:///home/deck/Games' }]"
+)]
+fn invalid_sidebar_folders_keep_the_good_ones_and_say_so(#[case] value: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(
+        &path,
+        format!("show_hidden = false\nsidebar_folders = {value}\n"),
+    )
+    .unwrap();
+    let (settings, problem) = Settings::load_from(path);
+    assert!(matches!(problem, Some(Error::InvalidSidebarFolders)));
+    let good: Vec<PathBuf> = if value.contains("Games") {
+        vec![PathBuf::from("/home/deck/Games")]
+    } else {
+        Vec::new()
+    };
+    let paths: Vec<PathBuf> = settings
+        .sidebar_folders()
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+    assert_eq!(paths, good);
+    assert!(!settings.show_hidden);
+}
+
+#[test]
+fn a_folder_listed_twice_is_kept_once_and_a_blank_label_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(
+        &path,
+        "sidebar_folders = [{ path = 'file:///srv', label = ' ' }, { path = 'file:///srv' }, { path = 'file:///opt', label = 'Apps' }]\n",
+    )
+    .unwrap();
+    let (settings, problem) = Settings::load_from(path);
+    assert!(problem.is_none());
+    assert_eq!(
+        settings.sidebar_folders(),
+        [
+            SidebarFolder::new(PathBuf::from("/srv"), None),
+            SidebarFolder::new(PathBuf::from("/opt"), Some("Apps")),
+        ]
+    );
+}
+
+#[test]
+fn sidebar_folders_save_alongside_every_other_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let (mut settings, _) = Settings::load_from(path.clone());
+    settings
+        .set_sidebar_folders(vec![SidebarFolder::new(
+            PathBuf::from("/srv"),
+            Some("Server"),
+        )])
+        .unwrap();
+    settings
+        .set_zoom("Deck", Zoom::from_percent(150).unwrap())
+        .unwrap();
+    settings.set_show_hidden(false).unwrap();
+    settings.set_player_volume(40.0).unwrap();
+    let (loaded, problem) = Settings::load_from(path);
+    assert!(problem.is_none());
+    assert_eq!(loaded.sidebar_folders(), settings.sidebar_folders());
+    assert_eq!(loaded.zoom("Deck").percent(), 150);
+    assert!(!loaded.show_hidden);
+    assert_eq!(loaded.player_volume, 40.0);
 }
