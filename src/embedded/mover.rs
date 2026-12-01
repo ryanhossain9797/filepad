@@ -165,14 +165,7 @@ impl Mover {
     }
 
     pub fn fraction(&self) -> f32 {
-        if self.finished() == self.items.len() {
-            return 1.0;
-        }
-        let (done, total) = self.bytes;
-        if total > 0 {
-            return (done as f32 / total as f32).min(1.0);
-        }
-        self.finished() as f32 / self.items.len().max(1) as f32
+        fraction(self.bytes, self.items.iter().map(|(_, state)| state))
     }
 
     fn speed(&self) -> Option<f64> {
@@ -185,12 +178,26 @@ impl Mover {
         self.items.iter().filter(|(_, s)| is_finished(s)).count()
     }
 
-    fn rate(&self) -> Option<(f64, Option<String>)> {
+    fn rate(&self) -> Option<(f64, Option<f64>)> {
         let speed = self.speed().filter(|_| self.working())?;
         let (done, total) = self.bytes;
-        let left = (speed > 0.0 && total > done).then(|| time_left((total - done) as f64 / speed));
+        let left = (speed > 0.0 && total > done).then(|| (total - done) as f64 / speed);
         Some((speed, left))
     }
+}
+
+fn fraction<'a>((done, total): (u64, u64), states: impl Iterator<Item = &'a State> + Clone) -> f32 {
+    let count = states.clone().count().max(1);
+    if states
+        .clone()
+        .all(|state| matches!(state, State::Done | State::As(_)))
+    {
+        return 1.0;
+    }
+    if total > 0 {
+        return (done as f32 / total as f32).min(1.0);
+    }
+    states.filter(|state| is_finished(state)).count() as f32 / count as f32
 }
 
 fn is_finished(state: &State) -> bool {
@@ -198,15 +205,6 @@ fn is_finished(state: &State) -> bool {
         state,
         State::Done | State::As(_) | State::Skipped(_) | State::Failed(_)
     )
-}
-
-fn time_left(seconds: f64) -> String {
-    let seconds = seconds.ceil() as u64;
-    match seconds {
-        0..60 => format!("{seconds} s"),
-        60..3600 => format!("about {} min", seconds.div_ceil(60)),
-        _ => format!("about {} h {} min", seconds / 3600, seconds % 3600 / 60),
-    }
 }
 
 mod view;

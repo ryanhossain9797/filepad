@@ -4,12 +4,21 @@ use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, S
 
 use super::{Mover, Phase, State};
 use crate::files::entries::format_size;
-use crate::ui::widgets;
+use crate::ui::widgets::{self, CORAL};
 
-const CORAL: Color32 = Color32::from_rgb(0xE5, 0x73, 0x73);
+const RING_MAX: f32 = 280.0;
+const RING_ROOMY: f32 = 120.0;
+const TOP_GAP: f32 = 16.0;
+const RING_GAP: f32 = 20.0;
+const STATUS_GAP: f32 = 14.0;
+const LIST_GAP: f32 = 18.0;
+const LIST_MARGIN: i8 = 8;
+const LIST_ROWS_KEPT: f32 = 3.0;
 const TILE_WIDTH: f32 = 150.0;
 const TILE_HEIGHT: f32 = 58.0;
 const TILE_GAP: f32 = 12.0;
+const TILE_PADDING: f32 = 8.0;
+const VALUE_SIZE: f32 = 19.0;
 
 impl Mover {
     pub fn show(&self, ui: &mut Ui) {
@@ -18,27 +27,59 @@ impl Mover {
             ui.set_height(ui.available_height());
             let many = self.items.len() > 1;
             let height = ui.available_height();
-            let ring = (height * if many { 0.36 } else { 0.5 }).clamp(96.0, 280.0);
-            let content =
-                ring + 20.0 + TILE_HEIGHT + 14.0 + ui.text_style_height(&egui::TextStyle::Body);
-            let top = if many {
-                16.0
+            let status = status_height(ui);
+            let list = if many {
+                LIST_GAP + LIST_ROWS_KEPT * list_row(ui) + 2.0 * f32::from(LIST_MARGIN)
             } else {
-                ((height - content) / 2.0).max(8.0)
+                0.0
             };
+            let below = RING_GAP + TILE_HEIGHT + STATUS_GAP + status;
+            let mut ring = (height - TOP_GAP - below - list).min(RING_MAX);
+            if many {
+                ring = ring.min(height * 0.36);
+            }
             ui.vertical_centered(|ui| {
+                if ring < RING_ROOMY {
+                    ui.add_space(TOP_GAP);
+                    self.compact(ui);
+                    if !many {
+                        ui.add_space(STATUS_GAP);
+                        self.status(ui, status);
+                    }
+                    return;
+                }
+                let top = if many {
+                    TOP_GAP
+                } else {
+                    ((height - ring - below) / 2.0).max(TOP_GAP)
+                };
                 ui.add_space(top);
-                self.ring(ui, ring);
-                ui.add_space(20.0);
-                self.tiles(ui);
-                ui.add_space(14.0);
-                self.status(ui);
+                let (rect, _) = ui.allocate_exact_size(vec2(ring, ring), Sense::hover());
+                self.ring(ui, rect, true);
+                ui.add_space(RING_GAP);
+                let (row, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), TILE_HEIGHT), Sense::hover());
+                paint_tiles(ui, row, &self.tiles(false));
+                ui.add_space(STATUS_GAP);
+                self.status(ui, status);
             });
             if many {
-                ui.add_space(18.0);
+                ui.add_space(LIST_GAP);
                 self.list(ui);
             }
         });
+    }
+
+    fn compact(&self, ui: &mut Ui) {
+        let (row, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), TILE_HEIGHT), Sense::hover());
+        let ring = Rect::from_min_size(row.min, vec2(TILE_HEIGHT, TILE_HEIGHT));
+        let tiles = Rect::from_min_max(egui::pos2(ring.right() + TILE_GAP, row.top()), row.max);
+        let tiles_list = self.tiles(true);
+        let width = TILE_HEIGHT + TILE_GAP + tiles_width(tiles.width(), tiles_list.len());
+        let shift = vec2((row.width() - width).max(0.0) / 2.0, 0.0);
+        self.ring(ui, ring.translate(shift), false);
+        paint_tiles(ui, tiles.translate(shift), &tiles_list);
     }
 
     fn ring_color(&self, ui: &Ui) -> Color32 {
@@ -53,10 +94,19 @@ impl Mover {
         }
     }
 
-    fn ring(&self, ui: &mut Ui, size: f32) {
-        let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    fn amount(&self) -> String {
+        let (done, total) = self.bytes;
+        if total > 0 {
+            format!("{} of {}", format_size(done), format_size(total))
+        } else {
+            format!("{} of {}", self.finished(), self.items.len())
+        }
+    }
+
+    fn ring(&self, ui: &Ui, rect: Rect, amount: bool) {
+        let size = rect.width();
         let painter = ui.painter();
-        let width = (size * 0.075).max(6.0);
+        let width = (size * 0.075).max(5.0);
         let radius = size / 2.0 - width / 2.0;
         let center = rect.center();
         let track = widgets::card_fill(ui.visuals()).lerp_to_gamma(Color32::BLACK, 0.45);
@@ -77,37 +127,43 @@ impl Mover {
             }
             painter.add(egui::Shape::line(points, Stroke::new(width, color)));
         }
-        let strong = ui.visuals().strong_text_color();
-        let weak = ui.visuals().weak_text_color();
+        let visuals = ui.visuals();
         let percent = format!("{}%", (fraction * 100.0).floor() as u32);
+        if !amount {
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                percent,
+                FontId::proportional(size * 0.28),
+                visuals.strong_text_color(),
+            );
+            return;
+        }
         painter.text(
             center - vec2(0.0, size * 0.04),
             Align2::CENTER_CENTER,
             percent,
             FontId::proportional(size * 0.24),
-            strong,
+            visuals.strong_text_color(),
         );
-        let (done, total) = self.bytes;
-        let below = if total > 0 {
-            format!("{} of {}", format_size(done), format_size(total))
-        } else {
-            format!("{} of {}", self.finished(), self.items.len())
-        };
         painter.text(
             center + vec2(0.0, size * 0.15),
             Align2::CENTER_CENTER,
-            below,
-            FontId::proportional((size * 0.075).max(13.0)),
-            weak,
+            self.amount(),
+            FontId::proportional(size * 0.075),
+            visuals.weak_text_color(),
         );
     }
 
-    fn tiles(&self, ui: &mut Ui) {
+    fn tiles(&self, compact: bool) -> Vec<(&'static str, String)> {
         let mut tiles = Vec::new();
+        if compact {
+            tiles.push(("Done", self.amount()));
+        }
         if let Some((speed, left)) = self.rate() {
             tiles.push(("Speed", format!("{}/s", format_size(speed as u64))));
             if let Some(left) = left {
-                tiles.push(("Time left", left));
+                tiles.push(("Time left", time_left(left)));
             }
         }
         if self.items.len() > 1 {
@@ -116,58 +172,46 @@ impl Mover {
                 format!("{} of {}", self.finished(), self.items.len()),
             ));
         }
-        let (row, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), TILE_HEIGHT), Sense::hover());
-        let width = tiles.len() as f32 * (TILE_WIDTH + TILE_GAP) - TILE_GAP;
-        let mut left = row.center().x - width / 2.0;
-        let visuals = ui.visuals();
-        let fill = widgets::card_fill(visuals).lerp_to_gamma(visuals.text_color(), 0.05);
-        let painter = ui.painter();
-        for (caption, value) in tiles {
-            let tile =
-                Rect::from_min_size(egui::pos2(left, row.top()), vec2(TILE_WIDTH, TILE_HEIGHT));
-            painter.rect_filled(tile, CornerRadius::same(10), fill);
-            painter.text(
-                tile.center_top() + vec2(0.0, 10.0),
-                Align2::CENTER_TOP,
-                caption,
-                FontId::proportional(13.0),
-                visuals.weak_text_color(),
-            );
-            painter.text(
-                tile.center_bottom() - vec2(0.0, 9.0),
-                Align2::CENTER_BOTTOM,
-                value,
-                FontId::proportional(19.0),
-                visuals.strong_text_color(),
-            );
-            left += TILE_WIDTH + TILE_GAP;
+        tiles
+    }
+
+    fn status_line(&self, ui: &Ui) -> Option<RichText> {
+        let weak = ui.visuals().weak_text_color();
+        match self.items.as_slice() {
+            [(name, _)] if !self.working() => Some(RichText::new(name).color(weak)),
+            [(name, state)] => {
+                let (text, color) = self.describe(ui, state);
+                Some(RichText::new(format!("{name} · {text}")).color(color))
+            }
+            items => items
+                .iter()
+                .find(|(_, state)| *state == State::Working)
+                .map(|(name, _)| RichText::new(format!("Now: {name}")).color(weak)),
         }
     }
 
-    fn status(&self, ui: &mut Ui) {
-        let weak = ui.visuals().weak_text_color();
-        let line = match self.items.as_slice() {
-            [(name, state)] => {
-                let (text, color) = self.describe(ui, state);
-                RichText::new(format!("{name} · {text}")).color(color)
-            }
-            items => match items.iter().find(|(_, s)| *s == State::Working) {
-                Some((name, _)) => RichText::new(format!("Now: {name}")).color(weak),
-                None => RichText::new(" "),
+    fn status(&self, ui: &mut Ui, height: f32) {
+        let line = self.status_line(ui);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), height),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.set_min_height(height);
+                if let Some(line) = line {
+                    ui.add(egui::Label::new(line).truncate());
+                }
             },
-        };
-        ui.add(egui::Label::new(line.size(17.0)).truncate());
+        );
     }
 
     fn list(&self, ui: &mut Ui) {
-        let row = ui.text_style_height(&egui::TextStyle::Body) + 14.0;
+        let row = list_row(ui);
         let visuals = ui.visuals();
         let fill = widgets::card_fill(visuals).lerp_to_gamma(Color32::BLACK, 0.25);
         egui::Frame::new()
             .fill(fill)
             .corner_radius(10)
-            .inner_margin(egui::Margin::symmetric(14, 8))
+            .inner_margin(egui::Margin::symmetric(14, LIST_MARGIN))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let name_width = (ui.available_width() * 0.45).min(460.0);
@@ -210,7 +254,69 @@ impl Mover {
             State::As(name) => (format!("Done, as {name}"), visuals.text_color()),
             State::Locked => ("Needs a password".to_owned(), visuals.warn_fg_color),
             State::Skipped(why) => (format!("Skipped: {why}"), visuals.warn_fg_color),
-            State::Failed(why) => (format!("Failed: {why}"), visuals.error_fg_color),
+            State::Failed(why) => (format!("Failed: {why}"), CORAL),
         }
     }
 }
+
+fn tiles_width(room: f32, count: usize) -> f32 {
+    let count = count as f32;
+    count * (tile_width(room, count) + TILE_GAP) - TILE_GAP
+}
+
+fn tile_width(room: f32, count: f32) -> f32 {
+    TILE_WIDTH.min((room - (count - 1.0) * TILE_GAP) / count)
+}
+
+fn paint_tiles(ui: &Ui, row: Rect, tiles: &[(&str, String)]) {
+    let count = tiles.len() as f32;
+    let width = tile_width(row.width(), count);
+    let mut left = row.center().x - tiles_width(row.width(), tiles.len()) / 2.0;
+    let visuals = ui.visuals();
+    let fill = widgets::card_fill(visuals).lerp_to_gamma(visuals.text_color(), 0.05);
+    let painter = ui.painter();
+    for (caption, value) in tiles {
+        let tile = Rect::from_min_size(egui::pos2(left, row.top()), vec2(width, TILE_HEIGHT));
+        let text = painter.with_clip_rect(tile);
+        painter.rect_filled(tile, CornerRadius::same(10), fill);
+        text.text(
+            tile.center_top() + vec2(0.0, 10.0),
+            Align2::CENTER_TOP,
+            *caption,
+            FontId::proportional(13.0),
+            visuals.weak_text_color(),
+        );
+        let strong = visuals.strong_text_color();
+        let full = painter.layout_no_wrap(value.clone(), FontId::proportional(VALUE_SIZE), strong);
+        let room = tile.width() - 2.0 * TILE_PADDING;
+        let size = VALUE_SIZE * (room / full.size().x).min(1.0);
+        text.text(
+            tile.center_bottom() - vec2(0.0, 9.0),
+            Align2::CENTER_BOTTOM,
+            value,
+            FontId::proportional(size),
+            strong,
+        );
+        left += width + TILE_GAP;
+    }
+}
+
+fn status_height(ui: &Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body)
+}
+
+fn list_row(ui: &Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body) + 14.0
+}
+
+fn time_left(seconds: f64) -> String {
+    let seconds = seconds.ceil() as u64;
+    match seconds {
+        0..60 => format!("{seconds} s"),
+        60..3600 => format!("about {} min", seconds.div_ceil(60)),
+        _ => format!("about {} h {} min", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,11 +1,11 @@
 use super::{ActionIcon, Icon, paint_action, paint_file, paint_folder, paint_icon};
 use crate::files::file_type::FileType;
+use crate::ui::widgets::CORAL;
 use egui::{Color32, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 
 const BLUE: Color32 = Color32::from_rgb(0x7F, 0xB2, 0xF0);
 const INK: Color32 = Color32::from_rgb(0x1F, 0x3A, 0x5C);
 const GREEN: Color32 = Color32::from_rgb(0x5B, 0xBF, 0x6A);
-const CORAL: Color32 = Color32::from_rgb(0xE5, 0x73, 0x73);
 const GOLD: Color32 = Color32::from_rgb(0xF2, 0xC1, 0x4E);
 const PAPER: Color32 = Color32::from_rgb(0xE5, 0xEF, 0xFA);
 
