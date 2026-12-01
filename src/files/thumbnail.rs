@@ -7,24 +7,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use image::RgbaImage;
 use md5::{Digest, Md5};
 
-use crate::files::{frame, ops, picture};
+use crate::files::{frame, ops, picture, uri};
 use crate::platform::fs as native;
 
 pub const SIZE: u32 = 128;
-const ALLOWED: &[u8] = b"-._~!$&'()*+,;=:@/";
-
-pub fn uri(path: &Path) -> String {
-    let mut uri = "file://".to_owned();
-    for &byte in path.as_os_str().as_encoded_bytes() {
-        if byte.is_ascii_alphanumeric() || ALLOWED.contains(&byte) {
-            uri.push(byte as char);
-        } else {
-            let _ = write!(uri, "%{byte:02X}");
-        }
-    }
-    uri
-}
-
 pub fn file_for(cache: &Path, uri: &str) -> PathBuf {
     let hash = Md5::digest(uri.as_bytes());
     let mut name = String::with_capacity(36);
@@ -65,7 +51,7 @@ pub fn load_or_make(
     source: Source,
 ) -> Result<RgbaImage, String> {
     let cache = cache.filter(|cache| !path.starts_with(cache));
-    let (uri, mtime) = (uri(path), seconds(modified));
+    let (uri, mtime) = (uri::encode(path), seconds(modified));
     let file = cache.map(|cache| file_for(cache, &uri));
     if let Some(image) = file.as_deref().and_then(|file| cached(file, &uri, &mtime)) {
         return Ok(image);

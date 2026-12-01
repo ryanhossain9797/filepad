@@ -1,10 +1,9 @@
-use egui::{Align, Color32, FontId, RichText, Ui, Vec2, ViewportCommand, vec2};
+use egui::{Color32, FontId, Ui, Vec2, vec2};
 
 use super::actions::Tile;
-use super::{Filepad, Focus, GAP, Overlay, SIDEBAR_WIDTH, Screen, VERSION};
+use super::{Filepad, Focus, GAP, Screen};
 use crate::files::entries::{self, Entry, Kind};
 use crate::files::trash;
-use crate::ui::popup::ZoomPopup;
 use crate::ui::widgets::{self, Highlight, Marquee, TILE};
 
 impl Filepad {
@@ -53,54 +52,7 @@ impl Filepad {
                 Some(Tile::Action(action)) => self.action_detail(action),
                 None => (String::new(), String::new()),
             },
-            Focus::Sidebar => match self.sidebar_row(self.sidebar_sel) {
-                SidebarRow::Place(i) => {
-                    let place = &self.places[i];
-                    let detail = if place.trash {
-                        "What you moved to Trash, to restore or delete forever".to_owned()
-                    } else {
-                        place.path.display().to_string()
-                    };
-                    (place.label.to_owned(), detail)
-                }
-                SidebarRow::Volume(i) => {
-                    let volume = &self.storage.volumes()[i];
-                    let detail = if self.storage.is_releasing(&volume.id) {
-                        "Removing safely…".to_owned()
-                    } else if self.storage.is_mounting(&volume.id) {
-                        "Mounting this drive…".to_owned()
-                    } else {
-                        let opens = volume.mount.as_ref().map_or_else(
-                            || "A mounts and opens this drive".to_owned(),
-                            |path| path.display().to_string(),
-                        );
-                        format!("{opens} · Start: Remove safely")
-                    };
-                    (volume.label.clone(), detail)
-                }
-                SidebarRow::Select if self.select_mode => (
-                    self.select_label(),
-                    "A ticks items in the grid, Start acts on them. A here or B turns it off"
-                        .to_owned(),
-                ),
-                SidebarRow::Select => (
-                    self.select_label(),
-                    "Tick several items, then press Start to act on all of them".to_owned(),
-                ),
-                SidebarRow::Hidden => (
-                    "Hidden files".to_owned(),
-                    if self.settings.show_hidden {
-                        "Shown, dimmed. A hides them".to_owned()
-                    } else {
-                        "Hidden. A shows them".to_owned()
-                    },
-                ),
-                SidebarRow::Exit => ("Exit".to_owned(), "Close Filepad".to_owned()),
-                SidebarRow::Zoom => (
-                    format!("Zoom {}%", self.scale.percent()),
-                    "Make everything smaller or larger on this display".to_owned(),
-                ),
-            },
+            Focus::Sidebar => self.sidebar_highlighted(),
         }
     }
 
@@ -114,49 +66,15 @@ impl Filepad {
         }
     }
 
-    pub(super) fn sidebar_rows(&self) -> usize {
-        self.places.len() + self.storage.volumes().len() + 4
-    }
-
-    pub(super) fn sidebar_row(&self, index: usize) -> SidebarRow {
-        if index < self.places.len() {
-            return SidebarRow::Place(index);
-        }
-        let index = index - self.places.len();
-        match index.checked_sub(self.storage.volumes().len()) {
-            None => SidebarRow::Volume(index),
-            Some(0) => SidebarRow::Select,
-            Some(1) => SidebarRow::Hidden,
-            Some(2) => SidebarRow::Zoom,
-            Some(_) => SidebarRow::Exit,
-        }
-    }
-
-    fn sidebar_clicks(&mut self, clicked: Option<usize>, menu: Option<usize>, ctx: &egui::Context) {
-        if matches!(self.screen, Screen::App(_)) {
-            return;
-        }
-        for (i, menu) in [(clicked, false), (menu, true)]
-            .into_iter()
-            .filter_map(|(row, menu)| Some((row?, menu)))
-        {
-            self.notice = None;
-            self.focus = Focus::Sidebar;
-            self.sidebar_sel = i;
-            if menu {
-                self.open_drive_popup(i);
-            } else {
-                self.run_sidebar(i, ctx);
-            }
-        }
-    }
-
     fn grid_clicks(
         &mut self,
         [clicked, double_clicked, right_clicked]: [Option<usize>; 3],
         ctx: &egui::Context,
     ) {
         if matches!(self.screen, Screen::App(_)) {
+            return;
+        }
+        if self.click_drops_move(clicked.or(double_clicked).or(right_clicked).is_some()) {
             return;
         }
         if let Some(i) = clicked.or(double_clicked).or(right_clicked) {
@@ -178,140 +96,6 @@ impl Filepad {
         if right_clicked.is_some() {
             self.open_popup();
         }
-    }
-
-    fn volume_label(&self, volume: &crate::platform::storage::Volume) -> String {
-        if self.storage.is_releasing(&volume.id) {
-            format!("{} · Removing…", volume.label)
-        } else if self.storage.is_mounting(&volume.id) {
-            format!("{} · Mounting…", volume.label)
-        } else {
-            volume.label.clone()
-        }
-    }
-
-    fn select_label(&self) -> String {
-        if self.select_mode {
-            format!("{} selected", self.selected.len())
-        } else {
-            "Select".to_owned()
-        }
-    }
-
-    pub(super) fn run_sidebar(&mut self, index: usize, ctx: &egui::Context) {
-        match self.sidebar_row(index) {
-            SidebarRow::Place(i) if self.places[i].trash => self.open_trash(),
-            SidebarRow::Place(i) => {
-                let path = self.places[i].path.clone();
-                self.open(path, None);
-            }
-            SidebarRow::Volume(i) => self.open_volume(i),
-            SidebarRow::Select => self.toggle_select_mode(),
-            SidebarRow::Hidden => self.toggle_hidden(),
-            SidebarRow::Zoom => self.show_overlay(Overlay::Zoom(ZoomPopup::new())),
-            SidebarRow::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
-        }
-    }
-
-    pub(super) fn sidebar(&mut self, ui: &mut Ui) {
-        let highlighted = |row: usize| self.focus == Focus::Sidebar && self.sidebar_sel == row;
-        let first_toggle = self.places.len() + self.storage.volumes().len();
-        let mut clicked = None;
-        let mut menu = None;
-
-        let selection = (
-            self.focus,
-            self.sidebar_sel,
-            self.scale.percent(),
-            ui.available_size(),
-        );
-        let id = egui::Id::unique("sidebar-selection");
-        let scroll_selected = ui.ctx().data_mut(|data| {
-            let previous = data.get_temp::<(Focus, usize, u16, egui::Vec2)>(id);
-            data.insert_temp(id, selection);
-            previous != Some(selection)
-        });
-        let mut row = |index: usize, response: egui::Response| {
-            if scroll_selected && highlighted(index) {
-                response.scroll_to_me(Some(Align::Center));
-            }
-            if response.clicked() {
-                clicked = Some(index);
-            }
-        };
-
-        egui::Panel::left("sidebar")
-            .exact_size(SIDEBAR_WIDTH.min((ui.available_width() - TILE.x - GAP * 3.0).max(96.0)))
-            .resizable(false)
-            .frame(widgets::card(ui))
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                let height = ui.available_height();
-                egui::ScrollArea::vertical()
-                    .auto_shrink(false)
-                    .show(ui, |ui| {
-                        let top = ui.cursor().top();
-                        ui.add_space(8.0);
-                        for (i, place) in self.places.iter().enumerate() {
-                            row(i, widgets::sidebar_row(ui, place.label, highlighted(i)));
-                        }
-                        if !self.storage.volumes().is_empty() {
-                            ui.separator();
-                            for (i, volume) in self.storage.volumes().iter().enumerate() {
-                                let index = self.places.len() + i;
-                                let label = self.volume_label(volume);
-                                let response =
-                                    widgets::sidebar_menu_row(ui, &label, highlighted(index));
-                                if response.secondary_clicked() {
-                                    menu = Some(index);
-                                }
-                                row(index, response);
-                            }
-                        }
-                        let footer = 4.0
-                            * (widgets::SIDEBAR_ROW_HEIGHT + ui.spacing().item_spacing.y)
-                            + ui.text_style_height(&egui::TextStyle::Body)
-                            + 16.0;
-                        ui.add_space((height - (ui.cursor().top() - top) - footer).max(8.0));
-                        row(
-                            first_toggle,
-                            widgets::sidebar_toggle(
-                                ui,
-                                &self.select_label(),
-                                self.select_mode,
-                                highlighted(first_toggle),
-                            ),
-                        );
-                        let hidden = first_toggle + 1;
-                        row(
-                            hidden,
-                            widgets::sidebar_toggle(
-                                ui,
-                                "Hidden files",
-                                self.settings.show_hidden,
-                                highlighted(hidden),
-                            ),
-                        );
-                        let zoom = first_toggle + 2;
-                        row(
-                            zoom,
-                            widgets::sidebar_row(
-                                ui,
-                                &format!("Zoom {}%", self.scale.percent()),
-                                highlighted(zoom),
-                            ),
-                        );
-                        let exit = first_toggle + 3;
-                        row(exit, widgets::sidebar_row(ui, "Exit", highlighted(exit)));
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(14.0);
-                            ui.label(RichText::new(VERSION).small().weak());
-                        });
-                    });
-            });
-
-        self.sidebar_clicks(clicked, menu, ui.ctx());
     }
 
     pub(super) fn grid(&mut self, ui: &mut Ui) {
@@ -437,14 +221,4 @@ impl Filepad {
             None => kind,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SidebarRow {
-    Place(usize),
-    Volume(usize),
-    Select,
-    Hidden,
-    Zoom,
-    Exit,
 }

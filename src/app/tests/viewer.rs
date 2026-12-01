@@ -75,7 +75,7 @@ fn view_is_offered_first_for_images_it_decodes_only() {
     assert_eq!(first_label(&mut pad, "c.jpg"), "View");
     assert_eq!(first_label(&mut pad, "d.heic"), "Cut");
     pad.presses(&[Left, Left, Left, Left]);
-    assert_eq!(first_label(&mut pad, "photos"), "Cut");
+    assert_eq!(first_label(&mut pad, "photos"), "Add to sidebar");
 }
 
 #[test]

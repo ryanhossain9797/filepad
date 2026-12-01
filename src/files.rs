@@ -9,4 +9,5 @@ pub mod picture;
 pub mod render;
 pub mod thumbnail;
 pub mod trash;
+pub mod uri;
 pub mod watch;

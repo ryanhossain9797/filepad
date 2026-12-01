@@ -333,15 +333,23 @@ pub fn stack(ui: &mut Ui) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    None,
+    Menu,
+    Moving,
+}
+
 pub fn sidebar_row(ui: &mut Ui, label: &str, highlighted: bool) -> egui::Response {
-    sidebar_entry(ui, label, highlighted, false)
+    sidebar_marked_row(ui, label, highlighted, Mark::None)
 }
 
-pub fn sidebar_menu_row(ui: &mut Ui, label: &str, highlighted: bool) -> egui::Response {
-    sidebar_entry(ui, label, highlighted, true)
-}
-
-fn sidebar_entry(ui: &mut Ui, label: &str, highlighted: bool, menu: bool) -> egui::Response {
+pub fn sidebar_marked_row(
+    ui: &mut Ui,
+    label: &str,
+    highlighted: bool,
+    mark: Mark,
+) -> egui::Response {
     const MENU: f32 = 14.0;
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), SIDEBAR_ROW_HEIGHT),
@@ -357,14 +365,46 @@ fn sidebar_entry(ui: &mut Ui, label: &str, highlighted: bool, menu: bool) -> egu
         visuals.text_color()
     };
     let mut text_clip = rect;
-    if menu {
-        let right = rect.right() - 12.0;
+    let right = rect.right() - 12.0;
+    if mark != Mark::None {
         text_clip.max.x = right - MENU - 6.0;
-        let stroke = Stroke::new(2.0, text_color.gamma_multiply(0.7));
-        for dy in [-5.0, 0.0, 5.0] {
-            let y = rect.center().y + dy;
-            ui.painter()
-                .line_segment([pos2(right - MENU, y), pos2(right, y)], stroke);
+    }
+    match mark {
+        Mark::None => {}
+        Mark::Menu => {
+            let stroke = Stroke::new(2.0, text_color.gamma_multiply(0.7));
+            for dy in [-5.0, 0.0, 5.0] {
+                let y = rect.center().y + dy;
+                ui.painter()
+                    .line_segment([pos2(right - MENU, y), pos2(right, y)], stroke);
+            }
+        }
+        Mark::Moving => {
+            ui.painter().rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                Stroke::new(2.0, text_color),
+                StrokeKind::Inside,
+            );
+            let (mid, y, half) = (right - MENU / 2.0, rect.center().y, MENU / 2.0);
+            for points in [
+                [
+                    pos2(mid, y - 11.0),
+                    pos2(mid + half, y - 3.0),
+                    pos2(mid - half, y - 3.0),
+                ],
+                [
+                    pos2(mid, y + 11.0),
+                    pos2(mid - half, y + 3.0),
+                    pos2(mid + half, y + 3.0),
+                ],
+            ] {
+                ui.painter().add(egui::Shape::convex_polygon(
+                    points.to_vec(),
+                    text_color,
+                    Stroke::NONE,
+                ));
+            }
         }
     }
     ui.painter().with_clip_rect(text_clip).text(

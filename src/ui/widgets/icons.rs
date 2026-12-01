@@ -61,6 +61,8 @@ pub enum Icon {
     Previous,
     Next,
     Rotate,
+    Bookmark,
+    Move,
 }
 
 pub(super) fn paint_checkbox(

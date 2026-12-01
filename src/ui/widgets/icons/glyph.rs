@@ -40,6 +40,8 @@ pub(in crate::ui::widgets) fn paint_icon(
         Icon::Previous => paint_chevron(painter, rect, color, false),
         Icon::Next => paint_chevron(painter, rect, color, true),
         Icon::Rotate => paint_rotate(painter, rect, color),
+        Icon::Bookmark => paint_bookmark(painter, rect, color),
+        Icon::Move => paint_move(painter, rect, color),
         Icon::Pause
         | Icon::Volume
         | Icon::Audio
@@ -49,6 +51,35 @@ pub(in crate::ui::widgets) fn paint_icon(
         | Icon::Hide => {
             super::player::paint_icon(painter, rect, icon);
         }
+    }
+}
+
+fn paint_bookmark(painter: &Painter, rect: Rect, color: Color32) {
+    let at = |x: f32, y: f32| rect.lerp_inside(vec2(x, y));
+    painter.add(egui::Shape::convex_polygon(
+        vec![at(0.24, 0.1), at(0.76, 0.1), at(0.76, 0.9), at(0.5, 0.66)],
+        color,
+        Stroke::NONE,
+    ));
+    painter.add(egui::Shape::convex_polygon(
+        vec![at(0.24, 0.1), at(0.5, 0.66), at(0.24, 0.9)],
+        color,
+        Stroke::NONE,
+    ));
+}
+
+fn paint_move(painter: &Painter, rect: Rect, color: Color32) {
+    let at = |x: f32, y: f32| rect.lerp_inside(vec2(x, y));
+    painter.line_segment([at(0.5, 0.3), at(0.5, 0.7)], Stroke::new(3.0, color));
+    for points in [
+        [at(0.5, 0.06), at(0.8, 0.34), at(0.2, 0.34)],
+        [at(0.5, 0.94), at(0.2, 0.66), at(0.8, 0.66)],
+    ] {
+        painter.add(egui::Shape::convex_polygon(
+            points.to_vec(),
+            color,
+            Stroke::NONE,
+        ));
     }
 }
 

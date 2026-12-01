@@ -9,6 +9,7 @@ pub enum ItemAction {
     Play,
     View,
     AddToSteam,
+    AddToSidebar,
     Cut,
     Copy,
     Rename,
@@ -27,6 +28,7 @@ impl ItemAction {
             ItemAction::Play => (Icon::Play, "Play"),
             ItemAction::View => (Icon::View, "View"),
             ItemAction::AddToSteam => (Icon::Library, "Add to Steam"),
+            ItemAction::AddToSidebar => (Icon::Bookmark, "Add to sidebar"),
             ItemAction::Cut => (Icon::Cut, "Cut"),
             ItemAction::Copy => (Icon::Copy, "Copy"),
             ItemAction::Rename => (Icon::Rename, "Rename"),
@@ -75,7 +77,7 @@ pub struct FileActions {
 #[derive(Clone, Copy)]
 pub enum Applies {
     File(FileActions),
-    Folder,
+    Folder { add_to_sidebar: bool },
     Many { archives: bool },
     Trashed,
 }
@@ -102,19 +104,26 @@ impl ItemPopup {
         }
         let file = match applies {
             Applies::File(file) => Some(file),
-            Applies::Folder | Applies::Many { .. } | Applies::Trashed => None,
+            Applies::Folder { .. } | Applies::Many { .. } | Applies::Trashed => None,
         };
         let archives = match applies {
             Applies::File(file) => file.archive,
             Applies::Many { archives } => archives,
-            Applies::Folder | Applies::Trashed => false,
+            Applies::Folder { .. } | Applies::Trashed => false,
         };
         let one = !matches!(applies, Applies::Many { .. });
+        let add_to_sidebar = matches!(
+            applies,
+            Applies::Folder {
+                add_to_sidebar: true
+            }
+        );
         let actions = [
             file.filter(|f| f.playable).map(|_| ItemAction::Play),
             file.filter(|f| f.viewable).map(|_| ItemAction::View),
             file.filter(|f| f.add_to_steam)
                 .map(|_| ItemAction::AddToSteam),
+            add_to_sidebar.then_some(ItemAction::AddToSidebar),
             Some(ItemAction::Cut),
             Some(ItemAction::Copy),
             one.then_some(ItemAction::Rename),

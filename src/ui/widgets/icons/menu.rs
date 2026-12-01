@@ -6,6 +6,7 @@ const BLUE: Color32 = Color32::from_rgb(0x7F, 0xB2, 0xF0);
 const INK: Color32 = Color32::from_rgb(0x1F, 0x3A, 0x5C);
 const GREEN: Color32 = Color32::from_rgb(0x5B, 0xBF, 0x6A);
 const CORAL: Color32 = Color32::from_rgb(0xE5, 0x73, 0x73);
+const GOLD: Color32 = Color32::from_rgb(0xF2, 0xC1, 0x4E);
 const PAPER: Color32 = Color32::from_rgb(0xE5, 0xEF, 0xFA);
 
 pub(in crate::ui::widgets) fn paint_menu_icon(
@@ -48,7 +49,8 @@ pub(in crate::ui::widgets) fn paint_menu_icon(
         }
         Icon::Play => paint_icon(p, r, icon, GREEN, background),
         Icon::View => paint_file(p, r, FileType::Image, |c| c),
-        Icon::Library => paint_icon(p, r, icon, BLUE, background),
+        Icon::Library | Icon::Move => paint_icon(p, r, icon, BLUE, background),
+        Icon::Bookmark => paint_icon(p, r, icon, GOLD, background),
         Icon::Back => paint_icon(p, r, icon, BLUE, background),
         Icon::Clear => paint_icon(p, r, icon, CORAL, background),
         Icon::Check => paint_icon(p, r, icon, GREEN, background),

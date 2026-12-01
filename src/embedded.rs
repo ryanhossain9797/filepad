@@ -30,7 +30,9 @@ impl EmbeddedApp {
     pub fn controls(&self) -> &'static [Control] {
         match self {
             EmbeddedApp::Name(app) => match app.purpose {
-                Purpose::Rename { .. } => &[Control::Rename, Control::Cancel, Control::Keyboard],
+                Purpose::Rename { .. } | Purpose::Label { .. } => {
+                    &[Control::Rename, Control::Cancel, Control::Keyboard]
+                }
                 Purpose::NewFile | Purpose::NewFolder => {
                     &[Control::Create, Control::Cancel, Control::Keyboard]
                 }
@@ -106,6 +108,7 @@ impl Control {
 
 pub enum Purpose {
     Rename { from: PathBuf, name: String },
+    Label { label: String },
     NewFile,
     NewFolder,
     Compress { items: Vec<PathBuf>, title: String },
@@ -131,6 +134,16 @@ impl NameApp {
             text: name.clone(),
             dir: from.parent().map_or_default(PathBuf::from),
             purpose: Purpose::Rename { from, name },
+            error: None,
+        }
+    }
+
+    pub fn label(folder: PathBuf, label: String) -> Self {
+        Self {
+            select_chars: Some(label.chars().count()),
+            text: label.clone(),
+            dir: folder,
+            purpose: Purpose::Label { label },
             error: None,
         }
     }
@@ -207,6 +220,7 @@ impl NameApp {
     pub fn title(&self) -> String {
         match &self.purpose {
             Purpose::Rename { name, .. } => format!("Rename · {name}"),
+            Purpose::Label { label, .. } => format!("Sidebar name · {label}"),
             Purpose::NewFile => format!("New file · {}", self.dir.display()),
             Purpose::NewFolder => format!("New folder · {}", self.dir.display()),
             Purpose::Compress { title, .. } => format!("Compress · {title}"),
