@@ -281,3 +281,11 @@ fn the_subtitle_delay_reaches_mpv_within_a_minute_either_way(
     let got = core.get_property::<f64>("sub-delay").unwrap();
     assert!((got - want).abs() < 1e-6, "{got} for {asked}");
 }
+
+#[test]
+fn the_player_never_follows_references_inside_a_file() {
+    let core = headless();
+    for (name, value) in crate::files::frame::CONTAINED {
+        assert_eq!(core.get_property::<String>(name).unwrap(), value, "{name}");
+    }
+}

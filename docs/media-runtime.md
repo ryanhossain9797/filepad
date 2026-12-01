@@ -13,7 +13,7 @@ The source archives in `packaging/mpv/sources.sha256` are downloaded and verifie
 | Component | Version | Configuration |
 |---|---|---|
 | mpv | 0.41.0 | LGPL; library only; no GPL, Lua or JavaScript; OpenGL/EGL, VAAPI/DRM, PipeWire, PulseAudio, ALSA |
-| FFmpeg | 7.1.5 | LGPL; no GPL or nonfree; decoding, demuxing, filters and VAAPI; no encoders, muxers, devices or executables |
+| FFmpeg | 7.1.5 | LGPL; no GPL or nonfree; decoding, demuxing, filters and VAAPI; no encoders, muxers, devices, network protocols or executables |
 | libplacebo | 7.349.0 | Shared library; no Vulkan, shaderc or glslang |
 | libdisplay-info | 0.2.0 | MIT; supports mpv's DRM build |
 
@@ -38,7 +38,7 @@ No launcher changes `LD_LIBRARY_PATH`. The AppImage's `AppRun` points straight a
 
 ## Validation
 
-`scripts/test-appimage.sh <arch>` builds an AppImage with `dev-tools` enabled for scripted input and screenshots, extracts it, audits it again, and runs all e2e scenarios in a clean Debian container with no libmpv installed and networking disabled. It covers playback, pause/seek, reopen, the file browser, editor and terminal, including its environment. Failed screenshots and logs are preserved. `scripts/check-linux.sh` runs those checks locally after formatting, dependency checks, clippy and tests, then builds and audits the production AppImage without `dev-tools`. CI runs the same script on x86_64 and aarch64, and version tags build both architectures' releases. See [checks and releases](ci.md).
+`scripts/test-appimage.sh <arch>` builds an AppImage with `dev-tools` enabled for scripted input and screenshots, extracts it, audits it again, and runs all e2e scenarios in a clean Debian container with no libmpv installed and networking disabled, each under `strace`, failing if Filepad opens an internet socket (the `offline` scenario plays crafted files that name servers). It covers playback, pause/seek, reopen, the file browser, editor and terminal, including its environment. Failed screenshots and logs are preserved. `scripts/check-linux.sh` runs those checks locally after formatting, dependency checks, clippy and tests, then builds and audits the production AppImage without `dev-tools`. CI runs the same script on x86_64 and aarch64, and version tags build both architectures' releases. See [checks and releases](ci.md).
 
 The silent H.264/AAC fixture verifies decoding and visible frames; it cannot verify audible output or SteamOS driver compatibility. The real Deck codec/audio and CPU-fallback checks remain in `release-checklist.md`. Set `FILEPAD_MPV_DIAGNOSTICS=1` to print `hwdec-current` when video is configured.
 
