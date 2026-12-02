@@ -27,9 +27,6 @@
 - **Archives:** extract zip, 7z, RAR (multi-part sets included) and tar (`.tar`, `.gz`, `.xz`, `.bz2`, `.zst`, `.lz`, `.lzma`), comic archives (`.cbz`, `.cb7`, `.cbr`, `.cbt`) and single compressed files such as `log.txt.gz`, asking for the password of an encrypted zip, 7z or RAR, and compress to zip.
 - **One operation at a time:** copying, moving, extracting and deleting run in front of everything, with progress, speed, time left and what happened to each item, and the Deck is kept from sleeping until they finish.
 - **USB drives and SD cards** in the sidebar, updated when connected or removed. Select a drive to mount it if needed and browse its files, and press Start on it (or use the tile inside it) to remove it safely.
-- **Your folders in the sidebar:** Home and Downloads to start with. Add any folder from its menu, then press Start on a sidebar folder to move it, give it a name of your own or remove it. Folders that don't fit gather under More.
-- **Folder actions in their own grid rows:** Back, New file, New folder, Terminal and Paste stay above the files and folders.
-- **Thumbnails** for images and videos in the grid, shared with other Linux apps through the standard thumbnail cache, and **icons by file type** for everything else. Hidden files on or off, and the setting remembered.
 
 ## 🎬 A media player
 
@@ -54,6 +51,9 @@ See [player controls](docs/player.md) for every button.
 - **Text editor** for config files and notes, with safe saves that never leave a file half-written.
 - **Terminal** that follows the folder you're browsing.
 - **On-screen keyboard** of its own for typing with the controller, alongside a physical keyboard or Steam's.
+- **Thumbnails** for images and videos in the grid, shared with other Linux apps through the standard thumbnail cache, and **icons by file type** for everything else. Hidden files on or off, and the setting remembered.
+- **Your folders in the sidebar:** Home and Downloads to start with. Add any folder from its menu, then press Start on a sidebar folder to move it, give it a name of your own or remove it. Folders that don't fit gather under More.
+- **Folder actions in their own grid rows:** Back, New file, New folder, Terminal and Paste stay above the files and folders.
 - **Zoom from 50% to 200%**, remembered for each display, with native-resolution rendering in Gaming Mode.
 - **Steam Input aware:** it follows Steam's controller ignore lists, so presses don't double up.
 - **One self-contained AppImage** per architecture (x86_64 and aarch64), with nothing else to install.
@@ -66,15 +66,14 @@ See [player controls](docs/player.md) for every button.
 
 ## Controls
 
-| Button | Action |
-|---|---|
-| D-pad / left stick | Move |
-| A | Open, or activate |
-| B | Back (up a folder, close a popup or app) |
-| Start | Item menu |
-| Right stick | Scroll the terminal, move the editor's cursor, zoom images |
+| Button | Browsing files | Playing a video or song |
+|---|---|---|
+| D-pad / left stick | Move | Move between the controls; Left/Right seek on the seekbar (Up reaches it) |
+| A | Open a folder, or the menu for a file | Press the control; with the controls hidden, pause |
+| B | Back (up a folder, close a popup) | Hide the controls, then back to the files |
+| Start | Item menu | Show or hide the controls |
 
-In the player, Start shows or hides the controls, Up reaches the seekbar, A on the picture pauses, and B hides the controls, then goes back to the files.
+In the image viewer, editor and terminal, the right stick zooms the image, moves the editor's cursor or scrolls the terminal.
 
 Typing uses Filepad's on-screen keyboard (Start in any typing app), a physical keyboard or Steam's (Steam + X). With a mouse, a click opens a folder and a right-click opens the item menu.
 
