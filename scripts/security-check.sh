@@ -18,8 +18,8 @@ newest() {
 }
 
 ffmpeg=${FFMPEG#*-}
-branch=${ffmpeg%.*}
-point=$(newest https://git.ffmpeg.org/ffmpeg.git "n${branch//./\\.}\.[0-9]+")
+branch=$(cut -d. -f1,2 <<<"$ffmpeg")
+point=$(newest https://git.ffmpeg.org/ffmpeg.git "n${branch//./\\.}(\.[0-9]+)?")
 point=${point#n}
 if [[ -n $point && $point != "$ffmpeg" ]]; then
     finding "FFmpeg $point" "FFmpeg $point is the newest point release of the $branch branch, and Filepad ships $ffmpeg. Point releases carry the branch's security fixes.
@@ -108,6 +108,6 @@ done
 while IFS=$'\t' read -r number title; do
     [[ -n $number ]] || continue
     if ! printf '%s\n' "${reported[@]}" | grep -qxF "$title"; then
-        gh issue close "$number" --comment "The weekly security check no longer reports this."
+        gh issue close "$number" --comment "The weekly security check no longer reports this: it was fixed, or a newer finding replaced it."
     fi
 done <<<"$open"
