@@ -12,51 +12,43 @@
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Steam%20Deck-1a9fff?logo=steamdeck&logoColor=white" alt="Platform: Linux and Steam Deck">
 </p>
 
-<p align="center"><b>A file browser <i>and</i> a media player for the Steam Deck,<br>driven entirely by a game controller.</b></p>
+<p align="center"><b>A file browser <i>and</i> a media player for the Steam Deck,<br>made for a game controller.</b></p>
 
-<p align="center">Find your files and play your videos and music in the same app, right from Gaming Mode.<br>No Desktop Mode, no second app. It works with a mouse on any Linux desktop too.</p>
+<p align="center">Find your files and watch your videos in one app, right from Gaming Mode.<br>Works with a mouse on any Linux desktop too.</p>
 
 | 📁 File browser | 🎬 Media player |
 |---|---|
 | ![The file browser](docs/screenshots/browser.png) | ![The media player](docs/screenshots/player.png) |
 
-## 📁 A file browser
+## 📁 File browser
 
-- **Browse with the D-pad.** A opens folders and shows the menu for files. B goes back, and Start opens the menu for the highlighted item.
-- **File actions:** cut, copy and paste (overwrite, stop or rename when a name is taken), rename, trash, delete, and select mode for groups. Trash in the sidebar lists what you trashed, to restore or delete forever, and empties it.
-- **Archives:** extract zip, 7z, RAR (multi-part sets included) and tar (`.tar`, `.gz`, `.xz`, `.bz2`, `.zst`, `.lz`, `.lzma`), comic archives (`.cbz`, `.cb7`, `.cbr`, `.cbt`) and single compressed files such as `log.txt.gz`, asking for the password of an encrypted zip, 7z or RAR, and compress to zip.
-- **One operation at a time:** copying, moving, extracting and deleting run in front of everything, with progress, speed, time left and what happened to each item, and the Deck stays awake until they finish.
-- **USB drives and SD cards** in the sidebar, updated when connected or removed. Select a drive to mount it if needed and browse its files, and press Start on it (or use the tile inside it) to remove it safely.
+- Copy, move, rename, delete and Trash, one file or many
+- Extract zip, 7z, RAR and tar archives, including password-protected ones, and make zips
+- Progress, speed and time left for big copies
+- USB drives and SD cards in the sidebar, with safe removal
 
-## 🎬 A media player
+## 🎬 Media player
 
-Highlight a video or a song, press A, and choose **Play**. The player takes the whole screen and is built for the controller as much as the browser is.
-
-- **Plays the files you actually have:** H.264, HEVC, VP9 and AV1 video; AAC, AC-3, E-AC-3, Opus, FLAC and MP3 audio; styled ASS subtitles, in MKV, MP4, WebM and the rest. It uses libmpv and FFmpeg, bundled, with hardware decoding when the system offers it and the CPU otherwise.
-- **Seeking made for a D-pad:** on the seekbar, Left/Right jumps 10 seconds, and holding it speeds up to 30 seconds, a minute and then 2 minutes per step.
-- **Audio and subtitle tracks** in one picker, with the file's languages and titles, subtitles off, and **subtitle sync** to shift subtitles that are early or late, a tenth of a second at a time.
-- **Volume** that's remembered for the next file and the next launch, with mute, separate from the system volume.
-- **Music too:** audio files play with their cover art, or a headphones icon with the title and clock when there's none.
-- **Controls that get out of the way:** they hide after three seconds; Start brings them back, and A pauses or resumes without them.
-- **Fullscreen** on a desktop, and the screen doesn't sleep while something plays.
-- **Never goes online:** playlists and links inside a file are ignored, and the bundled FFmpeg has no network support at all.
-
-See [player controls](docs/player.md) for every button.
+- Plays almost any video or music file, with hardware decoding
+- Audio and subtitle track picker, with subtitle sync
+- Fast seeking with the D-pad
+- Volume remembered between files
+- Controls hide while you watch
+- The screen doesn't sleep while something plays
 
 <p align="center"><img src="docs/screenshots/player-tracks.png" width="640" alt="Choosing audio and subtitle tracks"></p>
 
-## And more built in
+## Also built in
 
-- **Image viewer** for PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, JPEG XL and SVG, stepping through the folder's images with zoom, pan and rotation, and phone photos the right way up.
-- **Text editor** for config files and notes, with safe saves that never leave a file half-written.
-- **Terminal** that follows the folder you're browsing.
-- **On-screen keyboard** of its own for typing with the controller, alongside a physical keyboard or Steam's.
-- **Thumbnails** for images and videos in the grid, shared with other Linux apps through the standard thumbnail cache, and **icons by file type** for everything else. Hidden files on or off, and the setting remembered.
-- **Your folders in the sidebar:** Home and Downloads to start with. Add any folder from its menu, then press Start on a sidebar folder to move it, give it a name of your own or remove it. Folders that don't fit gather under More.
-- **Folder actions in their own grid rows:** Back, New file, New folder, Terminal and Paste stay above the files and folders.
-- **Zoom from 50% to 200%**, remembered for each display, with native-resolution rendering in Gaming Mode.
-- **Steam Input aware:** it follows Steam's controller ignore lists, so presses don't double up.
-- **One self-contained AppImage** per architecture (x86_64 and aarch64), with nothing else to install.
+- Image viewer with zoom and rotation
+- Text editor
+- Terminal
+- On-screen keyboard
+- Thumbnails for photos and videos
+- Your own folders in the sidebar
+- Zoom from 50% to 200%, remembered per display
+- Works with Steam Input
+- One AppImage, nothing else to install
 
 | Item menu | Image viewer |
 |---|---|
@@ -66,28 +58,24 @@ See [player controls](docs/player.md) for every button.
 
 ## Controls
 
-| Button | Browsing files | Playing a video or song |
+| Button | Files | Player |
 |---|---|---|
-| D-pad / left stick | Move | Move between the controls; Left/Right seek on the seekbar (Up reaches it) |
-| A | Open a folder, or the menu for a file | Press the control; with the controls hidden, pause or resume |
-| B | Back (up a folder, close a popup) | Hide the controls, then back to the files |
-| Start | Item menu | Show or hide the controls |
+| D-pad | Move | Move, or seek on the seekbar |
+| A | Open | Choose, or pause |
+| B | Back | Hide controls, then back |
+| Start | Menu | Show or hide controls |
 
-In the image viewer, editor and terminal, the right stick zooms the image, moves the editor's cursor or scrolls the terminal.
-
-Typing uses Filepad's on-screen keyboard (Start in any typing app), a physical keyboard or Steam's (Steam + X). With a mouse, a click opens a folder and a right-click opens the item menu.
+A mouse and keyboard work too. See the [player guide](docs/player.md) for all its buttons.
 
 ## Install
 
 1. Download `Filepad-x86_64.AppImage` from [Releases](../../releases).
 2. Make it executable: `chmod +x Filepad-x86_64.AppImage`.
-3. On a Steam Deck, add it to Steam with **Add a Non-Steam Game** and launch it from Gaming Mode. On a desktop, just run it.
+3. On a Steam Deck, add it to Steam with **Add a Non-Steam Game** and start it from Gaming Mode. On a desktop, just run it.
 
-**When docked to a TV,** set the shortcut's **Properties → Game Resolution** to **Native** for a sharp picture.
+**Docked to a TV?** Set the shortcut's **Properties → Game Resolution** to **Native** for a sharp picture.
 
-Requires Linux with glibc 2.35 or newer: SteamOS, Bazzite, ChimeraOS, Fedora, Arch, Ubuntu 22.04+ (and Linux Mint 21+), Debian 12+. Settings live in `~/.config/filepad/settings.toml`. Use **Zoom** above Exit to adjust the UI for each display; see [display scaling](docs/scaling.md).
-
-Removable-drive discovery and mounting talk to the system's UDisks2 service over D-Bus directly. Mounting follows your desktop's authorization policy; encrypted drives must be unlocked using the desktop first. See [storage](docs/storage.md) for runtime details.
+Runs on SteamOS, Bazzite, ChimeraOS, Fedora, Arch, Ubuntu 22.04+, Linux Mint 21+ and Debian 12+.
 
 ## Building
 
