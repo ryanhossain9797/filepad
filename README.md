@@ -1,4 +1,16 @@
-# Filepad
+<p align="center">
+  <img src="packaging/filepad.svg" width="112" alt="Filepad icon">
+</p>
+
+<h1 align="center">Filepad</h1>
+
+<p align="center">
+  <a href="https://github.com/ryanhossain9797/filepad/releases/latest"><img src="https://img.shields.io/github/v/release/ryanhossain9797/filepad?label=release&color=e8b34b" alt="Latest release"></a>
+  <a href="https://github.com/ryanhossain9797/filepad/releases"><img src="https://img.shields.io/github/downloads/ryanhossain9797/filepad/total?color=e8b34b" alt="Downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ryanhossain9797/filepad" alt="Licence: GPL-3.0-or-later"></a>
+  <a href="https://github.com/ryanhossain9797/filepad/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/ryanhossain9797/filepad/ci.yml?branch=main&label=CI&logo=github" alt="CI"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Steam%20Deck-1a9fff?logo=steamdeck&logoColor=white" alt="Platform: Linux and Steam Deck">
+</p>
 
 A file browser you drive with a game controller, made for the Steam Deck's Gaming Mode and couch PCs. It also works with a mouse on the desktop.
 
