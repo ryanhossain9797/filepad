@@ -12,59 +12,70 @@
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Steam%20Deck-1a9fff?logo=steamdeck&logoColor=white" alt="Platform: Linux and Steam Deck">
 </p>
 
-A file browser you drive with a game controller, made for the Steam Deck's Gaming Mode and couch PCs. It also works with a mouse on the desktop.
+<p align="center"><b>A file browser <i>and</i> a media player for the Steam Deck,<br>made for a game controller.</b></p>
 
-![The file browser](docs/screenshots/browser.png)
+<p align="center">Find your files and watch your videos in one app, right from Gaming Mode.<br>Works with a mouse on any Linux desktop too.</p>
 
-## Features
+| 📁 File browser | 🎬 Media player |
+|---|---|
+| ![The file browser](docs/screenshots/browser.png) | ![The media player](docs/screenshots/player.png) |
 
-- **Browse with the D-pad.** A opens folders and shows the menu for files. B goes back, and Start opens the menu for the highlighted item.
-- **File actions:** cut, copy and paste (overwrite, stop or rename when a name is taken), rename, trash, delete, and select mode for groups. Trash in the sidebar lists what you trashed, to restore or delete forever, and empties it.
-- **Archives:** extract zip, 7z, RAR (multi-part sets included) and tar (`.tar`, `.gz`, `.xz`, `.bz2`, `.zst`, `.lz`, `.lzma`), comic archives (`.cbz`, `.cb7`, `.cbr`, `.cbt`) and single compressed files such as `log.txt.gz`, asking for the password of an encrypted zip, 7z or RAR, and compress to zip.
-- **One operation at a time:** copying, moving, extracting and deleting run in front of everything, with progress, speed, time left and what happened to each item, and the Deck is kept from sleeping until they finish.
-- **Text editor** for config files and notes, with safe saves that never leave a file half-written.
-- **Image viewer** for PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, JPEG XL and SVG, stepping through the folder's images with zoom, pan and rotation, and phone photos the right way up.
-- **Media player** for video and audio, with seeking, volume, audio and subtitle selection, a fullscreen toggle, and playback sleep inhibition. See [player controls](docs/player.md).
-- **Built-in terminal** that follows the folder you're browsing.
-- **Your folders in the sidebar:** Home and Downloads to start with. Add any folder from its menu, then press Start on a sidebar folder to move it, give it a name of your own or remove it. Folders that don't fit gather under More.
-- **USB drives and SD cards** in the sidebar, updated when connected or removed. Select a drive to mount it if needed and browse its files, and press Start on it (or use the tile inside it) to remove it safely.
-- **Folder actions in their own grid rows:** Back, New file, New folder, Terminal and Paste stay above the files and folders.
-- **Thumbnails** for images and videos in the grid, shared with other Linux apps through the standard thumbnail cache, and **icons by file type** for everything else. Hidden files on or off, and the setting remembered.
-- **Zoom from 50% to 200%**, remembered for each display, with native-resolution fullscreen rendering in Gaming Mode.
-- **Steam Input aware:** it follows Steam's controller ignore lists, so presses don't double up.
-- **One self-contained AppImage** per architecture (x86_64 and aarch64), with nothing else to install.
+## 📁 File browser
+
+- Copy, move, rename, delete and Trash, one file or many
+- Extract zip, 7z, RAR and tar archives, including password-protected ones, and make zips
+- Progress, speed and time left for big copies
+- USB drives and SD cards in the sidebar, with safe removal
+
+## 🎬 Media player
+
+- Plays almost any video or music file, with hardware decoding
+- Audio and subtitle track picker, with subtitle sync
+- Fast seeking with the D-pad
+- Volume remembered between files
+- Controls hide while you watch
+- The screen doesn't sleep while something plays
+
+<p align="center"><img src="docs/screenshots/player-tracks.png" width="640" alt="Choosing audio and subtitle tracks"></p>
+
+## Also built in
+
+- Image viewer with zoom and rotation
+- Text editor
+- Terminal
+- On-screen keyboard
+- Thumbnails for photos and videos
+- Your own folders in the sidebar
+- Zoom from 50% to 200%, remembered per display
+- Works with Steam Input
+- One AppImage, nothing else to install
 
 | Item menu | Image viewer |
 |---|---|
 | ![Item menu](docs/screenshots/menu.png) | ![Image viewer](docs/screenshots/viewer.png) |
 | **Text editor** | **Terminal** |
 | ![Text editor](docs/screenshots/editor.png) | ![Terminal](docs/screenshots/terminal.png) |
-| **Video player** | **Audio & subtitles** |
-| ![Video player](docs/screenshots/player.png) | ![Audio and subtitle tracks](docs/screenshots/player-tracks.png) |
 
 ## Controls
 
-| Button | Action |
-|---|---|
-| D-pad / left stick | Move |
-| A | Open, or activate |
-| B | Back (up a folder, close a popup or app) |
-| Start | Item menu |
-| Right stick | Scroll the terminal, move the editor's cursor |
+| Button | Files | Player |
+|---|---|---|
+| D-pad | Move | Move, or seek on the seekbar |
+| A | Open | Choose, or pause |
+| B | Back | Hide controls, then back |
+| Start | Menu | Show or hide controls |
 
-Typing uses a physical keyboard or Steam's on-screen keyboard (Steam + X). With a mouse, a click opens a folder and a right-click opens the item menu.
+A mouse and keyboard work too. See the [player guide](docs/player.md) for all its buttons.
 
 ## Install
 
 1. Download `Filepad-x86_64.AppImage` from [Releases](../../releases).
 2. Make it executable: `chmod +x Filepad-x86_64.AppImage`.
-3. On a Steam Deck, add it to Steam with **Add a Non-Steam Game** and launch it from Gaming Mode. On a desktop, just run it.
+3. On a Steam Deck, add it to Steam with **Add a Non-Steam Game** and start it from Gaming Mode. On a desktop, just run it.
 
-**When docked to a TV,** set the shortcut's **Properties → Game Resolution** to **Native** for a sharp picture.
+**Docked to a TV?** Set the shortcut's **Properties → Game Resolution** to **Native** for a sharp picture.
 
-Requires Linux with glibc 2.35 or newer: SteamOS, Bazzite, ChimeraOS, Fedora, Arch, Ubuntu 22.04+ (and Linux Mint 21+), Debian 12+. Settings live in `~/.config/filepad/settings.toml`. Use **Zoom** above Exit to adjust the UI for each display; see [display scaling](docs/scaling.md).
-
-Removable-drive discovery and mounting talk to the system's UDisks2 service over D-Bus directly. Mounting follows your desktop's authorization policy; encrypted drives must be unlocked using the desktop first. See [storage](docs/storage.md) for runtime details.
+Runs on SteamOS, Bazzite, ChimeraOS, Fedora, Arch, Ubuntu 22.04+, Linux Mint 21+ and Debian 12+.
 
 ## Building
 
