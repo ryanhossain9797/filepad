@@ -79,3 +79,32 @@ checks container, on the host or by the shipped AppImage.
 Every AppImage must be accompanied by its matching native source archive. The
 assets only come from a clean checkout of the tagged commit, checked against
 the `COMMIT` file the script writes.
+
+## Weekly security check
+
+`.github/workflows/security.yml` runs `scripts/security-check.sh` every Monday
+(and from the Actions tab on demand). It asks three precise questions rather
+than running a general scanner, whose matches against FFmpeg's NVD version
+ranges are mostly noise (about 200 for a current 7.1 point release):
+
+- **FFmpeg:** is there a newer point release of the branch we ship? Point
+  releases carry that branch's security fixes.
+- **Debian:** does Debian 12 have a newer source version of anything in
+  `packaging/mpv/debian-sources.lock`? The build stops on any such update, so
+  this flags it before a PR runs into it.
+- **Rust crates:** does `cargo deny check advisories` fail on `main` with
+  today's advisory database? PRs run it too, but advisories also appear
+  between PRs.
+
+Each finding opens a `security-check` issue, updated while it's still reported
+and closed once a run no longer reports it, so the repository owner is notified.
+The run's summary also lists the newest release of FFmpeg, mpv, libplacebo and
+libdisplay-info beside the shipped versions, for review. A run fails only when
+a check itself can't run.
+
+When an issue opens, the fix is released within a week: update the lock file,
+the FFmpeg version (`scripts/lib.sh`, after checking the tarball's signature)
+or the crate, then follow the release steps above. A vulnerability that
+affects Filepad as shipped and is critical is released as soon as it's fixed.
+A scanner such as Grype can still read a release's SBOM for manual triage
+(`grype sbom:Filepad-sbom-x86_64.cdx.json`).
