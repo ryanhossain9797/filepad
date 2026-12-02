@@ -13,7 +13,7 @@ docker info >/dev/null
 version=$(version)
 dist=$root/target/dist/$version/$arch
 mkdir -p "$dist" "$root/target/appimage/cargo-home" "$root/target/checks"
-rm -f "$dist/Filepad-$arch.AppImage" "$dist/Filepad-media-sources-$arch.tar.xz" "$dist/COMMIT"
+rm -f "$dist/Filepad-$arch.AppImage" "$dist/Filepad-media-sources-$arch.tar.xz" "$dist/Filepad-sbom-$arch.cdx.json" "$dist/COMMIT"
 commit=$(git rev-parse HEAD)
 dirty=$(git status --porcelain)
 "$root/scripts/build-mpv.sh" "$arch"
@@ -41,6 +41,6 @@ if [[ -n $dirty ]]; then
     echo "Linux checks passed ($arch). The tree has uncommitted changes, so no release assets were written."
     exit 0
 fi
-cp -p "target/Filepad-$arch.AppImage" "target/Filepad-media-sources-$arch.tar.xz" "$dist/"
+cp -p "target/Filepad-$arch.AppImage" "target/Filepad-media-sources-$arch.tar.xz" "target/Filepad-sbom-$arch.cdx.json" "$dist/"
 printf '%s\n' "$commit" > "$dist/COMMIT"
 echo "Linux checks passed ($arch). Release assets for $commit: $dist"
