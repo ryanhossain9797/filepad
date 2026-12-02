@@ -2,7 +2,7 @@
 set -euo pipefail
 
 arch=${MPV_ARCH:?run scripts/build-mpv.sh instead}
-export FFMPEG=ffmpeg-7.1.5 PLACEBO=libplacebo-7.349.0 DISPLAY_INFO=libdisplay-info-0.2.0 MPV=mpv-0.41.0
+export FFMPEG=ffmpeg-7.1.6 PLACEBO=libplacebo-7.349.0 DISPLAY_INFO=libdisplay-info-0.2.0 MPV=mpv-0.41.0
 work=/src/target/mpv-work/$arch
 prefix=$work/install
 out=/src/target/mpv/$arch
