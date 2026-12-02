@@ -10,4 +10,5 @@ RUN sed -i 's/Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.so
         libasound2-dev libpulse-dev libpipewire-0.3-dev zlib1g-dev libxkbcommon-x11-0 \
     && python3 -m venv --system-site-packages /opt/meson \
     && /opt/meson/bin/pip install --no-cache-dir meson==1.7.0
+RUN cargo install --locked --root /usr/local cargo-auditable@0.7.7
 ENV PATH="/opt/meson/bin:${PATH}"

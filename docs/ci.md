@@ -67,8 +67,8 @@ checks container, on the host or by the shipped AppImage.
 
 4. The Release workflow checks that the tag matches the version, runs
    `scripts/check-linux.sh` on both architectures from the tagged commit, and
-   publishes a release with `Filepad-<arch>.AppImage` and
-   `Filepad-media-sources-<arch>.tar.xz` for each, the licence note (which tells
+   publishes a release with `Filepad-<arch>.AppImage`,
+   `Filepad-media-sources-<arch>.tar.xz` and `Filepad-sbom-<arch>.cdx.json` for each, the licence note (which tells
    people downloading an AppImage where its sources are) and generated notes.
 5. Add the highlights to the release notes:
 

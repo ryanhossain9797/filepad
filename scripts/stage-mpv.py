@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import hashlib
+import json
 import pathlib
 import shutil
 import subprocess
@@ -72,14 +73,42 @@ for file in lib.iterdir():
         subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(file)], check=True)
 bundle.check(lib)
 
-upstream = {name: os.environ[name] for name in ["MPV", "DISPLAY_INFO", "FFMPEG", "PLACEBO"]}
-version = {name: folder.rsplit("-", 1)[1] for name, folder in upstream.items()}
+checksums = dict(
+    reversed(line.split("  ", 1)) for line in pathlib.Path("/src/packaging/mpv/sources.sha256").read_text().splitlines()
+)
+
+
+def upstream(name, folder, licence, page, purl, cpe=None):
+    version = folder.rsplit("-", 1)[1]
+    archive = next(a for a in checksums if a.startswith(f"{folder}.tar."))
+    return {
+        "name": name,
+        "folder": folder,
+        "version": version,
+        "license": licence,
+        "page": page.format(version=version, folder=folder),
+        "purl": purl.format(version=version),
+        "cpe": cpe and cpe.format(version=version),
+        "archive": archive,
+        "sha256": checksums[archive],
+    }
+
+
+libraries = [
+    upstream("mpv", os.environ["MPV"], "LGPL-2.1-or-later", "https://github.com/mpv-player/mpv/tree/v{version}",
+             "pkg:github/mpv-player/mpv@v{version}", "cpe:2.3:a:mpv:mpv:{version}:*:*:*:*:*:*:*"),
+    upstream("libdisplay-info", os.environ["DISPLAY_INFO"], "MIT",
+             "https://deb.debian.org/debian/pool/main/libd/libdisplay-info/",
+             "pkg:generic/libdisplay-info@{version}"),
+    upstream("FFmpeg", os.environ["FFMPEG"], "LGPL-2.1-or-later", "https://ffmpeg.org/releases/{folder}.tar.xz",
+             "pkg:generic/ffmpeg@{version}",
+             "cpe:2.3:a:ffmpeg:ffmpeg:{version}:*:*:*:*:*:*:*"),
+    upstream("libplacebo", os.environ["PLACEBO"], "LGPL-2.1-or-later", "https://github.com/haasn/libplacebo/tree/v{version}",
+             "pkg:github/haasn/libplacebo@v{version}"),
+]
 notice = [
     "Filepad native runtime\n",
-    f"mpv {version['MPV']} — LGPL-2.1-or-later — https://github.com/mpv-player/mpv/tree/v{version['MPV']}",
-    f"libdisplay-info {version['DISPLAY_INFO']} — MIT — https://deb.debian.org/debian/pool/main/libd/libdisplay-info/",
-    f"FFmpeg {version['FFMPEG']} — LGPL-2.1-or-later — https://ffmpeg.org/releases/{upstream['FFMPEG']}.tar.xz",
-    f"libplacebo {version['PLACEBO']} — LGPL-2.1-or-later — https://github.com/haasn/libplacebo/tree/v{version['PLACEBO']}",
+    *(f"{library['name']} {library['version']} — {library['license']} — {library['page']}" for library in libraries),
     "\nBuild options and source hashes are in the accompanying Filepad-media-sources archive.",
     "FFmpeg: GPL and nonfree disabled; no encoders, muxers, devices, network protocols or programs.",
     "mpv: GPL, Lua and JavaScript disabled; libmpv, OpenGL/EGL, VAAPI, PipeWire, PulseAudio and ALSA enabled.",
@@ -87,9 +116,9 @@ notice = [
     "expat: built from its Debian source below, with Debian's patches, without arc4random so it runs on glibc 2.35.",
     "\nDebian dependencies (exact source versions and license texts below):",
 ]
-for directory in upstream.values():
-    name = directory.rsplit("-", 1)[0]
-    dest = notices / name
+for library in libraries:
+    directory = library["folder"]
+    dest = notices / directory.rsplit("-", 1)[0]
     dest.mkdir()
     for pattern in ["LICENSE*", "COPYING*"]:
         for text in (work / directory).glob(pattern):
@@ -97,11 +126,16 @@ for directory in upstream.values():
                 shutil.copy2(text, dest / text.name)
 shutil.copytree("/usr/share/common-licenses", notices / "common-licenses")
 sources = set()
+debian = []
 for package in sorted(packages):
     meta = subprocess.check_output(
-        ["dpkg-query", "-W", "-f=${Package}\t${Version}\t${source:Package}\t${source:Version}", package], text=True
+        ["dpkg-query", "-W", "-f=${Package}\t${Version}\t${source:Package}\t${source:Version}\t${Architecture}", package],
+        text=True,
     ).split("\t")
-    binary, version, source, source_version = meta
+    binary, version, source, source_version, architecture = meta
+    debian.append(
+        {"package": binary, "version": version, "arch": architecture, "source": source, "source_version": source_version}
+    )
     sources.add(f"{source}={source_version}")
     notice.append(f"{binary} {version}; source {source} {source_version}; https://deb.debian.org/debian/pool/")
     copyright = pathlib.Path("/usr/share/doc") / binary / "copyright"
@@ -116,11 +150,11 @@ if sources != locked:
     )
 for source in sorted(locked):
     subprocess.run(["apt-get", "source", "--download-only", source], cwd=debian_sources, check=True)
-checksums = pathlib.Path("/src/packaging/mpv/debian-sources.sha256").read_text()
-for line in checksums.splitlines():
+for line in pathlib.Path("/src/packaging/mpv/debian-sources.sha256").read_text().splitlines():
     expected, name = line.split("  ", 1)
     archive = debian_sources / name
     if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
         raise RuntimeError(f"Debian source checksum mismatch: {name}")
     shutil.copy2(archive, out / "sources" / name)
 (out / "NOTICE").write_text("\n".join(notice) + "\n")
+(out / "components.json").write_text(json.dumps({"upstream": libraries, "debian": debian}, indent=1) + "\n")
