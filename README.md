@@ -12,25 +12,49 @@
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Steam%20Deck-1a9fff?logo=steamdeck&logoColor=white" alt="Platform: Linux and Steam Deck">
 </p>
 
-A file browser you drive with a game controller, made for the Steam Deck's Gaming Mode and couch PCs. It also works with a mouse on the desktop.
+<p align="center"><b>A file browser <i>and</i> a media player for the Steam Deck,<br>driven entirely by a game controller.</b></p>
 
-![The file browser](docs/screenshots/browser.png)
+<p align="center">Find your files and play your videos and music in the same app, right from Gaming Mode.<br>No Desktop Mode, no second app. It works with a mouse on any Linux desktop too.</p>
 
-## Features
+| 📁 File browser | 🎬 Media player |
+|---|---|
+| ![The file browser](docs/screenshots/browser.png) | ![The media player](docs/screenshots/player.png) |
+
+## 📁 A file browser
 
 - **Browse with the D-pad.** A opens folders and shows the menu for files. B goes back, and Start opens the menu for the highlighted item.
 - **File actions:** cut, copy and paste (overwrite, stop or rename when a name is taken), rename, trash, delete, and select mode for groups. Trash in the sidebar lists what you trashed, to restore or delete forever, and empties it.
 - **Archives:** extract zip, 7z, RAR (multi-part sets included) and tar (`.tar`, `.gz`, `.xz`, `.bz2`, `.zst`, `.lz`, `.lzma`), comic archives (`.cbz`, `.cb7`, `.cbr`, `.cbt`) and single compressed files such as `log.txt.gz`, asking for the password of an encrypted zip, 7z or RAR, and compress to zip.
 - **One operation at a time:** copying, moving, extracting and deleting run in front of everything, with progress, speed, time left and what happened to each item, and the Deck is kept from sleeping until they finish.
-- **Text editor** for config files and notes, with safe saves that never leave a file half-written.
-- **Image viewer** for PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, JPEG XL and SVG, stepping through the folder's images with zoom, pan and rotation, and phone photos the right way up.
-- **Media player** for video and audio, with seeking, volume, audio and subtitle selection, a fullscreen toggle, and playback sleep inhibition. See [player controls](docs/player.md).
-- **Built-in terminal** that follows the folder you're browsing.
-- **Your folders in the sidebar:** Home and Downloads to start with. Add any folder from its menu, then press Start on a sidebar folder to move it, give it a name of your own or remove it. Folders that don't fit gather under More.
 - **USB drives and SD cards** in the sidebar, updated when connected or removed. Select a drive to mount it if needed and browse its files, and press Start on it (or use the tile inside it) to remove it safely.
+- **Your folders in the sidebar:** Home and Downloads to start with. Add any folder from its menu, then press Start on a sidebar folder to move it, give it a name of your own or remove it. Folders that don't fit gather under More.
 - **Folder actions in their own grid rows:** Back, New file, New folder, Terminal and Paste stay above the files and folders.
 - **Thumbnails** for images and videos in the grid, shared with other Linux apps through the standard thumbnail cache, and **icons by file type** for everything else. Hidden files on or off, and the setting remembered.
-- **Zoom from 50% to 200%**, remembered for each display, with native-resolution fullscreen rendering in Gaming Mode.
+
+## 🎬 A media player
+
+Highlight a video or a song, press A, and choose **Play**. The player takes the whole screen and is built for the controller as much as the browser is.
+
+- **Plays the files you actually have:** H.264, HEVC, VP9 and AV1 video; AAC, AC-3, E-AC-3, Opus, FLAC and MP3 audio; styled ASS subtitles, in MKV, MP4, WebM and the rest. It uses libmpv and FFmpeg, bundled, with hardware decoding when the system offers it and the CPU otherwise.
+- **Seeking made for a D-pad:** on the seekbar, Left/Right jumps 10 seconds, and holding it speeds up to 30 seconds, a minute and then 2 minutes per step.
+- **Audio and subtitle tracks** in one picker, with the file's languages and titles, subtitles off, and **subtitle sync** to shift subtitles that are early or late, a tenth of a second at a time.
+- **Volume** that's remembered for the next file and the next launch, with mute, separate from the system volume.
+- **Music too:** audio files play with their cover art, or a headphones icon with the title and clock when there's none.
+- **Controls that get out of the way:** they hide after three seconds; Start brings them back, and A pauses.
+- **Fullscreen** on a desktop, and the screen kept awake while something plays.
+- **Never goes online:** playlists and links inside a file are ignored, and the bundled FFmpeg has no network support at all.
+
+See [player controls](docs/player.md) for every button.
+
+<p align="center"><img src="docs/screenshots/player-tracks.png" width="640" alt="Choosing audio and subtitle tracks"></p>
+
+## And more built in
+
+- **Image viewer** for PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, JPEG XL and SVG, stepping through the folder's images with zoom, pan and rotation, and phone photos the right way up.
+- **Text editor** for config files and notes, with safe saves that never leave a file half-written.
+- **Terminal** that follows the folder you're browsing.
+- **On-screen keyboard** of its own for typing with the controller, alongside a physical keyboard or Steam's.
+- **Zoom from 50% to 200%**, remembered for each display, with native-resolution rendering in Gaming Mode.
 - **Steam Input aware:** it follows Steam's controller ignore lists, so presses don't double up.
 - **One self-contained AppImage** per architecture (x86_64 and aarch64), with nothing else to install.
 
@@ -39,8 +63,6 @@ A file browser you drive with a game controller, made for the Steam Deck's Gamin
 | ![Item menu](docs/screenshots/menu.png) | ![Image viewer](docs/screenshots/viewer.png) |
 | **Text editor** | **Terminal** |
 | ![Text editor](docs/screenshots/editor.png) | ![Terminal](docs/screenshots/terminal.png) |
-| **Video player** | **Audio & subtitles** |
-| ![Video player](docs/screenshots/player.png) | ![Audio and subtitle tracks](docs/screenshots/player-tracks.png) |
 
 ## Controls
 
@@ -50,9 +72,11 @@ A file browser you drive with a game controller, made for the Steam Deck's Gamin
 | A | Open, or activate |
 | B | Back (up a folder, close a popup or app) |
 | Start | Item menu |
-| Right stick | Scroll the terminal, move the editor's cursor |
+| Right stick | Scroll the terminal, move the editor's cursor, zoom images |
 
-Typing uses a physical keyboard or Steam's on-screen keyboard (Steam + X). With a mouse, a click opens a folder and a right-click opens the item menu.
+In the player, Start shows or hides the controls, Up reaches the seekbar, A on the picture pauses, and B hides the controls, then goes back to the files.
+
+Typing uses Filepad's on-screen keyboard (Start in any typing app), a physical keyboard or Steam's (Steam + X). With a mouse, a click opens a folder and a right-click opens the item menu.
 
 ## Install
 
