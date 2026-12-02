@@ -1,0 +1,21 @@
+name: Security check
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - run: scripts/security-check.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SECURITY_ISSUES: "1"
