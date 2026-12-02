@@ -73,6 +73,12 @@ scenario terminal_keyboard "up right right right a $W down left left left left l
 LD_PRELOAD="$work/ubuntu12_64/gameoverlayrenderer.so:libm.so.6" scenario terminal_env \
     "up right right right a $W type:env>child-env enter $W $W" \
     '[[ -f child-env ]] && ! grep -q "^LD_LIBRARY_PATH=" child-env && grep -qx "LD_PRELOAD=libm.so.6" child-env && ! grep -q gameoverlayrenderer child-env'
+for scale in 1280x800:1.000 1920x1080:1.350 3840x2160:2.700; do
+    dimensions=${scale%:*}
+    KIOSK=1 WINIT_X11_SCALE_FACTOR=2.25 WIDTH=${dimensions%x*} HEIGHT=${dimensions#*x} \
+        scenario "kiosk_$dimensions" "$W" \
+        'grep -q "Filepad screenshot pixels per point: ${scale#*:}" "$work/$name.log" && read -r image_width image_height < <(head -n2 "$shot" | tail -n1) && [[ $image_width -eq $WIDTH && $image_height -eq $HEIGHT ]]'
+done
 scenario hidden_files "left left left left left left left up up up a $W" \
     'grep -q "show_hidden = false" .config/filepad/settings.toml'
 scenario zoom "left left left left left left left up up a right a a a a a a a a a a b $W" \
@@ -81,29 +87,7 @@ scenario editor "a $W start $W down a $W type:edited $W up up up up up a $W" \
     '[[ $(cat a/note.txt) == editedhello ]]'
 
 video_shown() {
-    python3 -I -c '
-import sys
-data = open(sys.argv[1], "rb").read()
-fields, at = [], 0
-while len(fields) < 4:
-    while data[at:at + 1].isspace():
-        at += 1
-    end = at
-    while not data[end:end + 1].isspace():
-        end += 1
-    fields.append(data[at:end])
-    at = end
-magic, width, height, _ = fields
-assert magic == b"P6", magic
-pixels = data[at + 1:at + 1 + int(width) * int(height) * 3]
-count = len(pixels) // 3
-vivid = sum(
-    1
-    for i in range(0, count * 3, 3)
-    if max(pixels[i:i + 3]) - min(pixels[i:i + 3]) > 100
-)
-sys.exit(0 if vivid / count > float(sys.argv[2]) else 1)
-' "$shot" "$1"
+    awk -v least="$1" '/^Filepad screenshot vivid:/ && $4 > least { shown = 1 } END { exit !shown }' "$work/$name.log"
 }
 
 bars=$root/tests/data/bars.png

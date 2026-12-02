@@ -60,7 +60,7 @@ checks container, on the host or by the shipped AppImage.
 3. Tag that commit and push the tag:
 
    ```sh
-   version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+   version=$(source scripts/lib.sh && version)
    git tag -a "v$version" -m "Filepad v$version"
    git push origin "v$version"
    ```

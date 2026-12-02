@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname "$0")/lib.sh"
 
 arch=${1:-$(uname -m)}
-case $arch in
-    x86_64|aarch64) target=$arch-unknown-linux-gnu ;;
-    *) echo "usage: $0 [x86_64|aarch64]" >&2; exit 2 ;;
-esac
-root=$(cd "$(dirname "$0")/.." && pwd)
+check_arch "$arch"
+target=$arch-unknown-linux-gnu
 "$root/scripts/build-mpv.sh" "$arch"
 build=$root/target/appimage
 tools=$root/target/tools
-toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$root/rust-toolchain.toml")
-appimagetool_version=1.9.1
-appimagetool=$tools/appimagetool-$appimagetool_version-$arch.AppImage
+toolchain=$(toolchain)
+appimagetool=appimagetool-1.9.1-$arch.AppImage
 mkdir -p "$build/cargo-home" "$tools"
 
 docker run --rm -u "$(id -u):$(id -g)" -v "$root:/src" -w /src \
@@ -42,13 +39,15 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$root:/src" -w /src \
         python3 scripts/check-bundle.py "$appdir/usr/lib/filepad" "$appdir/usr/bin/filepad"
         ldd "$appdir/usr/bin/filepad"'
 
-if [[ ! -x $appimagetool ]]; then
-    curl --retry 3 -fL -o "$appimagetool" \
-        "https://github.com/AppImage/appimagetool/releases/download/$appimagetool_version/appimagetool-$arch.AppImage"
-    chmod +x "$appimagetool"
+if [[ ! -f $tools/$appimagetool ]]; then
+    curl --retry 3 -fL -o "$tools/$appimagetool.part" \
+        "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$arch.AppImage"
+    mv "$tools/$appimagetool.part" "$tools/$appimagetool"
 fi
+(cd "$tools" && grep "  $appimagetool\$" "$root/packaging/appimagetool.sha256" | sha256sum -c --quiet)
+chmod +x "$tools/$appimagetool"
 suffix=${APPIMAGE_SUFFIX:-}
-ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 "$appimagetool" --no-appstream \
+ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 "$tools/$appimagetool" --no-appstream \
     "$build/Filepad-$arch.AppDir" "$root/target/Filepad-$arch$suffix.AppImage"
 tar -C "$root/target/mpv/$arch/sources" -I 'xz -T2 -1' -cf "$root/target/Filepad-media-sources-$arch.tar.xz" .
 du -h "$root/target/Filepad-$arch$suffix.AppImage"

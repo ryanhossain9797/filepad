@@ -1,0 +1,45 @@
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+
+toolchain() {
+    sed -n 's/^channel = "\(.*\)"$/\1/p' "$root/rust-toolchain.toml"
+}
+
+version() {
+    sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml"
+}
+
+check_arch() {
+    case $1 in
+        x86_64|aarch64) ;;
+        *) echo "usage: $0 [x86_64|aarch64]" >&2; exit 2 ;;
+    esac
+}
+
+test_image() {
+    docker build --quiet --build-arg "TEST_UID=$(id -u)" --build-arg "TEST_GID=$(id -g)" \
+        -t filepad-appimage-test -f "$root/packaging/mpv/test.Dockerfile" "$root/packaging/mpv" >/dev/null
+}
+
+start_weston() {
+    local socket=$1 log=$2
+    shift 2
+    weston -B headless -S "$socket" --idle-time=0 "$@" >"$log" 2>&1 &
+    weston_pid=$!
+    for _ in $(seq 100); do
+        [[ -S $XDG_RUNTIME_DIR/$socket ]] && return
+        sleep 0.05
+    done
+    cat "$log" >&2
+    return 1
+}
+
+xwayland_display() {
+    local log=$1 display
+    for _ in $(seq 100); do
+        display=$(sed -nE 's/.*xserver listening on display (:[0-9]+).*/\1/p' "$log" | tail -1)
+        [[ -n $display ]] && { echo "$display"; return; }
+        sleep 0.05
+    done
+    cat "$log" >&2
+    return 1
+}
