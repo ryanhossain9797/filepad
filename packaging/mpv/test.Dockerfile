@@ -1,7 +1,7 @@
 FROM debian:trixie-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        weston libegl1 libegl-mesa0 libgl1-mesa-dri xkb-data python3 patchelf dbus strace \
+        weston xwayland libegl1 libegl-mesa0 libgl1-mesa-dri xkb-data dbus strace \
         xvfb xauth libx11-xcb1 libxcursor1 libxrandr2 libxi6 \
     && rm -rf /var/lib/apt/lists/* \
     && ! ldconfig -p | grep 'libmpv\.so' \

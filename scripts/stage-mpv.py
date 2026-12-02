@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import importlib.util
+import os
 
 sys.dont_write_bytecode = True
 
@@ -71,20 +72,23 @@ for file in lib.iterdir():
         subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(file)], check=True)
 bundle.check(lib)
 
+upstream = {name: os.environ[name] for name in ["MPV", "DISPLAY_INFO", "FFMPEG", "PLACEBO"]}
+version = {name: folder.rsplit("-", 1)[1] for name, folder in upstream.items()}
 notice = [
     "Filepad native runtime\n",
-    "mpv 0.41.0 — LGPL-2.1-or-later — https://github.com/mpv-player/mpv/tree/v0.41.0",
-    "libdisplay-info 0.2.0 — MIT — https://deb.debian.org/debian/pool/main/libd/libdisplay-info/",
-    "FFmpeg 7.1.5 — LGPL-2.1-or-later — https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz",
-    "libplacebo 7.349.0 — LGPL-2.1-or-later — https://github.com/haasn/libplacebo/tree/v7.349.0",
+    f"mpv {version['MPV']} — LGPL-2.1-or-later — https://github.com/mpv-player/mpv/tree/v{version['MPV']}",
+    f"libdisplay-info {version['DISPLAY_INFO']} — MIT — https://deb.debian.org/debian/pool/main/libd/libdisplay-info/",
+    f"FFmpeg {version['FFMPEG']} — LGPL-2.1-or-later — https://ffmpeg.org/releases/{upstream['FFMPEG']}.tar.xz",
+    f"libplacebo {version['PLACEBO']} — LGPL-2.1-or-later — https://github.com/haasn/libplacebo/tree/v{version['PLACEBO']}",
     "\nBuild options and source hashes are in the accompanying Filepad-media-sources archive.",
-    "FFmpeg: GPL and nonfree disabled; no encoders, muxers, devices or programs.",
+    "FFmpeg: GPL and nonfree disabled; no encoders, muxers, devices, network protocols or programs.",
     "mpv: GPL, Lua and JavaScript disabled; libmpv, OpenGL/EGL, VAAPI, PipeWire, PulseAudio and ALSA enabled.",
     "libplacebo: Vulkan, shaderc and glslang disabled.",
     "expat: built from its Debian source below, with Debian's patches, without arc4random so it runs on glibc 2.35.",
     "\nDebian dependencies (exact source versions and license texts below):",
 ]
-for name, directory in [("mpv", "mpv-0.41.0"), ("ffmpeg", "ffmpeg-7.1.5"), ("libplacebo", "libplacebo-7.349.0"), ("libdisplay-info", "libdisplay-info-0.2.0")]:
+for directory in upstream.values():
+    name = directory.rsplit("-", 1)[0]
     dest = notices / name
     dest.mkdir()
     for pattern in ["LICENSE*", "COPYING*"]:

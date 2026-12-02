@@ -2,6 +2,7 @@
 set -euo pipefail
 
 arch=${MPV_ARCH:?run scripts/build-mpv.sh instead}
+export FFMPEG=ffmpeg-7.1.5 PLACEBO=libplacebo-7.349.0 DISPLAY_INFO=libdisplay-info-0.2.0 MPV=mpv-0.41.0
 work=/src/target/mpv-work/$arch
 prefix=$work/install
 out=/src/target/mpv/$arch
@@ -15,18 +16,19 @@ fetch() {
         mv "$sources/$name.part" "$sources/$name"
     fi
 }
-fetch ffmpeg-7.1.5.tar.xz https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz
-fetch libplacebo-7.349.0.tar.gz https://codeload.github.com/haasn/libplacebo/tar.gz/refs/tags/v7.349.0
-fetch libdisplay-info-0.2.0.tar.bz2 https://deb.debian.org/debian/pool/main/libd/libdisplay-info/libdisplay-info_0.2.0.orig.tar.bz2
-fetch mpv-0.41.0.tar.gz https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.41.0
+archives=("$FFMPEG.tar.xz" "$PLACEBO.tar.gz" "$DISPLAY_INFO.tar.bz2" "$MPV.tar.gz")
+fetch "${archives[0]}" "https://ffmpeg.org/releases/$FFMPEG.tar.xz"
+fetch "${archives[1]}" "https://codeload.github.com/haasn/libplacebo/tar.gz/refs/tags/v${PLACEBO#*-}"
+fetch "${archives[2]}" "https://deb.debian.org/debian/pool/main/libd/libdisplay-info/libdisplay-info_${DISPLAY_INFO##*-}.orig.tar.bz2"
+fetch "${archives[3]}" "https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v${MPV#*-}"
 (cd "$sources" && sha256sum -c /src/packaging/mpv/sources.sha256)
-for archive in ffmpeg-7.1.5.tar.xz libplacebo-7.349.0.tar.gz mpv-0.41.0.tar.gz libdisplay-info-0.2.0.tar.bz2; do
+for archive in "${archives[@]}"; do
     tar xf "$sources/$archive" -C "$work"
     cp "$sources/$archive" "$out/sources/"
 done
 export PKG_CONFIG_PATH=$prefix/lib/pkgconfig
 export PKG_CONFIG_LIBDIR=/usr/lib/$(gcc -dumpmachine)/pkgconfig:/usr/share/pkgconfig
-cd "$work/ffmpeg-7.1.5"
+cd "$work/$FFMPEG"
 ./configure --prefix="$prefix" --libdir="$prefix/lib" \
     --enable-shared --disable-static --enable-pic \
     --disable-autodetect --disable-gpl --disable-nonfree \
@@ -35,18 +37,18 @@ cd "$work/ffmpeg-7.1.5"
     --enable-vaapi --enable-libdav1d --enable-zlib
 make -j"$BUILD_JOBS"
 make install
-meson setup "$work/placebo-build" "$work/libplacebo-7.349.0" \
+meson setup "$work/placebo-build" "$work/$PLACEBO" \
     --prefix="$prefix" --libdir=lib --buildtype=release --wrap-mode=nofallback \
     -Ddefault_library=shared -Dauto_features=disabled -Ddemos=false -Dtests=false \
     "-Dcpp_link_args=['-static-libstdc++', '-Wl,--exclude-libs,ALL', '-Wl,--gc-sections']" \
     -Dvulkan=disabled -Dshaderc=disabled -Dglslang=disabled
 ninja -C "$work/placebo-build" -j"$BUILD_JOBS"
 ninja -C "$work/placebo-build" install
-meson setup "$work/display-build" "$work/libdisplay-info-0.2.0" \
+meson setup "$work/display-build" "$work/$DISPLAY_INFO" \
     --prefix="$prefix" --libdir=lib --buildtype=release --wrap-mode=nofallback
 ninja -C "$work/display-build" -j"$BUILD_JOBS"
 ninja -C "$work/display-build" install
-meson setup "$work/mpv-build" "$work/mpv-0.41.0" \
+meson setup "$work/mpv-build" "$work/$MPV" \
     --prefix="$prefix" --libdir=lib --buildtype=release --wrap-mode=nofallback \
     -Dauto_features=disabled -Dgpl=false -Dlibmpv=true -Dcplayer=false -Dbuild-date=false \
     -Dlua=disabled -Djavascript=disabled -Dgl=enabled -Degl=enabled -Dplain-gl=enabled \
@@ -69,7 +71,7 @@ make -j"$BUILD_JOBS"
 make install
 python3 /src/scripts/stage-mpv.py "$prefix" "$out" "$work"
 mkdir -p "$out/sources/build/scripts" "$out/sources/build/packaging/mpv"
-cp /src/scripts/{build-mpv.sh,compile-mpv.sh,stage-mpv.py,check-bundle.py} "$out/sources/build/scripts/"
+cp /src/scripts/{lib.sh,build-mpv.sh,compile-mpv.sh,stage-mpv.py,check-bundle.py} "$out/sources/build/scripts/"
 cp /src/packaging/mpv/{Dockerfile,sources.sha256,debian-sources.lock,debian-sources.sha256} "$out/sources/build/packaging/mpv/"
 cp /src/rust-toolchain.toml "$out/sources/build/"
 cat > "$out/sources/README" <<'REBUILD'

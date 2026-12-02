@@ -2,7 +2,7 @@
 set -euo pipefail
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+source "$(dirname "$0")/lib.sh"
 arch=$(uname -m)
 if [[ $# -ne 0 || $(uname -s) != Linux || ! $arch =~ ^(x86_64|aarch64)$ ]]; then
     echo "usage: $0 on an x86_64 or aarch64 Linux machine" >&2
@@ -10,14 +10,14 @@ if [[ $# -ne 0 || $(uname -s) != Linux || ! $arch =~ ^(x86_64|aarch64)$ ]]; then
 fi
 cd "$root"
 docker info >/dev/null
-version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+version=$(version)
 dist=$root/target/dist/$version/$arch
 mkdir -p "$dist" "$root/target/appimage/cargo-home" "$root/target/checks"
 rm -f "$dist/Filepad-$arch.AppImage" "$dist/Filepad-media-sources-$arch.tar.xz" "$dist/COMMIT"
 commit=$(git rev-parse HEAD)
 dirty=$(git status --porcelain)
 "$root/scripts/build-mpv.sh" "$arch"
-toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$root/rust-toolchain.toml")
+toolchain=$(toolchain)
 image=filepad-checks:$toolchain
 docker build --tag "$image" --build-arg "TOOLCHAIN=$toolchain" \
     --build-arg "TEST_UID=$(id -u)" --build-arg "TEST_GID=$(id -g)" \

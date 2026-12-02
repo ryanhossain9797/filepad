@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -61,7 +61,8 @@ impl Screenshot {
         let _ = io::stderr().write_all(line.as_bytes());
         let (path, captured, close_ctx) = (self.path.clone(), self.captured.clone(), ctx.clone());
         ctx.request_screenshot(move |image| {
-            if let Err(err) = write_ppm(&path, &image) {
+            eprintln!("Filepad screenshot vivid: {:.3}", vivid(&image));
+            if let Err(err) = save(&path, &image) {
                 eprintln!("screenshot failed: {err}");
             }
             captured.store(true, Ordering::Relaxed);
@@ -71,12 +72,36 @@ impl Screenshot {
     }
 }
 
-fn write_ppm(path: &PathBuf, image: &egui::ColorImage) -> io::Result<()> {
+fn vivid(image: &egui::ColorImage) -> f64 {
+    let colourful = image
+        .pixels
+        .iter()
+        .filter(|pixel| {
+            let [r, g, b, _] = pixel.to_array();
+            r.max(g).max(b) - r.min(g).min(b) > 100
+        })
+        .count();
+    colourful as f64 / image.pixels.len().max(1) as f64
+}
+
+fn save(path: &Path, image: &egui::ColorImage) -> io::Result<()> {
     let [w, h] = image.size;
+    let rgb: Vec<u8> = image
+        .pixels
+        .iter()
+        .flat_map(|pixel| [pixel.r(), pixel.g(), pixel.b()])
+        .collect();
+    if path.extension().is_some_and(|ext| ext == "png") {
+        return image::RgbImage::from_raw(w as u32, h as u32, rgb)
+            .ok_or_else(|| io::Error::other("the screenshot has the wrong size"))?
+            .save(path)
+            .map_err(io::Error::other);
+    }
     let mut out = io::BufWriter::new(fs::File::create(path)?);
     write!(out, "P6\n{w} {h}\n255\n")?;
-    for pixel in &image.pixels {
-        out.write_all(&[pixel.r(), pixel.g(), pixel.b()])?;
-    }
+    out.write_all(&rgb)?;
     out.flush()
 }
+
+#[cfg(test)]
+mod tests;
