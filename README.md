@@ -25,7 +25,7 @@
 - **Browse with the D-pad.** A opens folders and shows the menu for files. B goes back, and Start opens the menu for the highlighted item.
 - **File actions:** cut, copy and paste (overwrite, stop or rename when a name is taken), rename, trash, delete, and select mode for groups. Trash in the sidebar lists what you trashed, to restore or delete forever, and empties it.
 - **Archives:** extract zip, 7z, RAR (multi-part sets included) and tar (`.tar`, `.gz`, `.xz`, `.bz2`, `.zst`, `.lz`, `.lzma`), comic archives (`.cbz`, `.cb7`, `.cbr`, `.cbt`) and single compressed files such as `log.txt.gz`, asking for the password of an encrypted zip, 7z or RAR, and compress to zip.
-- **One operation at a time:** copying, moving, extracting and deleting run in front of everything, with progress, speed, time left and what happened to each item, and the system is asked not to sleep until they finish.
+- **One operation at a time:** copying, moving, extracting and deleting run in front of everything, with progress, speed, time left and what happened to each item, and the Deck stays awake until they finish.
 - **USB drives and SD cards** in the sidebar, updated when connected or removed. Select a drive to mount it if needed and browse its files, and press Start on it (or use the tile inside it) to remove it safely.
 
 ## 🎬 A media player
@@ -38,7 +38,7 @@ Highlight a video or a song, press A, and choose **Play**. The player takes the 
 - **Volume** that's remembered for the next file and the next launch, with mute, separate from the system volume.
 - **Music too:** audio files play with their cover art, or a headphones icon with the title and clock when there's none.
 - **Controls that get out of the way:** they hide after three seconds; Start brings them back, and A pauses or resumes without them.
-- **Fullscreen** on a desktop, and the system is asked to keep the screen on while something plays.
+- **Fullscreen** on a desktop, and the screen doesn't sleep while something plays.
 - **Never goes online:** playlists and links inside a file are ignored, and the bundled FFmpeg has no network support at all.
 
 See [player controls](docs/player.md) for every button.
