@@ -3,25 +3,40 @@ set -euo pipefail
 
 arch=${MPV_ARCH:?run scripts/build-mpv.sh instead}
 source /src/scripts/lib.sh
-export FFMPEG PLACEBO DISPLAY_INFO MPV
+export FFMPEG PLACEBO DISPLAY_INFO MPV PLACEBO_COMMIT MPV_COMMIT
 work=/src/target/mpv-work/$arch
 prefix=$work/install
 out=/src/target/mpv/$arch
 sources=/src/target/mpv-downloads
 rm -rf "$work" "$out"
 mkdir -p "$work" "$out/sources" "$prefix"
+cached() {
+    awk -v name="$1" '$2 == name' /src/packaging/mpv/sources.sha256 | (cd "$sources" && sha256sum --check --status) 2>/dev/null
+}
 fetch() {
     local name=$1 url=$2
-    if [[ ! -f $sources/$name ]]; then
+    if ! cached "$name"; then
         curl --retry 3 -fL "$url" -o "$sources/$name.part"
         mv "$sources/$name.part" "$sources/$name"
     fi
 }
+fetch_git() {
+    local name=$1 url=$2 commit=$3 repo
+    if ! cached "$name.tar.gz"; then
+        repo=$(mktemp -d)
+        git -C "$repo" init --quiet
+        git -C "$repo" fetch --quiet --depth 1 "$url" "$commit"
+        [[ $(git -C "$repo" rev-parse FETCH_HEAD) == "$commit" ]]
+        git -C "$repo" archive --format=tar --prefix="$name/" "$commit" | gzip -n -9 >"$sources/$name.tar.gz.part"
+        rm -rf "$repo"
+        mv "$sources/$name.tar.gz.part" "$sources/$name.tar.gz"
+    fi
+}
 archives=("$FFMPEG.tar.xz" "$PLACEBO.tar.gz" "$DISPLAY_INFO.tar.bz2" "$MPV.tar.gz")
 fetch "${archives[0]}" "https://ffmpeg.org/releases/$FFMPEG.tar.xz"
-fetch "${archives[1]}" "https://codeload.github.com/haasn/libplacebo/tar.gz/refs/tags/v${PLACEBO#*-}"
+fetch_git "$PLACEBO" https://github.com/haasn/libplacebo.git "$PLACEBO_COMMIT"
 fetch "${archives[2]}" "https://deb.debian.org/debian/pool/main/libd/libdisplay-info/libdisplay-info_${DISPLAY_INFO##*-}.orig.tar.bz2"
-fetch "${archives[3]}" "https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v${MPV#*-}"
+fetch_git "$MPV" https://github.com/mpv-player/mpv.git "$MPV_COMMIT"
 (cd "$sources" && sha256sum -c /src/packaging/mpv/sources.sha256)
 for archive in "${archives[@]}"; do
     tar xf "$sources/$archive" -C "$work"
