@@ -216,7 +216,7 @@ fn a_folder_name_never_types_commands_into_the_shell() {
     fs::create_dir(&odd).unwrap();
     let mut terminal = started_in(tmp.path());
     assert_eq!(terminal.cd(&odd), Err(Stayed::OddName));
-    type_keys(&mut terminal, "\x03\rtouch done\r");
+    type_keys(&mut terminal, "touch done\r");
     eventually("the shell to run the next command", || {
         tmp.path().join("done").exists()
     });
