@@ -1,5 +1,6 @@
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 FFMPEG=ffmpeg-7.1.6 PLACEBO=libplacebo-7.349.0 DISPLAY_INFO=libdisplay-info-0.2.0 MPV=mpv-0.41.0
+PLACEBO_COMMIT=1fd3c7bde7b943fe8985c893310b5269a09b46c5 MPV_COMMIT=41f6a645068483470267271e1d09966ca3b9f413
 
 toolchain() {
     sed -n 's/^channel = "\(.*\)"$/\1/p' "$root/rust-toolchain.toml"
