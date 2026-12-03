@@ -35,7 +35,7 @@ fetch_git() {
 archives=("$FFMPEG.tar.xz" "$PLACEBO.tar.gz" "$DISPLAY_INFO.tar.bz2" "$MPV.tar.gz")
 fetch "${archives[0]}" "https://ffmpeg.org/releases/$FFMPEG.tar.xz"
 fetch_git "$PLACEBO" https://github.com/haasn/libplacebo.git "$PLACEBO_COMMIT"
-fetch "${archives[2]}" "https://deb.debian.org/debian/pool/main/libd/libdisplay-info/libdisplay-info_${DISPLAY_INFO##*-}.orig.tar.bz2"
+fetch "${archives[2]}" "https://snapshot.debian.org/archive/debian/$DEBIAN_SNAPSHOT/pool/main/libd/libdisplay-info/libdisplay-info_${DISPLAY_INFO##*-}.orig.tar.bz2"
 fetch_git "$MPV" https://github.com/mpv-player/mpv.git "$MPV_COMMIT"
 (cd "$sources" && sha256sum -c /src/packaging/mpv/sources.sha256)
 for archive in "${archives[@]}"; do
