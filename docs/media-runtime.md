@@ -12,7 +12,7 @@ The source archives in `packaging/mpv/sources.sha256` are downloaded and verifie
 
 | Component | Version | Configuration |
 |---|---|---|
-| mpv | 0.41.0 | LGPL; library only; no GPL, Lua or JavaScript; OpenGL/EGL, VAAPI/DRM, PipeWire, PulseAudio, ALSA |
+| mpv | 0.41.0 | LGPL; library only; no GPL, Lua or JavaScript; OpenGL/EGL, VAAPI/DRM, PulseAudio, ALSA |
 | FFmpeg | 7.1.6 | LGPL; no GPL or nonfree; decoding, demuxing, filters and VAAPI; no encoders, muxers, devices, network protocols or executables |
 | libplacebo | 7.349.0 | Shared library; no Vulkan, shaderc or glslang |
 | libdisplay-info | 0.2.0 | MIT; supports mpv's DRM build |
@@ -28,6 +28,8 @@ Debian 12 supplies libass, freetype, harfbuzz, fribidi, fontconfig, dav1d, libva
 - Component list: `usr/share/doc/filepad/sbom.cdx.json`, also attached to every release as `Filepad-sbom-<arch>.cdx.json`. It's a CycloneDX 1.6 SBOM written by `scripts/sbom.py` from `cargo metadata` (the same crates as the notices, with `Cargo.lock`'s checksums), the toolchain's Rust standard library, and `components.json`, which `stage-mpv.py` writes beside `NOTICE`: each upstream library with its licence, source archive hash, package URL and, for FFmpeg and mpv, its CPE, and each Debian binary package with its source package. The Debian packages hang off a `debian 12` operating-system component, which Trivy needs to match them against Debian's advisories. The executable is built with `cargo auditable` (installed in the build image), which embeds its resolved crate list in a `.dep-v0` section; the build fails if that section is missing. `strip = true` keeps it.
 
 `check-bundle.py` runs `ldd` on every library and the executable. Unresolved dependencies, absolute build RUNPATHs and dependencies outside the bundle fail the build. The allowed host set is glibc and its loader, plus the GL/EGL/GBM/DRM graphics stack. VAAPI drivers remain on the host; libva itself is bundled. An incompatible or missing hardware decoder falls back to software through `hwdec=auto-safe`.
+
+**Audio** goes through PulseAudio, with ALSA as the fallback. mpv is built without its PipeWire output: Debian 12's libpipewire looks for its modules in Debian's folder, so on Arch and Fedora it fails and mpv moves on to PulseAudio (SteamOS is built on Arch and keeps them in the same place), and on Ubuntu 24.04 the host's newer modules don't load into it. It only connected on Debian 12. Desktops that use PipeWire normally run its PulseAudio server too (`pipewire-pulse`, as SteamOS does), and the bundled libpulse played through it on every distro tried: Debian 12, Ubuntu 22.04 (real PulseAudio) and 24.04, Fedora and Arch (checked 2026-12-03 with a probe linked to the bundled libmpv). The bundled ALSA reads plugins from Debian's folder too, so through a sound server it only works on Debian-family hosts; it remains for systems without one.
 
 libplacebo links its C++ runtime statically with hidden symbols. Shipping Debian 12’s shared `libstdc++` prevented newer Mesa drivers from loading (`GLIBCXX_3.4.31` was missing); the audit rejects such a bundle. The host graphics driver can load its own C++ runtime. GCC’s matching source and runtime licence notices are included. It links with `--gc-sections`, so unused C++ runtime code is left out; otherwise `std::random_device` came along and needed glibc 2.36's `arc4random`.
 

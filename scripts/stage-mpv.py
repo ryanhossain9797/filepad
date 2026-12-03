@@ -112,7 +112,7 @@ notice = [
     *(f"{library['name']} {library['version']} — {library['license']} — {library['page']}" for library in libraries),
     "\nBuild options and source hashes are in the accompanying Filepad-media-sources archive.",
     "FFmpeg: GPL and nonfree disabled; no encoders, muxers, devices, network protocols or programs.",
-    "mpv: GPL, Lua and JavaScript disabled; libmpv, OpenGL/EGL, VAAPI, PipeWire, PulseAudio and ALSA enabled.",
+    "mpv: GPL, Lua and JavaScript disabled; libmpv, OpenGL/EGL, VAAPI, PulseAudio and ALSA enabled.",
     "libplacebo: Vulkan, shaderc and glslang disabled.",
     "expat: built from its Debian source below, with Debian's patches, without arc4random so it runs on glibc 2.35.",
     "\nDebian dependencies (exact source versions and license texts below):",

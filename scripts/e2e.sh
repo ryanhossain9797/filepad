@@ -11,7 +11,6 @@ trap 'rm -rf "$work"' EXIT
 printf 'pcm.!default { type null }\n' >"$work/asound.conf"
 export ALSA_CONFIG_PATH=$work/asound.conf
 export PULSE_SERVER=unix:$work/no-pulse
-export PIPEWIRE_REMOTE=$work/no-pipewire
 wait_steps=$(printf 'wait %.0s' $(seq 25))
 failed=0
 traced=$work/traced
