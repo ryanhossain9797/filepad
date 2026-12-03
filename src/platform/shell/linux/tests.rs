@@ -1,6 +1,6 @@
 use std::fs;
 
-use super::{environment, quoted, runnable};
+use super::{cd_keys, environment, quoted, runnable};
 
 #[test]
 fn quotes_paths_for_the_shell() {
@@ -8,6 +8,23 @@ fn quotes_paths_for_the_shell() {
     assert_eq!(quoted(b"it's here"), b"'it'\\''s here'");
     assert_eq!(quoted(b"$HOME `x` \\"), b"'$HOME `x` \\'");
     assert_eq!(quoted(&[b'a', 0xff]), [b'\'', b'a', 0xff, b'\'']);
+}
+
+#[test]
+fn names_with_control_characters_are_never_typed() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = |bytes: &[u8]| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+    assert_eq!(cd_keys(&path(b"/a b")).unwrap(), b"\x05\x15 cd -- '/a b'\r");
+    for bad in [
+        &b"/x\x03y"[..],
+        b"/x\ry",
+        b"/x\ny",
+        b"/x\x1by",
+        b"/x\x7fy",
+        b"/x\ty",
+    ] {
+        assert_eq!(cd_keys(&path(bad)), None);
+    }
 }
 
 #[test]

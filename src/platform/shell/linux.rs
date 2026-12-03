@@ -27,11 +27,15 @@ pub fn at_prompt(pid: u32) -> bool {
     fields.len() > 5 && fields[2] == fields[5]
 }
 
-pub fn cd_keys(dir: &Path) -> Vec<u8> {
+pub fn cd_keys(dir: &Path) -> Option<Vec<u8>> {
+    let bytes = dir.as_os_str().as_bytes();
+    if bytes.iter().any(|&byte| byte < b' ' || byte == 0x7f) {
+        return None;
+    }
     let mut keys = b"\x05\x15 cd -- ".to_vec();
-    keys.extend(quoted(dir.as_os_str().as_bytes()));
+    keys.extend(quoted(bytes));
     keys.push(b'\r');
-    keys
+    Some(keys)
 }
 
 fn environment(changes: &[EnvChange]) -> Vec<(String, String)> {

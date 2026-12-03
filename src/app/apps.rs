@@ -7,7 +7,7 @@ use super::{Filepad, Overlay, Screen, Session, display_name};
 use crate::embedded::editor::Editor;
 use crate::embedded::mover::Mover;
 use crate::embedded::mover::Phase;
-use crate::embedded::terminal::Terminal;
+use crate::embedded::terminal::{Stayed, Terminal};
 use crate::embedded::{self, Control, EmbeddedApp, KeyboardPanel, NameApp, Purpose, Strip};
 use crate::files::operation::Operation;
 use crate::files::ops;
@@ -21,10 +21,14 @@ impl Filepad {
             self.show_error(why);
             return;
         }
-        if !self.terminal.cd(&self.cwd) {
+        if let Err(stayed) = self.terminal.cd(&self.cwd) {
             let dir = self.terminal.cwd().unwrap_or_default();
+            let reason = match stayed {
+                Stayed::Busy => "A program is running in the terminal",
+                Stayed::OddName => "This folder's name has control characters",
+            };
             self.show_info(format!(
-                "A program is running in the terminal, so it stayed in {}",
+                "{reason}, so the terminal stayed in {}",
                 dir.display()
             ));
         }
