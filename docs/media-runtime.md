@@ -17,7 +17,7 @@ The source archives in `packaging/mpv/sources.sha256` are downloaded and verifie
 | libplacebo | 7.349.0 | Shared library; no Vulkan, shaderc or glslang |
 | libdisplay-info | 0.2.0 | MIT; supports mpv's DRM build |
 
-Debian 12 supplies libass, freetype, harfbuzz, fribidi, fontconfig, dav1d, libva, audio libraries and their dependencies. `debian-sources.lock` pins their source versions and `debian-sources.sha256` verifies their archives; a Debian update requires a deliberate review of those pins. The resulting `NOTICE` records exact binary and source versions. The release source archive also contains SHA-256 hashes of every downloaded file, the upstream archives and build scripts. No distribution libmpv or FFmpeg is packaged.
+Debian 12 supplies libass, freetype, harfbuzz, fribidi, fontconfig, dav1d, libva, audio libraries and their dependencies. `debian-sources.lock` pins their source versions and `debian-sources.sha256` verifies their archives; a Debian update requires a deliberate review of those pins. The build image is pinned too, so an old release can be rebuilt as it was: `scripts/lib.sh` sets `BUILD_IMAGE` (the `rust:<toolchain>-bookworm` image by digest, updated with the toolchain) and `DEBIAN_SNAPSHOT`, a snapshot.debian.org timestamp that apt installs and downloads every Debian package and source from. To take a Debian update, set `DEBIAN_SNAPSHOT` to a time after it, rebuild, and update the lock and checksums to what the build reports. The resulting `NOTICE` records exact binary and source versions. The release source archive also contains SHA-256 hashes of every downloaded file, the upstream archives and build scripts. No distribution libmpv or FFmpeg is packaged.
 
 ## Layout and dependency checks
 

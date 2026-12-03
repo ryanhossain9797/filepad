@@ -1,8 +1,19 @@
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 FFMPEG=ffmpeg-7.1.6 PLACEBO=libplacebo-7.349.0 DISPLAY_INFO=libdisplay-info-0.2.0 MPV=mpv-0.41.0
+BUILD_IMAGE=rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+TEST_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+DEBIAN_SNAPSHOT=20261203T000000Z
 
 toolchain() {
     sed -n 's/^channel = "\(.*\)"$/\1/p' "$root/rust-toolchain.toml"
+}
+
+build_image() {
+    if [[ $BUILD_IMAGE != "rust:$(toolchain)-bookworm@sha256:"* ]]; then
+        echo "BUILD_IMAGE in scripts/lib.sh isn't rust:$(toolchain)-bookworm; pin its digest" >&2
+        return 1
+    fi
+    echo "$BUILD_IMAGE"
 }
 
 version() {
@@ -17,7 +28,7 @@ check_arch() {
 }
 
 test_image() {
-    docker build --quiet --build-arg "TEST_UID=$(id -u)" --build-arg "TEST_GID=$(id -g)" \
+    docker build --quiet --build-arg "BASE=$TEST_IMAGE" --build-arg "TEST_UID=$(id -u)" --build-arg "TEST_GID=$(id -g)" \
         -t filepad-appimage-test -f "$root/packaging/mpv/test.Dockerfile" "$root/packaging/mpv" >/dev/null
 }
 
