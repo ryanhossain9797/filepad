@@ -103,9 +103,10 @@ The run's summary also lists the newest release of FFmpeg, mpv, libplacebo and
 libdisplay-info beside the shipped versions, for review. A run fails only when
 a check itself can't run.
 
-When an issue opens, the fix is released within a week: move
-`DEBIAN_SNAPSHOT` and update the lock file, the FFmpeg version (`scripts/lib.sh`, after checking the tarball's signature)
-or the crate, then follow the release steps above. A vulnerability that
+When an issue opens, the fix is released within a week: for Debian, move
+`DEBIAN_SNAPSHOT` and update the lock file; for FFmpeg, update its version in
+`scripts/lib.sh` after checking the tarball's signature; for a crate, update
+it. Then follow the release steps above. A vulnerability that
 affects Filepad as shipped and is critical is released as soon as it's fixed.
 A scanner such as Grype can still read a release's SBOM for manual triage
 (`grype sbom:Filepad-sbom-x86_64.cdx.json`).

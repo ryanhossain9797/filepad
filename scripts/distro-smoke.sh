@@ -8,7 +8,8 @@ fi
 appimage=$(realpath "$1")
 image=$2
 docker pull --quiet "$image" >/dev/null
-docker run --rm -v "$root:/src:ro" -v "$appimage:/Filepad.AppImage:ro" "$image" bash -c 'set -euo pipefail
+docker run --rm -v "$root:/src:ro" -v "$appimage:/mnt/Filepad.AppImage:ro" "$image" bash -c 'set -euo pipefail
+    install -m 755 /mnt/Filepad.AppImage /Filepad.AppImage
     if command -v apt-get >/dev/null; then
         apt-get update -qq
         DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
