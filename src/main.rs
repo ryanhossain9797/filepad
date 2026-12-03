@@ -7,6 +7,9 @@ mod platform;
 mod settings;
 mod ui;
 
+#[cfg(test)]
+mod tests;
+
 fn main() -> eframe::Result {
     let fit_to_output = platform::prepare();
 
