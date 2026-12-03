@@ -34,9 +34,19 @@ test_image() {
 }
 
 start_weston() {
-    local socket=$1 log=$2
+    local socket=$1 log=$2 backend=headless args=()
     shift 2
-    weston -B headless -S "$socket" --idle-time=0 "$@" >"$log" 2>&1 &
+    if [[ $(weston --version | grep -oE '[0-9]+' | head -n1) -lt 10 ]]; then
+        backend=headless-backend.so
+        for arg; do
+            case $arg in
+                --renderer=*) args+=("--use-${arg#--renderer=}") ;;
+                *) args+=("$arg") ;;
+            esac
+        done
+        set -- "${args[@]}"
+    fi
+    weston -B "$backend" -S "$socket" --idle-time=0 "$@" >"$log" 2>&1 &
     weston_pid=$!
     for _ in $(seq 100); do
         [[ -S $XDG_RUNTIME_DIR/$socket ]] && return

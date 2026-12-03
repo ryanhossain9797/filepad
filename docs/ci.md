@@ -109,3 +109,14 @@ or the crate, then follow the release steps above. A vulnerability that
 affects Filepad as shipped and is critical is released as soon as it's fixed.
 A scanner such as Grype can still read a release's SBOM for manual triage
 (`grype sbom:Filepad-sbom-x86_64.cdx.json`).
+
+## Weekly start on other distros
+
+`.github/workflows/distros.yml` runs every Monday (and on demand). It downloads
+the latest release's AppImage and starts it with `scripts/distro-smoke.sh` on
+Ubuntu 22.04 and 24.04, Debian 13, the latest Fedora and, on x86_64, the latest
+Arch, each with its own Weston, Xvfb, Mesa and a font, as a desktop would have.
+It must keep running for eight seconds on Wayland and on X11 without a panic.
+The bundled Debian 12 libraries load before the host's own, so this is what
+notices a newer distro (a newer Mesa, say) that they no longer work with. Run
+it locally with `scripts/distro-smoke.sh <AppImage> <image>`.
