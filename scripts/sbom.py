@@ -54,7 +54,10 @@ def native(library):
             {
                 "type": "source-distribution",
                 "url": library["page"],
-                "comment": f"{library['archive']}, in Filepad-media-sources",
+                "comment": (
+                    f"{library['archive']}, in Filepad-media-sources"
+                    + (f", made with git archive and gzip -n from commit {library['commit']}" if library.get("commit") else "")
+                ),
                 "hashes": [{"alg": "SHA-256", "content": library["sha256"]}],
             }
         ],

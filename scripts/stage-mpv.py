@@ -78,7 +78,7 @@ checksums = dict(
 )
 
 
-def upstream(name, folder, licence, page, purl, cpe=None):
+def upstream(name, folder, licence, page, purl, cpe=None, commit=None):
     version = folder.rsplit("-", 1)[1]
     archive = next(a for a in checksums if a.startswith(f"{folder}.tar."))
     return {
@@ -86,7 +86,8 @@ def upstream(name, folder, licence, page, purl, cpe=None):
         "folder": folder,
         "version": version,
         "license": licence,
-        "page": page.format(version=version, folder=folder),
+        "page": page.format(version=version, folder=folder, commit=commit),
+        "commit": commit,
         "purl": purl.format(version=version),
         "cpe": cpe and cpe.format(version=version),
         "archive": archive,
@@ -95,16 +96,16 @@ def upstream(name, folder, licence, page, purl, cpe=None):
 
 
 libraries = [
-    upstream("mpv", os.environ["MPV"], "LGPL-2.1-or-later", "https://github.com/mpv-player/mpv/tree/v{version}",
-             "pkg:github/mpv-player/mpv@v{version}", "cpe:2.3:a:mpv:mpv:{version}:*:*:*:*:*:*:*"),
+    upstream("mpv", os.environ["MPV"], "LGPL-2.1-or-later", "https://github.com/mpv-player/mpv/tree/{commit}",
+             "pkg:github/mpv-player/mpv@v{version}", "cpe:2.3:a:mpv:mpv:{version}:*:*:*:*:*:*:*", os.environ["MPV_COMMIT"]),
     upstream("libdisplay-info", os.environ["DISPLAY_INFO"], "MIT",
-             "https://deb.debian.org/debian/pool/main/libd/libdisplay-info/",
+             f"https://snapshot.debian.org/archive/debian/{os.environ['DEBIAN_SNAPSHOT']}/pool/main/libd/libdisplay-info/",
              "pkg:generic/libdisplay-info@{version}"),
     upstream("FFmpeg", os.environ["FFMPEG"], "LGPL-2.1-or-later", "https://ffmpeg.org/releases/{folder}.tar.xz",
              "pkg:generic/ffmpeg@{version}",
              "cpe:2.3:a:ffmpeg:ffmpeg:{version}:*:*:*:*:*:*:*"),
-    upstream("libplacebo", os.environ["PLACEBO"], "LGPL-2.1-or-later", "https://github.com/haasn/libplacebo/tree/v{version}",
-             "pkg:github/haasn/libplacebo@v{version}"),
+    upstream("libplacebo", os.environ["PLACEBO"], "LGPL-2.1-or-later", "https://github.com/haasn/libplacebo/tree/{commit}",
+             "pkg:github/haasn/libplacebo@v{version}", commit=os.environ["PLACEBO_COMMIT"]),
 ]
 notice = [
     "Filepad native runtime\n",

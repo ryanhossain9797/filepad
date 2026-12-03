@@ -1,7 +1,17 @@
-ARG TOOLCHAIN
-FROM rust:${TOOLCHAIN}-bookworm
+ARG BASE
+FROM ${BASE}
+ARG SNAPSHOT
 COPY debian-sources.lock /etc/filepad/debian-sources.lock
-RUN sed -i 's/Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
+RUN printf '%s\n' \
+        'Types: deb deb-src' "URIs: https://snapshot.debian.org/archive/debian/$SNAPSHOT" \
+        'Suites: bookworm bookworm-updates' 'Components: main' \
+        'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' '' \
+        'Types: deb deb-src' "URIs: https://snapshot.debian.org/archive/debian-security/$SNAPSHOT" \
+        'Suites: bookworm-security' 'Components: main' \
+        'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+        >/etc/apt/sources.list.d/debian.sources \
+    && echo 'Acquire::Check-Valid-Until "false";' >/etc/apt/apt.conf.d/50snapshot \
+    && echo 'Acquire::Retries "5";' >>/etc/apt/apt.conf.d/50snapshot \
     && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \

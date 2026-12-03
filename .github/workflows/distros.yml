@@ -1,0 +1,31 @@
+name: Distros
+
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        distro: ["ubuntu:22.04", "ubuntu:24.04", "debian:trixie", "fedora:latest", "archlinux:latest"]
+        exclude:
+          - arch: aarch64
+            distro: "archlinux:latest"
+    name: ${{ matrix.distro }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - run: gh release download --pattern "Filepad-${{ matrix.arch }}.AppImage" --dir "$RUNNER_TEMP"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: |
+          chmod +x "$RUNNER_TEMP/Filepad-${{ matrix.arch }}.AppImage"
+          scripts/distro-smoke.sh "$RUNNER_TEMP/Filepad-${{ matrix.arch }}.AppImage" "${{ matrix.distro }}"

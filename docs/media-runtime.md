@@ -8,7 +8,7 @@ Unlike the earlier handwritten runtime loader, the executable now links libmpv. 
 
 Run `scripts/build-appimage.sh x86_64` or `scripts/build-appimage.sh aarch64` on a machine of that architecture. Both use the pinned Rust toolchain's Debian 12 container. The media build is cached in `target/mpv/<arch>` using the hash of the scripts, build definitions, source checksums and Rust toolchain. The old Rust-only cross-build cannot supply architecture-matched native dependencies; use the ARM runner for aarch64.
 
-The source archives in `packaging/mpv/sources.sha256` are downloaded and verified before compilation:
+The source archives in `packaging/mpv/sources.sha256` are downloaded and verified before compilation. FFmpeg comes as its published tarball, and libdisplay-info as Debian's original tarball from the same snapshot as the Debian packages. mpv and libplacebo are fetched from git at the commit their release tag points to (`MPV_COMMIT` and `PLACEBO_COMMIT` in `scripts/lib.sh`) and packed with `git archive` and `gzip -n` in the build image, which gives the same bytes every time; GitHub's generated tag tarballs aren't guaranteed to stay byte-identical. To update either one, set its version and the tag's commit (`git ls-remote <repo> 'refs/tags/v<version>^{}'`), then take the new hash from the build's error, which names the archive and its hash. Moving `BUILD_IMAGE` to a newer image can change git's or gzip's output, so a toolchain bump may need these two hashes refreshed the same way:
 
 | Component | Version | Configuration |
 |---|---|---|
@@ -17,7 +17,7 @@ The source archives in `packaging/mpv/sources.sha256` are downloaded and verifie
 | libplacebo | 7.349.0 | Shared library; no Vulkan, shaderc or glslang |
 | libdisplay-info | 0.2.0 | MIT; supports mpv's DRM build |
 
-Debian 12 supplies libass, freetype, harfbuzz, fribidi, fontconfig, dav1d, libva, audio libraries and their dependencies. `debian-sources.lock` pins their source versions and `debian-sources.sha256` verifies their archives; a Debian update requires a deliberate review of those pins. The resulting `NOTICE` records exact binary and source versions. The release source archive also contains SHA-256 hashes of every downloaded file, the upstream archives and build scripts. No distribution libmpv or FFmpeg is packaged.
+Debian 12 supplies libass, freetype, harfbuzz, fribidi, fontconfig, dav1d, libva, audio libraries and their dependencies. `debian-sources.lock` pins their source versions and `debian-sources.sha256` verifies their archives; a Debian update requires a deliberate review of those pins. The build image is pinned too, so an old release can be rebuilt as it was: `scripts/lib.sh` sets `BUILD_IMAGE` (the `rust:<toolchain>-bookworm` image by digest, updated with the toolchain) and `DEBIAN_SNAPSHOT`, a snapshot.debian.org timestamp that apt installs and downloads every Debian package and source from. To take a Debian update, set `DEBIAN_SNAPSHOT` to a time after it, rebuild, and update the lock and checksums to what the build reports. The resulting `NOTICE` records exact binary and source versions. The release source archive also contains SHA-256 hashes of every downloaded file, the upstream archives and build scripts. No distribution libmpv or FFmpeg is packaged.
 
 ## Layout and dependency checks
 
