@@ -90,8 +90,9 @@ ranges are mostly noise (about 200 for a current 7.1 point release):
 - **FFmpeg:** is there a newer point release of the branch we ship? Point
   releases carry that branch's security fixes.
 - **Debian:** does Debian 12 have a newer source version of anything in
-  `packaging/mpv/debian-sources.lock`? The build stops on any such update, so
-  this flags it before a PR runs into it.
+  `packaging/mpv/debian-sources.lock`? The build installs Debian packages from
+  a fixed snapshot, so it doesn't pick up updates by itself; this is what
+  tells us to move the snapshot forward.
 - **Rust crates:** does `cargo deny check advisories` fail on `main` with
   today's advisory database? PRs run it too, but advisories also appear
   between PRs.
@@ -102,8 +103,8 @@ The run's summary also lists the newest release of FFmpeg, mpv, libplacebo and
 libdisplay-info beside the shipped versions, for review. A run fails only when
 a check itself can't run.
 
-When an issue opens, the fix is released within a week: update the lock file,
-the FFmpeg version (`scripts/lib.sh`, after checking the tarball's signature)
+When an issue opens, the fix is released within a week: move
+`DEBIAN_SNAPSHOT` and update the lock file, the FFmpeg version (`scripts/lib.sh`, after checking the tarball's signature)
 or the crate, then follow the release steps above. A vulnerability that
 affects Filepad as shipped and is critical is released as soon as it's fixed.
 A scanner such as Grype can still read a release's SBOM for manual triage

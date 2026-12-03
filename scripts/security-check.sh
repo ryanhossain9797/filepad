@@ -56,14 +56,15 @@ updates=$(docker run --rm -v "$root/packaging/mpv/debian-sources.lock:/lock:ro" 
     done </lock')
 while read -r source locked available; do
     [[ -n $source ]] || continue
-    finding "Debian $source $available" "Debian 12 has $source $available, and Filepad bundles $locked. The next build will stop until \`packaging/mpv/debian-sources.lock\` and \`debian-sources.sha256\` are updated (\`docs/media-runtime.md\`). Review the changes (https://tracker.debian.org/pkg/$source), update both files, then release."
+    finding "Debian $source $available" "Debian 12 has $source $available, and Filepad bundles $locked. Review the changes (https://tracker.debian.org/pkg/$source), then move \`DEBIAN_SNAPSHOT\` in \`scripts/lib.sh\` to today and update \`packaging/mpv/debian-sources.lock\` and \`debian-sources.sha256\` (\`docs/media-runtime.md\`), then release."
 done <<<"$updates"
 
 toolchain=$(toolchain)
-docker pull --quiet "rust:$toolchain-bookworm" >/dev/null
+image=$(build_image)
+docker pull --quiet "$image" >/dev/null
 if ! advisories=$(docker run --rm -u "$(id -u):$(id -g)" -v "$root:/src:ro" -w /src \
     -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/tmp/target -e "RUSTUP_TOOLCHAIN=$toolchain" \
-    "rust:$toolchain-bookworm" bash -c 'set -euo pipefail
+    "$image" bash -c 'set -euo pipefail
         cargo install --quiet cargo-deny --version 0.20.2 --locked --root /tmp/tools
         /tmp/tools/bin/cargo-deny --locked --all-features --color never check advisories 2>&1' 2>&1); then
     if grep -qE '^(error|warning)\[' <<<"$advisories"; then

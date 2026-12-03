@@ -1,4 +1,5 @@
-FROM debian:trixie-slim
+ARG BASE
+FROM ${BASE}
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         weston xwayland libegl1 libegl-mesa0 libgl1-mesa-dri xkb-data dbus strace \
