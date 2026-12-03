@@ -28,6 +28,6 @@ pub fn at_prompt(pid: u32) -> bool {
     os::at_prompt(pid)
 }
 
-pub fn cd_keys(dir: &Path) -> Vec<u8> {
+pub fn cd_keys(dir: &Path) -> Option<Vec<u8>> {
     os::cd_keys(dir)
 }

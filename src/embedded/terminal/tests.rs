@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use egui_term::BackendCommand;
 
-use super::{Terminal, paste_bytes, same_dir};
+use super::{Stayed, Terminal, paste_bytes, same_dir};
 use crate::platform::shell::at_prompt;
 
 fn eventually(what: &str, mut done: impl FnMut() -> bool) {
@@ -59,7 +59,7 @@ fn the_shell_follows_cd_and_exit_ends_it() {
     let mut terminal = started_in(tmp.path());
     assert!(terminal.moved_from(tmp.path()).is_none());
 
-    assert!(terminal.cd(&other));
+    assert_eq!(terminal.cd(&other), Ok(()));
     eventually("the cd", || {
         terminal.cwd().is_some_and(|cwd| same_dir(&cwd, &other))
     });
@@ -97,7 +97,7 @@ fn cd_waits_while_a_program_is_running() {
     type_keys(&mut terminal, "sleep 3\r");
     eventually("sleep to start", || !at_prompt(pid));
     let other = tempfile::tempdir().unwrap();
-    assert!(!terminal.cd(other.path()));
+    assert_eq!(terminal.cd(other.path()), Err(Stayed::Busy));
     eventually("sleep to end", || at_prompt(pid));
     type_keys(&mut terminal, "pwd > seen\r");
     let seen = tmp.path().join("seen");
@@ -205,4 +205,21 @@ fn paste_is_bracketed_when_the_program_asks_for_it() {
         b"\x1b[200~echo hi\nrm -rf /[201~\x1b[201~".to_vec()
     );
     assert_eq!(paste_bytes("one\r\ntwo\n", false), b"one\rtwo\r".to_vec());
+}
+
+#[test]
+fn a_folder_name_never_types_commands_into_the_shell() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let name = std::ffi::OsStr::from_bytes(b"x\x03\rtouch pwned\r");
+    let odd = tmp.path().join(name);
+    fs::create_dir(&odd).unwrap();
+    let mut terminal = started_in(tmp.path());
+    assert_eq!(terminal.cd(&odd), Err(Stayed::OddName));
+    type_keys(&mut terminal, "\x03\rtouch done\r");
+    eventually("the shell to run the next command", || {
+        tmp.path().join("done").exists()
+    });
+    assert!(!tmp.path().join("pwned").exists());
+    terminal.exit();
 }

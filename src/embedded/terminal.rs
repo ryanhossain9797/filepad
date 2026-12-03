@@ -13,6 +13,12 @@ use crate::platform::shell;
 #[error("The shell couldn't start: {0}")]
 pub struct StartError(#[from] std::io::Error);
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stayed {
+    Busy,
+    OddName,
+}
+
 pub struct Terminal {
     session: Option<TerminalBackend>,
     next_id: u64,
@@ -75,18 +81,19 @@ impl Terminal {
         (!same_dir(&cwd, dir) && cwd.is_dir()).then_some(cwd)
     }
 
-    pub fn cd(&mut self, dir: &Path) -> bool {
+    pub fn cd(&mut self, dir: &Path) -> Result<(), Stayed> {
         if self.cwd().is_none_or(|cwd| same_dir(&cwd, dir)) {
-            return true;
+            return Ok(());
         }
         let Some(session) = &mut self.session else {
-            return true;
+            return Ok(());
         };
+        let keys = shell::cd_keys(dir).ok_or(Stayed::OddName)?;
         if !shell::at_prompt(session.pty_id()) {
-            return false;
+            return Err(Stayed::Busy);
         }
-        session.process_command(BackendCommand::Write(shell::cd_keys(dir)));
-        true
+        session.process_command(BackendCommand::Write(keys));
+        Ok(())
     }
 
     pub fn poll(&mut self) -> Option<String> {

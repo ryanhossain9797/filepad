@@ -22,6 +22,10 @@ pub fn at_prompt(_pid: u32) -> bool {
     false
 }
 
-pub fn cd_keys(dir: &Path) -> Vec<u8> {
-    format!("cd /d \"{}\"\r", dir.display()).into_bytes()
+pub fn cd_keys(dir: &Path) -> Option<Vec<u8>> {
+    let dir = dir.to_str()?;
+    if dir.chars().any(|c| c.is_control() || c == '"') {
+        return None;
+    }
+    Some(format!("cd /d \"{dir}\"\r").into_bytes())
 }
