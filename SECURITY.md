@@ -21,7 +21,7 @@ Only the latest release gets fixes. A fix ships within a week, and a critical on
 
 **Devices and system information**
 - `/dev/input/event*`: reads game controllers.
-- The GPU (OpenGL, VAAPI) and audio (PipeWire, PulseAudio or ALSA), through the system's drivers.
+- The GPU (OpenGL, VAAPI) and audio (PulseAudio, which PipeWire also provides, or ALSA), through the system's drivers.
 - `/sys/class/drm`: the connected monitors' names and sizes (EDID), to remember zoom per display.
 - `/proc/<pid>/cwd` and `/proc/<pid>/stat`, only for the terminal's own shell, to keep it in the same folder as the browser.
 - X11 settings (`XSETTINGS`, `Xft.dpi`), for the screen scale.

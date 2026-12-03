@@ -75,7 +75,7 @@ meson setup "$work/mpv-build" "$work/$MPV" \
     -Dauto_features=disabled -Dgpl=false -Dlibmpv=true -Dcplayer=false -Dbuild-date=false \
     -Dlua=disabled -Djavascript=disabled -Dgl=enabled -Degl=enabled -Dplain-gl=enabled \
     -Dvaapi=enabled -Dvaapi-drm=enabled -Ddrm=enabled \
-    -Dpipewire=enabled -Dpulse=enabled -Dalsa=enabled -Dzlib=enabled
+    -Dpipewire=disabled -Dpulse=enabled -Dalsa=enabled -Dzlib=enabled
 ninja -C "$work/mpv-build" -j"$BUILD_JOBS"
 ninja -C "$work/mpv-build" install
 expat=$(sed -n 's/^expat=//p' /src/packaging/mpv/debian-sources.lock)

@@ -17,7 +17,7 @@ RUN printf '%s\n' \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl nasm ninja-build pkg-config python3-venv python3-jinja2 \
         patchelf hwdata libvulkan-dev libass-dev libdav1d-dev libva-dev libegl1-mesa-dev libdrm-dev \
-        libasound2-dev libpulse-dev libpipewire-0.3-dev zlib1g-dev libxkbcommon-x11-0 \
+        libasound2-dev libpulse-dev zlib1g-dev libxkbcommon-x11-0 \
     && python3 -m venv --system-site-packages /opt/meson \
     && /opt/meson/bin/pip install --no-cache-dir meson==1.7.0
 RUN cargo install --locked --root /usr/local cargo-auditable@0.7.7
