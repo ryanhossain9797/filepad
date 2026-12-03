@@ -36,7 +36,7 @@ test_image() {
 start_weston() {
     local socket=$1 log=$2 backend=headless args=()
     shift 2
-    if [[ $(weston --version | grep -oE '[0-9]+' | head -n1) -lt 10 ]]; then
+    if ! weston --help 2>&1 | grep -q -- '--renderer'; then
         backend=headless-backend.so
         for arg; do
             case $arg in

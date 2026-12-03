@@ -98,7 +98,7 @@ libraries = [
     upstream("mpv", os.environ["MPV"], "LGPL-2.1-or-later", "https://github.com/mpv-player/mpv/tree/v{version}",
              "pkg:github/mpv-player/mpv@v{version}", "cpe:2.3:a:mpv:mpv:{version}:*:*:*:*:*:*:*"),
     upstream("libdisplay-info", os.environ["DISPLAY_INFO"], "MIT",
-             "https://deb.debian.org/debian/pool/main/libd/libdisplay-info/",
+             f"https://snapshot.debian.org/archive/debian/{os.environ['DEBIAN_SNAPSHOT']}/pool/main/libd/libdisplay-info/",
              "pkg:generic/libdisplay-info@{version}"),
     upstream("FFmpeg", os.environ["FFMPEG"], "LGPL-2.1-or-later", "https://ffmpeg.org/releases/{folder}.tar.xz",
              "pkg:generic/ffmpeg@{version}",

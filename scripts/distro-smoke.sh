@@ -17,7 +17,7 @@ docker run --rm -v "$root:/src:ro" -v "$appimage:/Filepad.AppImage:ro" "$image" 
     elif command -v dnf >/dev/null; then
         dnf install -y -q weston xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon dbus-tools \
             mesa-dri-drivers mesa-libEGL mesa-libGL xkeyboard-config dejavu-sans-fonts \
-            libX11-xcb libXcursor libXrandr libXi >/dev/null 2>&1
+            libX11-xcb libXcursor libXrandr libXi util-linux >/dev/null
     elif command -v pacman >/dev/null; then
         pacman -Syu --noconfirm --needed weston xorg-server-xvfb xorg-xauth dbus mesa \
             xkeyboard-config libxcursor libxrandr libxi ttf-dejavu >/dev/null

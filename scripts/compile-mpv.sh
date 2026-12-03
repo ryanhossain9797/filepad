@@ -3,7 +3,7 @@ set -euo pipefail
 
 arch=${MPV_ARCH:?run scripts/build-mpv.sh instead}
 source /src/scripts/lib.sh
-export FFMPEG PLACEBO DISPLAY_INFO MPV PLACEBO_COMMIT MPV_COMMIT
+export FFMPEG PLACEBO DISPLAY_INFO MPV PLACEBO_COMMIT MPV_COMMIT DEBIAN_SNAPSHOT
 work=/src/target/mpv-work/$arch
 prefix=$work/install
 out=/src/target/mpv/$arch
@@ -21,14 +21,16 @@ fetch() {
     fi
 }
 fetch_git() {
-    local name=$1 url=$2 commit=$3 repo
+    local name=$1 url=$2 commit=$3
     if ! cached "$name.tar.gz"; then
-        repo=$(mktemp -d)
-        git -C "$repo" init --quiet
-        git -C "$repo" fetch --quiet --depth 1 "$url" "$commit"
-        [[ $(git -C "$repo" rev-parse FETCH_HEAD) == "$commit" ]]
-        git -C "$repo" archive --format=tar --prefix="$name/" "$commit" | gzip -n -9 >"$sources/$name.tar.gz.part"
-        rm -rf "$repo"
+        (
+            repo=$(mktemp -d)
+            trap 'rm -rf "$repo"' EXIT
+            git -C "$repo" init --quiet
+            git -C "$repo" fetch --quiet --depth 1 "$url" "$commit"
+            [[ $(git -C "$repo" rev-parse FETCH_HEAD) == "$commit" ]]
+            git -C "$repo" archive --format=tar --prefix="$name/" "$commit" | gzip -n -9 >"$sources/$name.tar.gz.part"
+        )
         mv "$sources/$name.tar.gz.part" "$sources/$name.tar.gz"
     fi
 }
@@ -37,8 +39,12 @@ fetch "${archives[0]}" "https://ffmpeg.org/releases/$FFMPEG.tar.xz"
 fetch_git "$PLACEBO" https://github.com/haasn/libplacebo.git "$PLACEBO_COMMIT"
 fetch "${archives[2]}" "https://snapshot.debian.org/archive/debian/$DEBIAN_SNAPSHOT/pool/main/libd/libdisplay-info/libdisplay-info_${DISPLAY_INFO##*-}.orig.tar.bz2"
 fetch_git "$MPV" https://github.com/mpv-player/mpv.git "$MPV_COMMIT"
-(cd "$sources" && sha256sum -c /src/packaging/mpv/sources.sha256)
 for archive in "${archives[@]}"; do
+    if ! cached "$archive"; then
+        echo "$archive: $(sha256sum "$sources/$archive" | cut -d' ' -f1) isn't in packaging/mpv/sources.sha256; check the source, then add it" >&2
+        exit 1
+    fi
+    echo "$archive: OK"
     tar xf "$sources/$archive" -C "$work"
     cp "$sources/$archive" "$out/sources/"
 done
@@ -108,8 +114,8 @@ To rebuild the upstream media libraries on a matching Linux architecture:
 Docker and an internet connection for Debian build tools are required. The
 build scripts record every configure/Meson option. To rebuild a Debian library,
 use dpkg-source -x on its .dsc file and the package's debian/rules instructions;
-its complete source, Debian patches and packaging are included here. Debian
-repository updates can change the prebuilt dependency versions on a fresh run;
-use the supplied Debian sources to reproduce the versions in the NOTICE.
+its complete source, Debian patches and packaging are included here. The build
+installs Debian packages from the snapshot.debian.org date in scripts/lib.sh,
+so a fresh run gets the versions in the NOTICE.
 REBUILD
 (cd "$out/sources" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
