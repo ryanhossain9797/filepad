@@ -1,7 +1,7 @@
 use std::env;
 use std::ffi::OsStr;
 use std::fmt::Write;
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -85,7 +85,11 @@ impl Steam {
     }
 
     fn add_with(&self, file: &Path, sentinel: &Path) -> Result<(), AddError> {
-        File::create(sentinel).map_err(|source| AddError::Sentinel { source })?;
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(sentinel)
+            .map_err(|source| AddError::Sentinel { source })?;
         let mut command = self.command(&url(file));
         for (name, value) in super::child_env() {
             if value.is_empty() {

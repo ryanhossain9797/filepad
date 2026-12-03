@@ -94,6 +94,10 @@ CI runs `scripts/check-linux.sh` on x86_64 and aarch64 for every pull request, a
 See [checks and releases](docs/ci.md)
 for prerequisites and publishing instructions.
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for everything Filepad touches and how to report a problem privately.
+
 ## License
 
 Copyright (C) 2026 The Filepad contributors.
