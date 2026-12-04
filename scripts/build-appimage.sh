@@ -49,8 +49,24 @@ fi
 (cd "$tools" && grep "  $appimagetool\$" "$root/packaging/appimagetool.sha256" | sha256sum -c --quiet)
 chmod +x "$tools/$appimagetool"
 suffix=${APPIMAGE_SUFFIX:-}
-ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 "$tools/$appimagetool" --no-appstream \
-    "$build/Filepad-$arch.AppDir" "$root/target/Filepad-$arch$suffix.AppImage"
+appimage=Filepad-$arch$suffix.AppImage
+update=()
+if [[ -z $suffix ]]; then
+    update=(-u "gh-releases-zsync|ryanhossain9797|filepad|latest|$appimage.zsync")
+fi
+rm -f "$root/target/$appimage.zsync"
+(cd "$root/target" && ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 "$tools/$appimagetool" --no-appstream "${update[@]}" \
+    "$build/Filepad-$arch.AppDir" "$appimage")
+if [[ -z $suffix ]]; then
+    if [[ $("$root/target/$appimage" --appimage-updateinformation) != "${update[1]}" ]]; then
+        echo "$appimage doesn't carry its update information" >&2
+        exit 1
+    fi
+    if [[ $(sed -n "s/^SHA-1: //p" "$root/target/$appimage.zsync" 2>/dev/null) != $(sha1sum "$root/target/$appimage" | cut -d" " -f1) ]]; then
+        echo "$appimage.zsync is missing or doesn't match $appimage" >&2
+        exit 1
+    fi
+fi
 cp "$build/Filepad-$arch.AppDir/usr/share/doc/filepad/sbom.cdx.json" "$root/target/Filepad-sbom-$arch$suffix.cdx.json"
 tar -C "$root/target/mpv/$arch/sources" -I 'xz -T2 -1' -cf "$root/target/Filepad-media-sources-$arch.tar.xz" .
-du -h "$root/target/Filepad-$arch$suffix.AppImage"
+du -h "$root/target/$appimage"

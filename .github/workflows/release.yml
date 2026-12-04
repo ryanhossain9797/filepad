@@ -41,6 +41,7 @@ jobs:
           compression-level: 0
           path: |
             target/dist/${{ env.VERSION }}/${{ matrix.arch }}/Filepad-${{ matrix.arch }}.AppImage
+            target/dist/${{ env.VERSION }}/${{ matrix.arch }}/Filepad-${{ matrix.arch }}.AppImage.zsync
             target/dist/${{ env.VERSION }}/${{ matrix.arch }}/Filepad-media-sources-${{ matrix.arch }}.tar.xz
             target/dist/${{ env.VERSION }}/${{ matrix.arch }}/Filepad-sbom-${{ matrix.arch }}.cdx.json
           if-no-files-found: error
