@@ -73,7 +73,7 @@ A mouse and keyboard work too. See the [player guide](docs/player.md) for all it
 2. Make it executable: `chmod +x Filepad-x86_64.AppImage`.
 3. On a Steam Deck, add it to Steam with **Add a Non-Steam Game** and start it from Gaming Mode. On a desktop, just run it.
 
-Gear Lever, AppImageUpdate and AppImageLauncher find new versions by themselves, so updating is one click.
+Gear Lever, AppImageUpdate and AppImageLauncher can update it to the latest release.
 
 **Docked to a TV?** Set the shortcut's **Properties → Game Resolution** to **Native** for a sharp picture.
 
