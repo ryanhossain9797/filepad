@@ -46,7 +46,7 @@ impl Filepad {
         }
         let entries = entries_at(&self.entries, &targets);
         let applies = match entries.as_slice() {
-            _ if self.trash.is_some() => Applies::Trashed,
+            _ if self.in_trash() => Applies::Trashed,
             [one] if one.kind == Kind::File => Applies::File(FileActions {
                 archive: archive::is_archive(&one.path),
                 playable: matches!(one.file_type, FileType::Video | FileType::Audio),
@@ -119,9 +119,8 @@ impl Filepad {
 
     fn run_in_trash(&mut self, action: ItemAction, targets: &[PathBuf]) {
         let items: Vec<_> = self
-            .trash
+            .trashed()
             .iter()
-            .flatten()
             .filter(|item| targets.contains(&trash::key(item)))
             .cloned()
             .collect();
@@ -152,7 +151,7 @@ impl Filepad {
     }
 
     fn run(&mut self, action: ItemAction, targets: Vec<PathBuf>) {
-        if self.trash.is_some() {
+        if self.in_trash() {
             self.run_in_trash(action, &targets);
             return;
         }

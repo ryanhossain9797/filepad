@@ -2,11 +2,13 @@ use std::path::{Path, PathBuf};
 
 use egui::{Align, RichText, Ui, ViewportCommand};
 
-use super::{Filepad, Focus, GAP, Overlay, SIDEBAR_WIDTH, Screen, VERSION, display_name};
+use super::{
+    Filepad, Focus, GAP, Overlay, PlaceKind, SIDEBAR_WIDTH, Screen, VERSION, display_name,
+};
 use crate::embedded::{EmbeddedApp, NameApp};
 use crate::input::Input;
 use crate::settings::SidebarFolder;
-use crate::ui::popup::{FolderAction, FolderPopup, Outcome, ZoomPopup};
+use crate::ui::popup::{FolderAction, FolderPopup, Outcome};
 use crate::ui::widgets::{self, Mark, TILE};
 
 const SEPARATOR: f32 = 6.0;
@@ -18,9 +20,7 @@ pub(super) enum SidebarRow {
     Folder(usize),
     More,
     Back,
-    Select,
     Hidden,
-    Zoom,
     Exit,
 }
 
@@ -93,7 +93,7 @@ impl Filepad {
             + self.storage.volumes().len()
             + self.shown_folders()
             + usize::from(self.has_more())
-            + 4
+            + 2
     }
 
     pub(super) fn sidebar_row(&self, index: usize) -> SidebarRow {
@@ -122,11 +122,10 @@ impl Filepad {
             }
             index -= 1;
         }
-        match index {
-            0 => SidebarRow::Select,
-            1 => SidebarRow::Hidden,
-            2 => SidebarRow::Zoom,
-            _ => SidebarRow::Exit,
+        if index == 0 {
+            SidebarRow::Hidden
+        } else {
+            SidebarRow::Exit
         }
     }
 
@@ -153,10 +152,8 @@ impl Filepad {
                 footer - 1
             }
             SidebarRow::Folder(_) | SidebarRow::More | SidebarRow::Back => first_folder,
-            SidebarRow::Select => footer,
-            SidebarRow::Hidden => footer + 1,
-            SidebarRow::Zoom => footer + 2,
-            SidebarRow::Exit => footer + 3,
+            SidebarRow::Hidden => footer,
+            SidebarRow::Exit => footer + 1,
         }
     }
 
@@ -170,10 +167,14 @@ impl Filepad {
         match self.sidebar_row(self.sidebar_sel) {
             SidebarRow::Place(i) => {
                 let place = &self.places[i];
-                let detail = if place.trash {
-                    "What you moved to Trash, to restore or delete forever".to_owned()
-                } else {
-                    place.path.display().to_string()
+                let detail = match place.kind {
+                    PlaceKind::Settings => {
+                        "Filepad's settings, as files. A on one applies it".to_owned()
+                    }
+                    PlaceKind::Trash => {
+                        "What you moved to Trash, to restore or delete forever".to_owned()
+                    }
+                    PlaceKind::Folder => place.path.display().to_string(),
                 };
                 (place.label.to_owned(), detail)
             }
@@ -212,15 +213,6 @@ impl Filepad {
                 "Back to sidebar".to_owned(),
                 "Places, drives and settings".to_owned(),
             ),
-            SidebarRow::Select if self.select_mode => (
-                self.select_label(),
-                "A ticks items in the grid, Start acts on them. A here or B turns it off"
-                    .to_owned(),
-            ),
-            SidebarRow::Select => (
-                self.select_label(),
-                "Tick several items, then press Start to act on all of them".to_owned(),
-            ),
             SidebarRow::Hidden => (
                 "Hidden files".to_owned(),
                 if self.settings.show_hidden {
@@ -230,10 +222,6 @@ impl Filepad {
                 },
             ),
             SidebarRow::Exit => ("Exit".to_owned(), "Close Filepad".to_owned()),
-            SidebarRow::Zoom => (
-                format!("Zoom {}%", self.scale.percent()),
-                "Make everything smaller or larger on this display".to_owned(),
-            ),
         }
     }
 
@@ -260,11 +248,14 @@ impl Filepad {
 
     pub(super) fn run_sidebar(&mut self, index: usize, ctx: &egui::Context) {
         match self.sidebar_row(index) {
-            SidebarRow::Place(i) if self.places[i].trash => self.open_trash(),
-            SidebarRow::Place(i) => {
-                let path = self.places[i].path.clone();
-                self.open(path, None);
-            }
+            SidebarRow::Place(i) => match self.places[i].kind {
+                PlaceKind::Settings => self.open_settings(),
+                PlaceKind::Trash => self.open_trash(),
+                PlaceKind::Folder => {
+                    let path = self.places[i].path.clone();
+                    self.open(path, None);
+                }
+            },
             SidebarRow::Volume(i) => self.open_volume(i),
             SidebarRow::Folder(i) => {
                 let path = self.folders()[i].path.clone();
@@ -276,9 +267,7 @@ impl Filepad {
                 self.sidebar_sel = self.sidebar_index(SidebarRow::Folder(first_hidden));
             }
             SidebarRow::Back => self.leave_more(),
-            SidebarRow::Select => self.toggle_select_mode(),
             SidebarRow::Hidden => self.toggle_hidden(),
-            SidebarRow::Zoom => self.show_overlay(Overlay::Zoom(ZoomPopup::new())),
             SidebarRow::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
     }
@@ -450,14 +439,6 @@ impl Filepad {
         }
     }
 
-    fn select_label(&self) -> String {
-        if self.select_mode {
-            format!("{} selected", self.selected.len())
-        } else {
-            "Select".to_owned()
-        }
-    }
-
     fn volume_label(&self, volume: &crate::platform::storage::Volume) -> String {
         if self.storage.is_releasing(&volume.id) {
             format!("{} · Removing…", volume.label)
@@ -569,19 +550,9 @@ impl Filepad {
                 ui.add_space((height - used - footer_height(ui)).max(8.0));
                 let footer = [
                     (
-                        SidebarRow::Select,
-                        self.select_label(),
-                        Look::Toggle(self.select_mode),
-                    ),
-                    (
                         SidebarRow::Hidden,
                         "Hidden files".to_owned(),
                         Look::Toggle(self.settings.show_hidden),
-                    ),
-                    (
-                        SidebarRow::Zoom,
-                        format!("Zoom {}%", self.scale.percent()),
-                        Look::Plain,
                     ),
                     (SidebarRow::Exit, "Exit".to_owned(), Look::Plain),
                 ];
@@ -639,7 +610,7 @@ impl Filepad {
 }
 
 fn footer_height(ui: &Ui) -> f32 {
-    4.0 * (widgets::SIDEBAR_ROW_HEIGHT + ui.spacing().item_spacing.y)
+    2.0 * (widgets::SIDEBAR_ROW_HEIGHT + ui.spacing().item_spacing.y)
         + ui.text_style_height(&egui::TextStyle::Body)
         + 16.0
 }

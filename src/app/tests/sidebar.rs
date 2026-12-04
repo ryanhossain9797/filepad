@@ -217,12 +217,12 @@ fn moving_a_folder_when_some_dont_fit_happens_in_the_full_list() {
 #[test]
 fn growing_the_window_keeps_the_selected_row() {
     let mut pad = Pad::sized([1280.0, 800.0], with_sidebar(MANY));
-    pad.go_to_sidebar_row_from_root(2);
-    assert_eq!(row(&pad), SidebarRow::Zoom);
+    pad.go_to_sidebar_row(2);
+    assert_eq!(row(&pad), SidebarRow::Hidden);
     pad.harness.set_size(egui::vec2(1280.0, 1600.0));
     pad.harness.run_steps(3);
     assert!(pad.harness.query_by_label("More…").is_none());
-    assert_eq!(row(&pad), SidebarRow::Zoom);
+    assert_eq!(row(&pad), SidebarRow::Hidden);
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn drives_sit_with_root_and_trash_and_stay_visible_when_folders_dont_fit() {
         rows[more - 1],
         SidebarRow::Folder(more - app.places.len() - 2)
     );
-    assert_eq!(rows[more + 1], SidebarRow::Select);
+    assert_eq!(rows[more + 1], SidebarRow::Hidden);
     assert!(pad.harness.query_by_label("Ventoy").is_some());
     assert!(pad.harness.query_by_label("Exit").is_some());
 }
@@ -263,8 +263,15 @@ fn a_new_install_starts_with_home_named_home() {
     let rows: Vec<SidebarRow> = (0..app.sidebar_rows())
         .map(|i| app.sidebar_row(i))
         .collect();
-    assert_eq!(rows[..2], [SidebarRow::Place(0), SidebarRow::Place(1)]);
-    assert_eq!(rows[2], SidebarRow::Folder(0));
+    assert_eq!(
+        rows[..3],
+        [
+            SidebarRow::Place(0),
+            SidebarRow::Place(1),
+            SidebarRow::Place(2)
+        ]
+    );
+    assert_eq!(rows[3], SidebarRow::Folder(0));
     assert_eq!(live(&pad), [pad.home.path().to_path_buf()]);
     assert!(pad.harness.query_by_label("Home").is_some());
     assert_eq!(

@@ -47,7 +47,6 @@ impl Sighting {
 #[derive(Clone, Copy)]
 pub enum ZoomAction {
     Out,
-    Reset,
     In,
 }
 
@@ -97,7 +96,6 @@ impl Scale {
     ) -> Result<(), settings::Error> {
         let zoom = match action {
             ZoomAction::Out => self.zoom.stepped(-1),
-            ZoomAction::Reset => Zoom::DEFAULT,
             ZoomAction::In => self.zoom.stepped(1),
         };
         if zoom == self.zoom {

@@ -4,8 +4,13 @@ use crate::files::trash::tests::in_own_trash;
 use crate::platform::storage::{Event, Volume};
 
 fn open_trash(pad: &mut Pad) {
-    let trash = pad.app().places.iter().position(|p| p.trash).unwrap();
-    pad.go_to_sidebar_row_from_root(0);
+    let trash = pad
+        .app()
+        .places
+        .iter()
+        .position(|p| p.kind == crate::app::PlaceKind::Trash)
+        .unwrap();
+    pad.go_to_sidebar_row(0);
     for _ in 0..trash {
         pad.press(Down);
     }

@@ -1,6 +1,6 @@
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, pos2, vec2};
 
-use super::{ActionIcon, paint_file, paint_folder};
+use super::{ActionIcon, Icon, paint_checkbox, paint_file, paint_folder, paint_icon};
 use crate::files::file_type::FileType;
 
 pub(in crate::ui::widgets) fn paint_action(
@@ -29,6 +29,9 @@ pub(in crate::ui::widgets) fn paint_action(
             });
         }
         ActionIcon::Paste => paint_clipboard_board(painter, rect, &fade),
+        ActionIcon::Select(on) => paint_checklist(painter, rect, on, &fade),
+        ActionIcon::ZoomIn => paint_setting(painter, rect, Icon::ZoomIn, &fade),
+        ActionIcon::ZoomOut => paint_setting(painter, rect, Icon::ZoomOut, &fade),
         ActionIcon::Eject => {
             paint_drive(painter, rect, &fade);
             paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {
@@ -219,4 +222,41 @@ fn paint_clipboard_board(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) 
         vec2(board.width() * 0.45, 9.0),
     );
     painter.rect_filled(clip, CornerRadius::same(3), fade(Color32::from_gray(0x9A)));
+}
+
+fn paint_setting(painter: &Painter, rect: Rect, icon: Icon, fade: &impl Fn(Color32) -> Color32) {
+    paint_file(painter, rect, FileType::Other, fade);
+    let glyph = Rect::from_center_size(
+        rect.center() + vec2(0.0, rect.height() * 0.1),
+        vec2(rect.height() * 0.5, rect.height() * 0.5),
+    );
+    paint_icon(
+        painter,
+        glyph,
+        icon,
+        fade(Color32::from_rgb(0x4A, 0x4A, 0x4A)),
+        fade(Color32::from_rgb(0xBD, 0xBD, 0xBD)),
+    );
+}
+
+fn paint_checklist(painter: &Painter, rect: Rect, on: bool, fade: &impl Fn(Color32) -> Color32) {
+    let size = rect.height() * 0.22;
+    let line = Stroke::new(3.0, fade(Color32::from_gray(0xA8)));
+    let left = rect.center().x - rect.height() * 0.4;
+    for i in 0..3 {
+        let y = rect.top() + rect.height() * (0.2 + 0.3 * i as f32);
+        let check = Rect::from_center_size(pos2(left + size * 0.5, y), vec2(size, size));
+        paint_checkbox(
+            painter,
+            check,
+            on,
+            fade(GREEN),
+            fade(Color32::from_gray(0xC8)),
+        );
+        painter.hline(
+            (check.right() + 8.0)..=(rect.center().x + rect.height() * 0.4),
+            y,
+            line,
+        );
+    }
 }

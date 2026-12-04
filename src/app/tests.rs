@@ -14,7 +14,8 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use rstest::rstest;
 
-use super::{Filepad, Focus, Overlay, Screen};
+use super::actions::{Action, Tile};
+use super::{Filepad, Focus, Overlay, Screen, View};
 use crate::embedded::EmbeddedApp;
 use crate::input::gamepad::{Gamepads, PadButton, PadEvent};
 use crate::settings::Settings;
@@ -85,8 +86,27 @@ impl Pad {
         matches!(self.app().screen, Screen::Browser(Overlay::Stage(_)))
     }
 
-    fn zoom_popup_open(&self) -> bool {
-        matches!(self.app().screen, Screen::Browser(Overlay::Zoom(_)))
+    fn go_to_first_entry(&mut self) {
+        let app = self.app();
+        let first = app
+            .entries
+            .iter()
+            .position(|e| e.kind != crate::files::entries::Kind::Parent)
+            .expect("the folder has entries");
+        let index = app.tile_of_entry(first);
+        self.harness.state_mut().select(index);
+        self.harness.run_steps(2);
+    }
+
+    fn go_to_action(&mut self, action: Action) {
+        let app = self.app();
+        let index = (0..app.tile_count())
+            .find(|&i| matches!(app.tile(i), Some(Tile::Action(a)) if a == action))
+            .expect("the action is shown here");
+        let state = self.harness.state_mut();
+        state.focus = Focus::Grid;
+        state.select(index);
+        self.harness.run_steps(2);
     }
 
     fn path(&self, relative: &str) -> PathBuf {
@@ -100,13 +120,13 @@ impl Pad {
             .unwrap_or_default()
     }
 
-    fn go_to_sidebar_row_from_root(&mut self, ups: usize) {
+    fn go_to_sidebar_row(&mut self, ups: usize) {
         self.presses(&[Left; 8]);
         assert_eq!(self.app().focus, Focus::Sidebar);
         assert_eq!(
             self.app().sidebar_sel,
             0,
-            "the sidebar should start on Root"
+            "the sidebar should start on Settings"
         );
         for _ in 0..ups {
             self.press(Up);
@@ -224,11 +244,13 @@ fn delete_asks_first_and_cancel_keeps_the_folder() {
 #[test]
 fn select_mode_ticks_items_and_b_leaves_it() {
     let mut pad = Pad::new(folders);
-    pad.go_to_sidebar_row_from_root(4);
+    pad.go_to_action(Action::Select);
     pad.press(A);
     assert!(pad.app().select_mode);
-    assert_eq!(pad.app().focus, Focus::Grid);
+    assert!(pad.harness.query_by_label("0 selected").is_some());
+    pad.go_to_first_entry();
     pad.presses(&[A, Right, A]);
+    assert!(pad.harness.query_by_label("2 selected").is_some());
     assert_eq!(pad.app().selected.len(), 2);
     pad.press(B);
     assert!(!pad.app().select_mode);
@@ -381,10 +403,10 @@ fn start_on_an_action_tile_opens_nothing_and_a_runs_it_even_in_select_mode() {
     assert_eq!(pad.selected_name(), "");
     pad.press(Start);
     assert!(pad.item_popup().is_none());
-    pad.press(Down);
-    pad.go_to_sidebar_row_from_root(4);
+    pad.go_to_action(Action::Select);
     pad.press(A);
     assert!(pad.app().select_mode);
+    pad.go_to_first_entry();
     pad.press(A);
     assert_eq!(pad.app().selected.len(), 1);
     pad.presses(&[Up, Right, Right, A]);
@@ -408,7 +430,7 @@ fn hidden_files_can_be_hidden_and_the_choice_is_saved() {
         fs::write(home.join(".dotfile"), "").unwrap();
     });
     assert!(pad.app().entries.iter().any(|e| e.name == ".dotfile"));
-    pad.go_to_sidebar_row_from_root(3);
+    pad.go_to_sidebar_row(2);
     pad.press(A);
     assert!(!pad.app().entries.iter().any(|e| e.name == ".dotfile"));
     let saved = fs::read_to_string(pad.path(".config/filepad/settings.toml")).unwrap();
@@ -420,7 +442,7 @@ fn hidden_files_can_be_hidden_and_the_choice_is_saved() {
 #[test]
 fn the_sidebar_wraps_around() {
     let mut pad = Pad::new(folders);
-    pad.go_to_sidebar_row_from_root(1);
+    pad.go_to_sidebar_row(1);
     assert_eq!(pad.app().sidebar_sel, pad.app().sidebar_rows() - 1);
     pad.press(Down);
     assert_eq!(pad.app().sidebar_sel, 0);
@@ -501,27 +523,33 @@ fn play_isnt_offered_for_a_file_that_isnt_media() {
 }
 
 #[test]
-fn zoom_popup_applies_live_reflows_and_saves_without_closing_or_opening_a_folder() {
+fn the_settings_folder_zooms_live_reflows_and_saves() {
     let mut pad = Pad::new(folders);
     let cols = pad.app().cols;
-    pad.go_to_sidebar_row_from_root(2);
-    pad.presses(&[A, Right, A]);
-    assert!(pad.zoom_popup_open());
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    assert!(matches!(pad.app().view, View::Settings));
+    assert_eq!(pad.app().focus, Focus::Grid);
+    assert_eq!(pad.app().tile_count(), 2);
+    assert!(pad.harness.query_by_label("Settings").is_some());
+    assert!(pad.harness.query_by_label("Zoom +").is_some());
+    assert!(pad.harness.query_by_label("Zoom −").is_some());
+    pad.press(A);
     assert_eq!(pad.app().scale.percent(), 110);
     assert!(pad.app().cols < cols);
-    assert_eq!(pad.app().cwd, pad.home.path());
     assert!(
         fs::read_to_string(pad.path(".config/filepad/settings.toml"))
             .unwrap()
             .contains("= 110")
     );
-    pad.press(Left);
-    pad.press(A);
-    assert_eq!(pad.app().scale.percent(), 100);
-    pad.presses(&[Left, A]);
+    pad.presses(&[Right, A, A]);
     assert_eq!(pad.app().scale.percent(), 90);
     pad.press(B);
-    assert!(!pad.zoom_popup_open());
+    assert!(matches!(pad.app().view, View::Settings));
+    pad.presses(&[Left, Left, Down, A]);
+    pad.settle();
+    assert!(matches!(pad.app().view, View::Folder));
+    assert_eq!(pad.app().cwd, Path::new("/"));
 }
 
 #[test]
@@ -633,26 +661,26 @@ fn sidebar_follows_selection_after_resizing_at_200_percent_and_allows_mouse_scro
         )
         .unwrap();
     });
-    pad.go_to_sidebar_row_from_root(2);
+    pad.go_to_sidebar_row(1);
     pad.harness.run_steps(30);
     pad.settle();
     let visible = |pad: &Pad| {
         pad.harness
             .ctx
             .content_rect()
-            .contains_rect(pad.harness.get_by_label("Zoom 200%").rect())
+            .contains_rect(pad.harness.get_by_label("Exit").rect())
     };
     assert!(visible(&pad));
     pad.harness.set_size(egui::vec2(320.0, 200.0));
     pad.harness.run_steps(30);
     pad.settle();
-    assert!(visible(&pad), "resizing hid the selected Zoom row");
+    assert!(visible(&pad), "resizing hid the selected Exit row");
     assert_eq!(pad.app().focus, Focus::Sidebar);
     assert_eq!(
         pad.app().sidebar_row(pad.app().sidebar_sel),
-        crate::app::sidebar::SidebarRow::Zoom
+        crate::app::sidebar::SidebarRow::Exit
     );
-    pad.harness.get_by_label("Zoom 200%").hover();
+    pad.harness.get_by_label("Exit").hover();
     pad.harness.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
         delta: egui::vec2(0.0, 800.0),
@@ -678,10 +706,8 @@ fn sidebar_follows_selection_after_resizing_at_200_percent_and_allows_mouse_scro
     pad.settle();
     assert!(
         visible(&pad),
-        "enlarging the window hid the selected Zoom row"
+        "enlarging the window hid the selected Exit row"
     );
-    pad.press(A);
-    assert!(pad.zoom_popup_open());
 }
 
 struct WindowEngine {
@@ -953,16 +979,14 @@ fn a_file_made_outside_filepad_appears_and_the_selection_stays() {
 }
 
 #[test]
-fn opening_another_folder_closes_the_zoom_popup() {
+fn zoom_greys_out_at_its_limits() {
     let mut pad = Pad::new(folders);
-    pad.go_to_sidebar_row_from_root(2);
+    pad.go_to_sidebar_row(0);
     pad.press(A);
-    assert!(pad.zoom_popup_open());
-    let beta = pad.path("beta");
-    pad.harness.state_mut().open(beta.clone(), None);
-    assert!(!pad.zoom_popup_open());
-    pad.settle();
-    assert_eq!(pad.app().cwd, beta);
+    pad.presses(&[A; 12]);
+    assert_eq!(pad.app().scale.percent(), 200);
+    assert!(!pad.app().action_option(Action::ZoomIn).2);
+    assert!(pad.app().action_option(Action::ZoomOut).2);
 }
 
 fn slow_listing(dir: &Path) -> std::io::Result<Vec<crate::files::entries::Entry>> {

@@ -45,11 +45,6 @@ impl Filepad {
                 self.on_stage_popup(outcome);
                 return;
             }
-            Screen::Browser(Overlay::Zoom(popup)) => {
-                let outcome = popup.handle(input);
-                self.on_zoom(outcome);
-                return;
-            }
             Screen::Browser(Overlay::Drive(popup)) => {
                 let outcome = popup.handle(input);
                 self.on_drive_popup(outcome);

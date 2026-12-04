@@ -224,7 +224,7 @@ impl Filepad {
                 }
             }
         }
-        if changed && self.trash.is_some() {
+        if changed && self.in_trash() {
             self.reload();
         }
     }

@@ -78,9 +78,9 @@ for scale in 1280x800:1.000 1920x1080:1.350 3840x2160:2.700; do
         scenario "kiosk_$dimensions" "$W" \
         'grep -q "Filepad screenshot pixels per point: ${scale#*:}" "$work/$name.log" && read -r image_width image_height < <(head -n2 "$shot" | tail -n1) && [[ $image_width -eq $WIDTH && $image_height -eq $HEIGHT ]]'
 done
-scenario hidden_files "left left left left left left left up up up a $W" \
+scenario hidden_files "left left left left left left left up up a $W" \
     'grep -q "show_hidden = false" .config/filepad/settings.toml'
-scenario zoom "left left left left left left left up up a right a a a a a a a a a a b $W" \
+scenario zoom "left left left left left left left a a a a a a a a a a a $W" \
     'grep -q "= 200" .config/filepad/settings.toml && ! grep -q "Unknown display" .config/filepad/settings.toml && cmp <(head -n2 "$shot") <(head -n2 "$work/starts.ppm")'
 scenario editor "a $W start $W down a $W type:edited $W up up up up up a $W" \
     '[[ $(cat a/note.txt) == editedhello ]]'

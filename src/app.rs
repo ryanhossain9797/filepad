@@ -7,7 +7,6 @@ mod sidebar;
 pub mod staging;
 mod storage;
 mod view;
-mod zoom;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -35,7 +34,7 @@ use crate::platform::storage::{MountRequest, Storage};
 use crate::settings::{Settings, SidebarFolder};
 use crate::ui::keyboard::{Keyboard, Press};
 use crate::ui::layout::Layout;
-use crate::ui::popup::{DrivePopup, FolderPopup, ItemPopup, StagePopup, ZoomPopup};
+use crate::ui::popup::{DrivePopup, FolderPopup, ItemPopup, StagePopup};
 use crate::ui::scale::Scale;
 use crate::ui::thumbnails::Thumbnails;
 
@@ -68,10 +67,23 @@ struct Keep {
     scroll: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlaceKind {
+    Settings,
+    Folder,
+    Trash,
+}
+
 struct Place {
     label: &'static str,
     path: PathBuf,
-    trash: bool,
+    kind: PlaceKind,
+}
+
+enum View {
+    Folder,
+    Trash(Vec<TrashItem>),
+    Settings,
 }
 
 enum Screen {
@@ -83,7 +95,6 @@ enum Overlay {
     None,
     Item(ItemPopup),
     Stage(StagePopup),
-    Zoom(ZoomPopup),
     Drive(DrivePopup),
     Folder(FolderPopup),
 }
@@ -101,7 +112,7 @@ pub struct Filepad {
     cwd: PathBuf,
     resolved_cwd: PathBuf,
     entries: Vec<Entry>,
-    trash: Option<Vec<TrashItem>>,
+    view: View,
     notice: Option<Notice>,
     places: Vec<Place>,
     home: PathBuf,
@@ -218,7 +229,7 @@ impl Filepad {
             resolved_cwd: home.clone(),
             focus: Focus::Sidebar,
             entries: Vec::new(),
-            trash: None,
+            view: View::Folder,
             notice: None,
             grid_sel: 0,
             sidebar_sel: 0,
@@ -312,6 +323,35 @@ impl Filepad {
         self.request_listing(trash::home(), None, None, true);
     }
 
+    fn open_settings(&mut self) {
+        self.volume_open = None;
+        self.close_overlay();
+        self.listing = None;
+        self.refresh_again = false;
+        self.leave_select_mode();
+        self.entries.clear();
+        self.view = View::Settings;
+        self.cwd.clone_from(&self.home);
+        self.resolved_cwd.clone_from(&self.home);
+        self.drive_here = None;
+        self.grid_sel = self.first_action();
+        self.focus = Focus::Grid;
+        self.landing = true;
+        self.scroll_to_sel = true;
+        self.shown = true;
+    }
+
+    fn in_trash(&self) -> bool {
+        matches!(self.view, View::Trash(_))
+    }
+
+    fn trashed(&self) -> &[TrashItem] {
+        match &self.view {
+            View::Trash(items) => items,
+            View::Folder | View::Settings => &[],
+        }
+    }
+
     fn request_listing(
         &mut self,
         dir: PathBuf,
@@ -352,8 +392,11 @@ impl Filepad {
     }
 
     fn shows_trash(&self) -> bool {
-        self.loading_listing()
-            .map_or(self.trash.is_some(), |l| l.trash)
+        self.loading_listing().map_or(self.in_trash(), |l| l.trash)
+    }
+
+    fn shows_settings(&self) -> bool {
+        self.loading_listing().is_none() && matches!(self.view, View::Settings)
     }
 
     fn poll_listing(&mut self, ctx: &egui::Context) {
@@ -410,7 +453,12 @@ impl Filepad {
                     .position(|e| e.kind != Kind::Parent && &e.path == path)
             })
             .or_else(|| entries.iter().position(|e| e.kind != Kind::Parent));
-        if dir == self.cwd && trash == self.trash.is_some() {
+        let same_view = match self.view {
+            View::Folder => !trash,
+            View::Trash(_) => trash,
+            View::Settings => false,
+        };
+        if dir == self.cwd && same_view {
             let listed: HashSet<&PathBuf> = entries.iter().map(|e| &e.path).collect();
             self.selected.retain(|path| listed.contains(path));
         } else {
@@ -422,7 +470,11 @@ impl Filepad {
         self.watch
             .follow(&if trash { dir.join("info") } else { dir.clone() });
         self.cwd = dir;
-        self.trash = trash.then_some(folder.trashed);
+        self.view = if trash {
+            View::Trash(folder.trashed)
+        } else {
+            View::Folder
+        };
         self.drive_here = self
             .current_volume()
             .filter(|_| !trash)
@@ -446,7 +498,7 @@ impl Filepad {
     }
 
     fn go_up(&mut self) {
-        if self.shows_trash() {
+        if self.shows_trash() || self.shows_settings() {
             return;
         }
         let here = self.loading().unwrap_or(&self.cwd).to_path_buf();
@@ -467,7 +519,7 @@ impl Filepad {
             }
             Some(Tile::Entry(entry)) => match entry.kind {
                 Kind::Parent => self.go_up(),
-                Kind::Folder if self.trash.is_none() => self.open(entry.path.clone(), None),
+                Kind::Folder if !self.in_trash() => self.open(entry.path.clone(), None),
                 Kind::Folder | Kind::File => {
                     self.grid_sel = index;
                     self.open_popup();
@@ -586,6 +638,9 @@ impl Filepad {
     }
 
     fn reload(&mut self) {
+        if self.listing.is_none() && matches!(self.view, View::Settings) {
+            return;
+        }
         match &self.listing {
             Some(listing) if listing.keep.is_none() => return,
             Some(_) => {
@@ -594,7 +649,7 @@ impl Filepad {
             }
             None => {}
         }
-        if self.trash.is_none() && !self.cwd.is_dir() {
+        if !self.in_trash() && !self.cwd.is_dir() {
             let mut dir = self.cwd.clone();
             while !dir.is_dir() && dir.pop() {}
             self.open(dir, None);
@@ -606,7 +661,7 @@ impl Filepad {
             scroll: self.scroll_to_sel,
         };
         let current = self.entry_at(self.grid_sel).map(|e| e.path.clone());
-        self.request_listing(self.cwd.clone(), current, Some(keep), self.trash.is_some());
+        self.request_listing(self.cwd.clone(), current, Some(keep), self.in_trash());
     }
 }
 
@@ -649,7 +704,6 @@ impl eframe::App for Filepad {
                 match &self.screen {
                     Screen::Browser(Overlay::Item(_)) => self.item_popup(ui),
                     Screen::Browser(Overlay::Stage(_)) => self.stage_popup(ui),
-                    Screen::Browser(Overlay::Zoom(_)) => self.zoom_popup(ui),
                     Screen::Browser(Overlay::Drive(_)) => self.drive_popup(ui),
                     Screen::Browser(Overlay::Folder(_)) => self.folder_popup(ui),
                     _ => {}
@@ -687,6 +741,11 @@ fn display_name(path: &Path) -> String {
 fn places(home: &Path) -> Vec<Place> {
     vec![
         Place {
+            label: "Settings",
+            path: PathBuf::new(),
+            kind: PlaceKind::Settings,
+        },
+        Place {
             label: "Root",
             path: home
                 .ancestors()
@@ -694,12 +753,12 @@ fn places(home: &Path) -> Vec<Place> {
                 .filter(|root| root.has_root())
                 .unwrap_or(Path::new("/"))
                 .to_owned(),
-            trash: false,
+            kind: PlaceKind::Folder,
         },
         Place {
             label: "Trash",
             path: trash::home(),
-            trash: true,
+            kind: PlaceKind::Trash,
         },
     ]
 }

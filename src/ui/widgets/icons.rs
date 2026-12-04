@@ -20,6 +20,9 @@ pub enum ActionIcon {
     Extract,
     Eject,
     EmptyTrash,
+    Select(bool),
+    ZoomIn,
+    ZoomOut,
 }
 
 #[derive(Clone, Copy)]
