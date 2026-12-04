@@ -70,6 +70,7 @@ jobs:
           AppImage in usr/share/doc/filepad-media/. Filepad-sbom-<arch>.cdx.json lists
           every component (Rust crates, the Rust standard library, the native libraries
           and their Debian packages) as a CycloneDX SBOM for vulnerability scanners.
+          Filepad-<arch>.AppImage.zsync lets AppImage updaters fetch new versions.
           NOTES
           gh release create "$GITHUB_REF_NAME" assets/* --verify-tag \
             --title "Filepad $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
