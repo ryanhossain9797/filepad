@@ -39,7 +39,7 @@ The command stops on any failure and runs, for the machine's architecture:
 7. A smoke start of the production AppImage (it must still be running after
    8 seconds under headless Weston, with no panic) and a glibc floor check
    (nothing may need newer than GLIBC 2.35) in the bundle audit.
-8. Only from a clean tree: the AppImage, its corresponding native
+8. Only from a clean tree: the AppImage, its `.zsync` file, its corresponding native
    source archive and a `COMMIT` file with the commit they were built from, in
    `target/dist/<version>/<arch>/`. With uncommitted changes the checks still
    run, but no release assets are written.
@@ -67,7 +67,8 @@ checks container, on the host or by the shipped AppImage.
 
 4. The Release workflow checks that the tag matches the version, runs
    `scripts/check-linux.sh` on both architectures from the tagged commit, and
-   publishes a release with `Filepad-<arch>.AppImage`,
+   publishes a release with `Filepad-<arch>.AppImage`, its `.zsync` file (for
+   updaters),
    `Filepad-media-sources-<arch>.tar.xz` and `Filepad-sbom-<arch>.cdx.json` for each, the licence note (which tells
    people downloading an AppImage where its sources are) and generated notes.
 5. Add the highlights to the release notes:
