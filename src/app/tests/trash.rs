@@ -65,7 +65,7 @@ fn trash_lists_restores_and_empties() {
                 app.entries.iter().any(|e| e.name == "keep.txt")
             });
 
-            pad.press(Up);
+            pad.go_to_action(Action::EmptyTrash);
             pad.press(A);
             assert!(pad.item_popup().is_some());
             pad.press(B);
