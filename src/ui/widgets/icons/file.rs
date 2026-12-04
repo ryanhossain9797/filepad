@@ -8,20 +8,10 @@ pub(in crate::ui::widgets) fn paint_file(
     file_type: FileType,
     fade: impl Fn(Color32) -> Color32,
 ) {
-    let page = Rect::from_center_size(rect.center(), vec2(rect.height() * 0.78, rect.height()));
     let (paper, ink) = file_colors(file_type);
     let (paper, ink) = (fade(paper), fade(ink));
-    painter.rect_filled(page, CornerRadius::same(4), paper);
+    let page = paint_page(painter, rect, paper, ink);
     let fold = page.width() * 0.28;
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            pos2(page.right() - fold, page.top()),
-            pos2(page.right(), page.top() + fold),
-            pos2(page.right() - fold, page.top() + fold),
-        ],
-        ink.gamma_multiply(0.45),
-        Stroke::NONE,
-    ));
     let area = Rect::from_min_max(
         pos2(
             page.left() + page.width() * 0.16,
@@ -67,6 +57,27 @@ pub(in crate::ui::widgets) fn paint_file(
         FileType::Executable => paint_prompt(painter, area, stroke),
         FileType::Other => {}
     }
+}
+
+pub(in crate::ui::widgets) fn paint_page(
+    painter: &Painter,
+    rect: Rect,
+    paper: Color32,
+    ink: Color32,
+) -> Rect {
+    let page = Rect::from_center_size(rect.center(), vec2(rect.height() * 0.78, rect.height()));
+    painter.rect_filled(page, CornerRadius::same(4), paper);
+    let fold = page.width() * 0.28;
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            pos2(page.right() - fold, page.top()),
+            pos2(page.right(), page.top() + fold),
+            pos2(page.right() - fold, page.top() + fold),
+        ],
+        ink.gamma_multiply(0.45),
+        Stroke::NONE,
+    ));
+    page
 }
 
 fn file_colors(file_type: FileType) -> (Color32, Color32) {

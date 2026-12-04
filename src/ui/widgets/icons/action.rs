@@ -1,6 +1,6 @@
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, pos2, vec2};
 
-use super::{ActionIcon, Icon, paint_checkbox, paint_file, paint_folder, paint_icon};
+use super::{ActionIcon, Icon, paint_checkbox, paint_file, paint_folder, paint_icon, paint_page};
 use crate::files::file_type::FileType;
 
 pub(in crate::ui::widgets) fn paint_action(
@@ -30,11 +30,11 @@ pub(in crate::ui::widgets) fn paint_action(
         }
         ActionIcon::Paste => paint_clipboard_board(painter, rect, &fade),
         ActionIcon::Select(on) => paint_checklist(painter, rect, on, &fade),
-        ActionIcon::ZoomIn => paint_setting(painter, rect, Icon::ZoomIn, &fade),
-        ActionIcon::ZoomOut => paint_setting(painter, rect, Icon::ZoomOut, &fade),
-        ActionIcon::ZoomReset => paint_setting(painter, rect, Icon::ZoomReset, &fade),
-        ActionIcon::Hidden(true) => paint_setting(painter, rect, Icon::Reveal, &fade),
-        ActionIcon::Hidden(false) => paint_setting(painter, rect, Icon::Conceal, &fade),
+        ActionIcon::ZoomIn => paint_setting(painter, rect, Icon::ZoomIn, MINT, &fade),
+        ActionIcon::ZoomOut => paint_setting(painter, rect, Icon::ZoomOut, AMBER, &fade),
+        ActionIcon::ZoomReset => paint_setting(painter, rect, Icon::ZoomReset, SKY, &fade),
+        ActionIcon::Hidden(true) => paint_setting(painter, rect, Icon::Reveal, PINK, &fade),
+        ActionIcon::Hidden(false) => paint_setting(painter, rect, Icon::Conceal, PINK, &fade),
         ActionIcon::Eject => {
             paint_drive(painter, rect, &fade);
             paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {
@@ -227,19 +227,36 @@ fn paint_clipboard_board(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) 
     painter.rect_filled(clip, CornerRadius::same(3), fade(Color32::from_gray(0x9A)));
 }
 
-fn paint_setting(painter: &Painter, rect: Rect, icon: Icon, fade: &impl Fn(Color32) -> Color32) {
-    paint_file(painter, rect, FileType::Other, fade);
+const MINT: (Color32, Color32) = (
+    Color32::from_rgb(0x6F, 0xD3, 0xA8),
+    Color32::from_rgb(0x17, 0x4A, 0x36),
+);
+const AMBER: (Color32, Color32) = (
+    Color32::from_rgb(0xF2, 0xC3, 0x5B),
+    Color32::from_rgb(0x5C, 0x45, 0x12),
+);
+const SKY: (Color32, Color32) = (
+    Color32::from_rgb(0x8E, 0xC8, 0xF5),
+    Color32::from_rgb(0x1F, 0x3F, 0x5C),
+);
+const PINK: (Color32, Color32) = (
+    Color32::from_rgb(0xE8, 0x8F, 0xC7),
+    Color32::from_rgb(0x5C, 0x1E, 0x45),
+);
+
+fn paint_setting(
+    painter: &Painter,
+    rect: Rect,
+    icon: Icon,
+    (paper, ink): (Color32, Color32),
+    fade: &impl Fn(Color32) -> Color32,
+) {
+    paint_page(painter, rect, fade(paper), fade(ink));
     let glyph = Rect::from_center_size(
         rect.center() + vec2(0.0, rect.height() * 0.1),
         vec2(rect.height() * 0.5, rect.height() * 0.5),
     );
-    paint_icon(
-        painter,
-        glyph,
-        icon,
-        fade(Color32::from_rgb(0x4A, 0x4A, 0x4A)),
-        fade(Color32::from_rgb(0xBD, 0xBD, 0xBD)),
-    );
+    paint_icon(painter, glyph, icon, fade(ink), fade(paper));
 }
 
 fn paint_checklist(painter: &Painter, rect: Rect, on: bool, fade: &impl Fn(Color32) -> Color32) {

@@ -7,7 +7,7 @@ mod menu;
 mod player;
 
 pub(super) use self::action::paint_action;
-pub(super) use self::file::paint_file;
+pub(super) use self::file::{paint_file, paint_page};
 pub(super) use self::glyph::paint_icon;
 pub(super) use self::menu::paint_menu_icon;
 
