@@ -20,7 +20,6 @@ pub(super) enum SidebarRow {
     Folder(usize),
     More,
     Back,
-    Hidden,
     Exit,
 }
 
@@ -34,7 +33,6 @@ struct Clicks {
 enum Look {
     Plain,
     Menu,
-    Toggle(bool),
 }
 
 fn shown_name(folder: &SidebarFolder) -> String {
@@ -93,7 +91,7 @@ impl Filepad {
             + self.storage.volumes().len()
             + self.shown_folders()
             + usize::from(self.has_more())
-            + 2
+            + 1
     }
 
     pub(super) fn sidebar_row(&self, index: usize) -> SidebarRow {
@@ -116,17 +114,10 @@ impl Filepad {
             }
             index -= count;
         }
-        if self.has_more() {
-            if index == 0 {
-                return SidebarRow::More;
-            }
-            index -= 1;
+        if self.has_more() && index == 0 {
+            return SidebarRow::More;
         }
-        if index == 0 {
-            SidebarRow::Hidden
-        } else {
-            SidebarRow::Exit
-        }
+        SidebarRow::Exit
     }
 
     pub(super) fn sidebar_index(&self, row: SidebarRow) -> usize {
@@ -152,8 +143,7 @@ impl Filepad {
                 footer - 1
             }
             SidebarRow::Folder(_) | SidebarRow::More | SidebarRow::Back => first_folder,
-            SidebarRow::Hidden => footer,
-            SidebarRow::Exit => footer + 1,
+            SidebarRow::Exit => footer,
         }
     }
 
@@ -213,14 +203,6 @@ impl Filepad {
                 "Back to sidebar".to_owned(),
                 "Places, drives and settings".to_owned(),
             ),
-            SidebarRow::Hidden => (
-                "Hidden files".to_owned(),
-                if self.settings.show_hidden {
-                    "Shown, dimmed. A hides them".to_owned()
-                } else {
-                    "Hidden. A shows them".to_owned()
-                },
-            ),
             SidebarRow::Exit => ("Exit".to_owned(), "Close Filepad".to_owned()),
         }
     }
@@ -267,7 +249,6 @@ impl Filepad {
                 self.sidebar_sel = self.sidebar_index(SidebarRow::Folder(first_hidden));
             }
             SidebarRow::Back => self.leave_more(),
-            SidebarRow::Hidden => self.toggle_hidden(),
             SidebarRow::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
     }
@@ -504,7 +485,6 @@ impl Filepad {
                 };
                 widgets::sidebar_marked_row(ui, label, highlighted, mark)
             }
-            Look::Toggle(on) => widgets::sidebar_toggle(ui, label, on, highlighted),
         };
         if scroll && highlighted {
             response.scroll_to_me(Some(Align::Center));
@@ -548,18 +528,8 @@ impl Filepad {
                 }
                 let used = ui.cursor().top() - top;
                 ui.add_space((height - used - footer_height(ui)).max(8.0));
-                let footer = [
-                    (
-                        SidebarRow::Hidden,
-                        "Hidden files".to_owned(),
-                        Look::Toggle(self.settings.show_hidden),
-                    ),
-                    (SidebarRow::Exit, "Exit".to_owned(), Look::Plain),
-                ];
-                for (row, label, look) in footer {
-                    let index = self.sidebar_index(row);
-                    self.entry(ui, index, &label, look, scroll, &mut clicks);
-                }
+                let exit = self.sidebar_index(SidebarRow::Exit);
+                self.entry(ui, exit, "Exit", Look::Plain, scroll, &mut clicks);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add_space(14.0);
@@ -610,7 +580,7 @@ impl Filepad {
 }
 
 fn footer_height(ui: &Ui) -> f32 {
-    2.0 * (widgets::SIDEBAR_ROW_HEIGHT + ui.spacing().item_spacing.y)
+    (widgets::SIDEBAR_ROW_HEIGHT + ui.spacing().item_spacing.y)
         + ui.text_style_height(&egui::TextStyle::Body)
         + 16.0
 }

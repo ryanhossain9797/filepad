@@ -32,6 +32,9 @@ pub(in crate::ui::widgets) fn paint_action(
         ActionIcon::Select(on) => paint_checklist(painter, rect, on, &fade),
         ActionIcon::ZoomIn => paint_setting(painter, rect, Icon::ZoomIn, &fade),
         ActionIcon::ZoomOut => paint_setting(painter, rect, Icon::ZoomOut, &fade),
+        ActionIcon::ZoomReset => paint_setting(painter, rect, Icon::ZoomReset, &fade),
+        ActionIcon::Hidden(true) => paint_setting(painter, rect, Icon::Reveal, &fade),
+        ActionIcon::Hidden(false) => paint_setting(painter, rect, Icon::Conceal, &fade),
         ActionIcon::Eject => {
             paint_drive(painter, rect, &fade);
             paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {

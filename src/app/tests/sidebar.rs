@@ -217,12 +217,12 @@ fn moving_a_folder_when_some_dont_fit_happens_in_the_full_list() {
 #[test]
 fn growing_the_window_keeps_the_selected_row() {
     let mut pad = Pad::sized([1280.0, 800.0], with_sidebar(MANY));
-    pad.go_to_sidebar_row(2);
-    assert_eq!(row(&pad), SidebarRow::Hidden);
+    pad.go_to_sidebar_row(1);
+    assert_eq!(row(&pad), SidebarRow::Exit);
     pad.harness.set_size(egui::vec2(1280.0, 1600.0));
     pad.harness.run_steps(3);
     assert!(pad.harness.query_by_label("More…").is_none());
-    assert_eq!(row(&pad), SidebarRow::Hidden);
+    assert_eq!(row(&pad), SidebarRow::Exit);
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn drives_sit_with_root_and_trash_and_stay_visible_when_folders_dont_fit() {
         rows[more - 1],
         SidebarRow::Folder(more - app.places.len() - 2)
     );
-    assert_eq!(rows[more + 1], SidebarRow::Hidden);
+    assert_eq!(rows[more + 1], SidebarRow::Exit);
     assert!(pad.harness.query_by_label("Ventoy").is_some());
     assert!(pad.harness.query_by_label("Exit").is_some());
 }

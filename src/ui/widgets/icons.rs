@@ -23,6 +23,8 @@ pub enum ActionIcon {
     Select(bool),
     ZoomIn,
     ZoomOut,
+    ZoomReset,
+    Hidden(bool),
 }
 
 #[derive(Clone, Copy)]

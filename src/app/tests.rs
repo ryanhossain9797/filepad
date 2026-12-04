@@ -429,14 +429,26 @@ fn hidden_files_can_be_hidden_and_the_choice_is_saved() {
         folders(home);
         fs::write(home.join(".dotfile"), "").unwrap();
     });
-    assert!(pad.app().entries.iter().any(|e| e.name == ".dotfile"));
-    pad.go_to_sidebar_row(2);
+    let dotfile = |pad: &Pad| pad.app().entries.iter().any(|e| e.name == ".dotfile");
+    assert!(dotfile(&pad));
+    let home = pad.home.path().to_path_buf();
+    pad.go_to_sidebar_row(0);
     pad.press(A);
-    assert!(!pad.app().entries.iter().any(|e| e.name == ".dotfile"));
+    pad.go_to_action(Action::Hidden);
+    pad.press(A);
+    assert!(matches!(pad.app().view, View::Settings));
     let saved = fs::read_to_string(pad.path(".config/filepad/settings.toml")).unwrap();
     assert!(saved.contains("show_hidden = false"));
+    pad.harness.state_mut().open(home.clone(), None);
+    pad.settle();
+    assert!(!dotfile(&pad));
+    pad.go_to_sidebar_row(0);
     pad.press(A);
-    assert!(pad.app().entries.iter().any(|e| e.name == ".dotfile"));
+    pad.go_to_action(Action::Hidden);
+    pad.press(A);
+    pad.harness.state_mut().open(home, None);
+    pad.settle();
+    assert!(dotfile(&pad));
 }
 
 #[test]
@@ -530,10 +542,12 @@ fn the_settings_folder_zooms_live_reflows_and_saves() {
     pad.press(A);
     assert!(matches!(pad.app().view, View::Settings));
     assert_eq!(pad.app().focus, Focus::Grid);
-    assert_eq!(pad.app().tile_count(), 2);
+    assert_eq!(pad.app().tile_count(), 4);
     assert!(pad.harness.query_by_label("Settings").is_some());
     assert!(pad.harness.query_by_label("Zoom +").is_some());
     assert!(pad.harness.query_by_label("Zoom −").is_some());
+    assert!(pad.harness.query_by_label("Reset zoom").is_some());
+    assert!(pad.harness.query_by_label("Hidden files").is_some());
     pad.press(A);
     assert_eq!(pad.app().scale.percent(), 110);
     assert!(pad.app().cols < cols);
@@ -544,9 +558,11 @@ fn the_settings_folder_zooms_live_reflows_and_saves() {
     );
     pad.presses(&[Right, A, A]);
     assert_eq!(pad.app().scale.percent(), 90);
+    pad.presses(&[Right, A]);
+    assert_eq!(pad.app().scale.percent(), 100);
     pad.press(B);
     assert!(matches!(pad.app().view, View::Settings));
-    pad.presses(&[Left, Left, Down, A]);
+    pad.presses(&[Left, Left, Left, Down, A]);
     pad.settle();
     assert!(matches!(pad.app().view, View::Folder));
     assert_eq!(pad.app().cwd, Path::new("/"));

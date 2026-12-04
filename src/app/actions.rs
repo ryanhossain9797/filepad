@@ -20,6 +20,8 @@ pub(super) enum Action {
     EmptyTrash,
     ZoomIn,
     ZoomOut,
+    ZoomReset,
+    Hidden,
 }
 
 const ACTIONS: [Action; 6] = [
@@ -33,7 +35,12 @@ const ACTIONS: [Action; 6] = [
 
 const TRASH_ACTIONS: [Action; 2] = [Action::EmptyTrash, Action::Select];
 
-const SETTINGS: [Action; 2] = [Action::ZoomIn, Action::ZoomOut];
+const SETTINGS: [Action; 4] = [
+    Action::ZoomIn,
+    Action::ZoomOut,
+    Action::ZoomReset,
+    Action::Hidden,
+];
 
 pub(super) enum Tile<'a> {
     Entry(&'a Entry),
@@ -122,6 +129,16 @@ impl Filepad {
                 "Zoom −".to_owned(),
                 self.scale.percent() > 50,
             ),
+            Action::ZoomReset => (
+                ActionIcon::ZoomReset,
+                "Reset zoom".to_owned(),
+                self.scale.percent() != 100,
+            ),
+            Action::Hidden => (
+                ActionIcon::Hidden(self.settings.show_hidden),
+                "Hidden files".to_owned(),
+                true,
+            ),
         }
     }
 
@@ -134,20 +151,19 @@ impl Filepad {
                 "A ticks items, Start acts on them. A here or B turns it off"
             }
             Action::Select => "Tick several items, then press Start to act on all of them",
-            Action::ZoomIn | Action::ZoomOut => {
+            Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
+                let does = match action {
+                    Action::ZoomIn => "makes everything larger",
+                    Action::ZoomOut => "makes everything smaller",
+                    _ => "puts it back to 100%",
+                };
                 return (
                     format!("Zoom {}%", self.scale.percent()),
-                    format!(
-                        "A makes everything {} on {}",
-                        if action == Action::ZoomIn {
-                            "larger"
-                        } else {
-                            "smaller"
-                        },
-                        self.scale.display_name()
-                    ),
+                    format!("A {does} on {}", self.scale.display_name()),
                 );
             }
+            Action::Hidden if self.settings.show_hidden => "Shown, dimmed. A hides them",
+            Action::Hidden => "Hidden. A shows them",
             Action::EmptyTrash if self.entries.is_empty() => "The Trash is empty",
             Action::EmptyTrash => "Delete everything in the Trash forever",
             Action::Clipboard => match &self.staged {
@@ -184,6 +200,8 @@ impl Filepad {
             Action::Select => self.toggle_select_mode(),
             Action::ZoomIn => self.zoom(ZoomAction::In),
             Action::ZoomOut => self.zoom(ZoomAction::Out),
+            Action::ZoomReset => self.zoom(ZoomAction::Reset),
+            Action::Hidden => self.toggle_hidden(),
             Action::Clipboard if self.staged.is_some() => {
                 self.leave_select_mode();
                 self.open_stage_popup();

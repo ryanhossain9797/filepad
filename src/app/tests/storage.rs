@@ -54,12 +54,12 @@ fn sidebar_lists_and_opens_mounted_usb_and_sd_volumes() {
 #[test]
 fn hotplug_preserves_selected_settings_and_volume_identity() {
     let mut pad = Pad::new(folders);
-    pad.go_to_sidebar_row(2);
+    pad.go_to_sidebar_row(1);
     let usb = volume("usb", "USB Games", Some(pad.path("alpha")));
     update(&mut pad, vec![usb.clone()]);
     assert_eq!(
         pad.app().sidebar_row(pad.app().sidebar_sel),
-        SidebarRow::Hidden
+        SidebarRow::Exit
     );
     pad.presses(&[Up, Up]);
     assert_eq!(
