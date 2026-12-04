@@ -38,6 +38,10 @@ fn trash_lists_restores_and_empties() {
                 pad.app().tile(0),
                 Some(Tile::Action(Action::EmptyTrash))
             ));
+            assert!(matches!(
+                pad.app().tile(1),
+                Some(Tile::Action(Action::Select))
+            ));
             assert_eq!(pad.app().focus, Focus::Grid);
             assert_eq!(pad.selected_name(), "note.txt");
             assert!(

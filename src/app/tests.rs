@@ -995,6 +995,22 @@ fn a_file_made_outside_filepad_appears_and_the_selection_stays() {
 }
 
 #[test]
+fn settings_ignore_start_and_folder_changes() {
+    let mut pad = Pad::new(folders);
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    pad.press(Start);
+    assert!(pad.item_popup().is_none());
+    fs::write(pad.path("new.txt"), "").unwrap();
+    pad.harness.state_mut().reload();
+    pad.settle();
+    assert!(matches!(pad.app().view, View::Settings));
+    assert!(pad.app().entries.is_empty());
+    assert!(pad.app().listing.is_none());
+    assert_eq!(pad.app().tile_count(), 4);
+}
+
+#[test]
 fn zoom_greys_out_at_its_limits() {
     let mut pad = Pad::new(folders);
     pad.go_to_sidebar_row(0);
