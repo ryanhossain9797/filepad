@@ -2,10 +2,11 @@ use egui::Context;
 
 use std::path::PathBuf;
 
-use super::{Filepad, Overlay};
+use super::{Filepad, Overlay, View};
 use crate::embedded::{EmbeddedApp, NameApp};
 use crate::files::entries::{Entry, Kind};
 use crate::ui::popup::{ItemAction, ItemPopup};
+use crate::ui::scale::ZoomAction;
 use crate::ui::widgets::ActionIcon;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,16 +15,37 @@ pub(super) enum Action {
     NewFolder,
     Terminal,
     Clipboard,
+    Select,
     RemoveDrive,
     EmptyTrash,
+    Zoom(ZoomAction),
+    Hidden,
 }
 
-const ACTIONS: [Action; 5] = [
+const FOLDER_ACTIONS: [Action; 5] = [
     Action::NewFile,
     Action::NewFolder,
     Action::Terminal,
     Action::Clipboard,
+    Action::Select,
+];
+
+const DRIVE_ACTIONS: [Action; 6] = [
+    Action::NewFile,
+    Action::NewFolder,
+    Action::Terminal,
+    Action::Clipboard,
+    Action::Select,
     Action::RemoveDrive,
+];
+
+const TRASH_ACTIONS: [Action; 2] = [Action::EmptyTrash, Action::Select];
+
+const SETTINGS_ACTIONS: [Action; 4] = [
+    Action::Zoom(ZoomAction::In),
+    Action::Zoom(ZoomAction::Out),
+    Action::Zoom(ZoomAction::Reset),
+    Action::Hidden,
 ];
 
 pub(super) enum Tile<'a> {
@@ -37,11 +59,12 @@ impl Filepad {
     }
 
     fn actions(&self) -> &'static [Action] {
-        if self.trash.is_some() {
-            return &[Action::EmptyTrash];
+        match self.view {
+            View::Trash(_) => &TRASH_ACTIONS,
+            View::Settings => &SETTINGS_ACTIONS,
+            View::Folder if self.drive_here.is_some() => &DRIVE_ACTIONS,
+            View::Folder => &FOLDER_ACTIONS,
         }
-        let shown = if self.drive_here.is_some() { 5 } else { 4 };
-        &ACTIONS[..shown]
     }
 
     pub(super) fn tile_count(&self) -> usize {
@@ -91,11 +114,33 @@ impl Filepad {
                 Some(staged) => (staged.op.tile_icon(), staged.op.label().to_owned(), true),
                 None => (ActionIcon::Paste, "Clipboard empty".to_owned(), false),
             },
+            Action::Select => (
+                ActionIcon::Select(self.select_mode),
+                self.select_label(),
+                true,
+            ),
             Action::RemoveDrive => (ActionIcon::Eject, "Remove safely".to_owned(), true),
             Action::EmptyTrash => (
                 ActionIcon::EmptyTrash,
                 "Empty trash".to_owned(),
                 !self.entries.is_empty(),
+            ),
+            Action::Zoom(zoom) => {
+                let label = match zoom {
+                    ZoomAction::In => "Zoom +",
+                    ZoomAction::Out => "Zoom −",
+                    ZoomAction::Reset => "Reset zoom",
+                };
+                (
+                    ActionIcon::Zoom(zoom),
+                    label.to_owned(),
+                    self.scale.would_change(zoom),
+                )
+            }
+            Action::Hidden => (
+                ActionIcon::Hidden(self.settings.show_hidden),
+                "Hidden files".to_owned(),
+                true,
             ),
         }
     }
@@ -105,6 +150,23 @@ impl Filepad {
             Action::NewFile => "Create an empty file in this folder",
             Action::NewFolder => "Create a folder in this folder",
             Action::Terminal => "A shell in this folder. It keeps running when hidden",
+            Action::Select if self.select_mode => {
+                "A ticks items, Start acts on them. A here or B turns it off"
+            }
+            Action::Select => "Tick several items, then press Start to act on all of them",
+            Action::Zoom(zoom) => {
+                let does = match zoom {
+                    ZoomAction::In => "makes everything larger",
+                    ZoomAction::Out => "makes everything smaller",
+                    ZoomAction::Reset => "puts it back to 100%",
+                };
+                return (
+                    format!("Zoom {}%", self.scale.percent()),
+                    format!("A {does} on {}", self.scale.display_name()),
+                );
+            }
+            Action::Hidden if self.settings.show_hidden => "Shown, dimmed. A hides them",
+            Action::Hidden => "Hidden. A shows them",
             Action::EmptyTrash if self.entries.is_empty() => "The Trash is empty",
             Action::EmptyTrash => "Delete everything in the Trash forever",
             Action::Clipboard => match &self.staged {
@@ -138,6 +200,9 @@ impl Filepad {
                 self.open_app(EmbeddedApp::Name(NameApp::create(self.cwd.clone(), folder)));
             }
             Action::Terminal => self.open_terminal(ctx),
+            Action::Select => self.toggle_select_mode(),
+            Action::Zoom(zoom) => self.zoom(zoom),
+            Action::Hidden => self.toggle_hidden(),
             Action::Clipboard if self.staged.is_some() => {
                 self.leave_select_mode();
                 self.open_stage_popup();
@@ -161,5 +226,21 @@ impl Filepad {
                 None => self.show_info("This drive isn't connected anymore"),
             },
         }
+    }
+
+    pub(super) fn select_label(&self) -> String {
+        if self.select_mode {
+            format!("{} selected", self.selected.len())
+        } else {
+            "Select".to_owned()
+        }
+    }
+
+    fn zoom(&mut self, action: ZoomAction) {
+        if let Err(why) = self.scale.change(action, &mut self.settings) {
+            self.show_error(why);
+        }
+        self.scroll_to_sel = true;
+        self.egui_ctx.request_repaint();
     }
 }

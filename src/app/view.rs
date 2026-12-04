@@ -19,6 +19,8 @@ impl Filepad {
                 ui.add_space(6.0);
                 let path = if self.shows_trash() {
                     "Trash".to_owned()
+                } else if self.shows_settings() {
+                    "Settings".to_owned()
                 } else {
                     self.shown_path().display().to_string()
                 };
@@ -88,7 +90,7 @@ impl Filepad {
             }
         } else if let Some(i) = clicked
             && self.entry_at(i).is_none_or(|entry| {
-                entry.kind == Kind::Parent || (entry.kind == Kind::Folder && self.trash.is_none())
+                entry.kind == Kind::Parent || (entry.kind == Kind::Folder && !self.in_trash())
             })
         {
             self.activate(i, ctx);
@@ -162,9 +164,7 @@ impl Filepad {
                                         let check = (self.select_mode
                                             && entry.kind != Kind::Parent)
                                             .then(|| self.selected.contains(&entry.path));
-                                        let thumbnail = self
-                                            .trash
-                                            .is_none()
+                                        let thumbnail = (!self.in_trash())
                                             .then(|| self.thumbnails.get(entry))
                                             .flatten();
                                         widgets::tile(
@@ -212,9 +212,8 @@ impl Filepad {
             Kind::File => entries::format_size(entry.size),
         };
         let from = self
-            .trash
+            .trashed()
             .iter()
-            .flatten()
             .find(|item| trash::key(item) == entry.path);
         match from {
             Some(item) => format!("{kind} · from {}", item.original_parent.display()),

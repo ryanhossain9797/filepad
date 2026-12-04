@@ -2,7 +2,6 @@ mod choice;
 mod drive;
 mod folder;
 mod item;
-mod zoom;
 
 use egui::{FontId, RichText, Sense, Ui, pos2, vec2};
 
@@ -13,7 +12,6 @@ pub use self::choice::{StageAction, StagePopup};
 pub use self::drive::DrivePopup;
 pub use self::folder::{FolderAction, FolderPopup};
 pub use self::item::{Applies, FileActions, ItemAction, ItemPopup};
-pub use self::zoom::ZoomPopup;
 
 const WIDTH: f32 = 360.0;
 const COLS: usize = 3;

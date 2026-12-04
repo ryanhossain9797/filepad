@@ -1,7 +1,8 @@
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, pos2, vec2};
 
-use super::{ActionIcon, paint_file, paint_folder};
+use super::{ActionIcon, Icon, paint_checkbox, paint_file, paint_folder, paint_icon, paint_page};
 use crate::files::file_type::FileType;
+use crate::ui::scale::ZoomAction;
 
 pub(in crate::ui::widgets) fn paint_action(
     painter: &Painter,
@@ -29,6 +30,19 @@ pub(in crate::ui::widgets) fn paint_action(
             });
         }
         ActionIcon::Paste => paint_clipboard_board(painter, rect, &fade),
+        ActionIcon::Select(on) => paint_checklist(painter, rect, on, &fade),
+        ActionIcon::Zoom(zoom) => {
+            let (glyph, colors) = match zoom {
+                ZoomAction::In => (Icon::ZoomIn, MINT),
+                ZoomAction::Out => (Icon::ZoomOut, AMBER),
+                ZoomAction::Reset => (Icon::ZoomReset, SKY),
+            };
+            paint_setting(painter, rect, glyph, colors, &fade);
+        }
+        ActionIcon::Hidden(shown) => {
+            let glyph = if shown { Icon::Reveal } else { Icon::Conceal };
+            paint_setting(painter, rect, glyph, PINK, &fade);
+        }
         ActionIcon::Eject => {
             paint_drive(painter, rect, &fade);
             paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {
@@ -219,4 +233,58 @@ fn paint_clipboard_board(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) 
         vec2(board.width() * 0.45, 9.0),
     );
     painter.rect_filled(clip, CornerRadius::same(3), fade(Color32::from_gray(0x9A)));
+}
+
+const MINT: (Color32, Color32) = (
+    Color32::from_rgb(0x6F, 0xD3, 0xA8),
+    Color32::from_rgb(0x17, 0x4A, 0x36),
+);
+const AMBER: (Color32, Color32) = (
+    Color32::from_rgb(0xF2, 0xC3, 0x5B),
+    Color32::from_rgb(0x5C, 0x45, 0x12),
+);
+const SKY: (Color32, Color32) = (
+    Color32::from_rgb(0x8E, 0xC8, 0xF5),
+    Color32::from_rgb(0x1F, 0x3F, 0x5C),
+);
+const PINK: (Color32, Color32) = (
+    Color32::from_rgb(0xE8, 0x8F, 0xC7),
+    Color32::from_rgb(0x5C, 0x1E, 0x45),
+);
+
+fn paint_setting(
+    painter: &Painter,
+    rect: Rect,
+    icon: Icon,
+    (paper, ink): (Color32, Color32),
+    fade: &impl Fn(Color32) -> Color32,
+) {
+    paint_page(painter, rect, fade(paper), fade(ink));
+    let glyph = Rect::from_center_size(
+        rect.center() + vec2(0.0, rect.height() * 0.1),
+        vec2(rect.height() * 0.5, rect.height() * 0.5),
+    );
+    paint_icon(painter, glyph, icon, fade(ink), fade(paper));
+}
+
+fn paint_checklist(painter: &Painter, rect: Rect, on: bool, fade: &impl Fn(Color32) -> Color32) {
+    let size = rect.height() * 0.22;
+    let line = Stroke::new(3.0, fade(Color32::from_gray(0xA8)));
+    let left = rect.center().x - rect.height() * 0.4;
+    for i in 0..3 {
+        let y = rect.top() + rect.height() * (0.2 + 0.3 * i as f32);
+        let check = Rect::from_center_size(pos2(left + size * 0.5, y), vec2(size, size));
+        paint_checkbox(
+            painter,
+            check,
+            on,
+            fade(GREEN),
+            fade(Color32::from_gray(0xC8)),
+        );
+        painter.hline(
+            (check.right() + 8.0)..=(rect.center().x + rect.height() * 0.4),
+            y,
+            line,
+        );
+    }
 }

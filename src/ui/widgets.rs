@@ -294,34 +294,6 @@ fn paint_tile_label(ui: &Ui, rect: Rect, label: &str, color: Color32) {
     );
 }
 
-pub fn sidebar_toggle(ui: &mut Ui, label: &str, on: bool, highlighted: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), SIDEBAR_ROW_HEIGHT),
-        Sense::click(),
-    );
-    let visuals = ui.visuals();
-    let color = if highlighted {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), visuals.selection.bg_fill);
-        visuals.selection.stroke.color
-    } else {
-        visuals.text_color()
-    };
-    let check = Rect::from_center_size(
-        pos2(rect.left() + 14.0 + CHECK_SIZE / 2.0, rect.center().y),
-        Vec2::splat(CHECK_SIZE - 4.0),
-    );
-    paint_checkbox(ui.painter(), check, on, color, color);
-    ui.painter().text(
-        pos2(check.right() + 10.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        TextStyle::Body.resolve(ui.style()),
-        color,
-    );
-    response
-}
-
 pub fn stack(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(TILE.x, ICON_HEIGHT + 16.0), Sense::hover());
     let page = vec2(50.0, 62.0);

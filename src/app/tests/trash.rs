@@ -4,8 +4,13 @@ use crate::files::trash::tests::in_own_trash;
 use crate::platform::storage::{Event, Volume};
 
 fn open_trash(pad: &mut Pad) {
-    let trash = pad.app().places.iter().position(|p| p.trash).unwrap();
-    pad.go_to_sidebar_row_from_root(0);
+    let trash = pad
+        .app()
+        .places
+        .iter()
+        .position(|p| matches!(p.kind, crate::app::PlaceKind::Trash))
+        .unwrap();
+    pad.go_to_sidebar_row(0);
     for _ in 0..trash {
         pad.press(Down);
     }
@@ -33,6 +38,10 @@ fn trash_lists_restores_and_empties() {
                 pad.app().tile(0),
                 Some(Tile::Action(Action::EmptyTrash))
             ));
+            assert!(matches!(
+                pad.app().tile(1),
+                Some(Tile::Action(Action::Select))
+            ));
             assert_eq!(pad.app().focus, Focus::Grid);
             assert_eq!(pad.selected_name(), "note.txt");
             assert!(
@@ -56,7 +65,7 @@ fn trash_lists_restores_and_empties() {
                 app.entries.iter().any(|e| e.name == "keep.txt")
             });
 
-            pad.press(Up);
+            pad.go_to_action(Action::EmptyTrash);
             pad.press(A);
             assert!(pad.item_popup().is_some());
             pad.press(B);
