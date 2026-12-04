@@ -1001,8 +1001,16 @@ fn zoom_greys_out_at_its_limits() {
     pad.press(A);
     pad.presses(&[A; 12]);
     assert_eq!(pad.app().scale.percent(), 200);
-    assert!(!pad.app().action_option(Action::ZoomIn).2);
-    assert!(pad.app().action_option(Action::ZoomOut).2);
+    assert!(
+        !pad.app()
+            .action_option(Action::Zoom(crate::ui::scale::ZoomAction::In))
+            .2
+    );
+    assert!(
+        pad.app()
+            .action_option(Action::Zoom(crate::ui::scale::ZoomAction::Out))
+            .2
+    );
 }
 
 fn slow_listing(dir: &Path) -> std::io::Result<Vec<crate::files::entries::Entry>> {

@@ -67,16 +67,14 @@ struct Keep {
     scroll: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum PlaceKind {
     Settings,
-    Folder,
+    Folder(PathBuf),
     Trash,
 }
 
 struct Place {
     label: &'static str,
-    path: PathBuf,
     kind: PlaceKind,
 }
 
@@ -329,16 +327,24 @@ impl Filepad {
         self.listing = None;
         self.refresh_again = false;
         self.leave_select_mode();
-        self.entries.clear();
-        self.view = View::Settings;
-        self.cwd.clone_from(&self.home);
-        self.resolved_cwd.clone_from(&self.home);
-        self.drive_here = None;
+        self.landing = true;
+        let home = self.home.clone();
+        self.show_view(View::Settings, home.clone(), home, Vec::new());
         self.grid_sel = self.first_action();
         self.focus = Focus::Grid;
-        self.landing = true;
-        self.scroll_to_sel = true;
+    }
+
+    fn show_view(&mut self, view: View, dir: PathBuf, resolved: PathBuf, entries: Vec<Entry>) {
+        self.entries = entries;
+        self.cwd = dir;
+        self.resolved_cwd = resolved;
+        self.view = view;
+        self.drive_here = match self.view {
+            View::Folder => self.current_volume().map(|volume| volume.id.clone()),
+            View::Trash(_) | View::Settings => None,
+        };
         self.shown = true;
+        self.scroll_to_sel = true;
     }
 
     fn in_trash(&self) -> bool {
@@ -465,26 +471,18 @@ impl Filepad {
             self.leave_select_mode();
             self.landing = true;
         }
-        self.entries = entries;
-        self.resolved_cwd = folder.resolved;
         self.watch
             .follow(&if trash { dir.join("info") } else { dir.clone() });
-        self.cwd = dir;
-        self.view = if trash {
+        let view = if trash {
             View::Trash(folder.trashed)
         } else {
             View::Folder
         };
-        self.drive_here = self
-            .current_volume()
-            .filter(|_| !trash)
-            .map(|volume| volume.id.clone());
+        self.show_view(view, dir, folder.resolved, entries);
         self.grid_sel = position.map_or_else(|| self.first_action(), |i| self.tile_of_entry(i));
-        self.shown = true;
         if !moved_meanwhile {
             self.focus = Focus::Grid;
         }
-        self.scroll_to_sel = true;
         if let Some(keep) = keep {
             let kept = select
                 .is_some_and(|path| self.entry_at(self.grid_sel).is_some_and(|e| e.path == path));
@@ -742,22 +740,20 @@ fn places(home: &Path) -> Vec<Place> {
     vec![
         Place {
             label: "Settings",
-            path: PathBuf::new(),
             kind: PlaceKind::Settings,
         },
         Place {
             label: "Root",
-            path: home
-                .ancestors()
-                .last()
-                .filter(|root| root.has_root())
-                .unwrap_or(Path::new("/"))
-                .to_owned(),
-            kind: PlaceKind::Folder,
+            kind: PlaceKind::Folder(
+                home.ancestors()
+                    .last()
+                    .filter(|root| root.has_root())
+                    .unwrap_or(Path::new("/"))
+                    .to_owned(),
+            ),
         },
         Place {
             label: "Trash",
-            path: trash::home(),
             kind: PlaceKind::Trash,
         },
     ]

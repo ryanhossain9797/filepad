@@ -8,7 +8,7 @@ fn open_trash(pad: &mut Pad) {
         .app()
         .places
         .iter()
-        .position(|p| p.kind == crate::app::PlaceKind::Trash)
+        .position(|p| matches!(p.kind, crate::app::PlaceKind::Trash))
         .unwrap();
     pad.go_to_sidebar_row(0);
     for _ in 0..trash {

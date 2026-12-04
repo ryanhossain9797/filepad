@@ -18,13 +18,19 @@ pub(super) enum Action {
     Select,
     RemoveDrive,
     EmptyTrash,
-    ZoomIn,
-    ZoomOut,
-    ZoomReset,
+    Zoom(ZoomAction),
     Hidden,
 }
 
-const ACTIONS: [Action; 6] = [
+const FOLDER_ACTIONS: [Action; 5] = [
+    Action::NewFile,
+    Action::NewFolder,
+    Action::Terminal,
+    Action::Clipboard,
+    Action::Select,
+];
+
+const DRIVE_ACTIONS: [Action; 6] = [
     Action::NewFile,
     Action::NewFolder,
     Action::Terminal,
@@ -35,10 +41,10 @@ const ACTIONS: [Action; 6] = [
 
 const TRASH_ACTIONS: [Action; 2] = [Action::EmptyTrash, Action::Select];
 
-const SETTINGS: [Action; 4] = [
-    Action::ZoomIn,
-    Action::ZoomOut,
-    Action::ZoomReset,
+const SETTINGS_ACTIONS: [Action; 4] = [
+    Action::Zoom(ZoomAction::In),
+    Action::Zoom(ZoomAction::Out),
+    Action::Zoom(ZoomAction::Reset),
     Action::Hidden,
 ];
 
@@ -55,9 +61,9 @@ impl Filepad {
     fn actions(&self) -> &'static [Action] {
         match self.view {
             View::Trash(_) => &TRASH_ACTIONS,
-            View::Settings => &SETTINGS,
-            View::Folder if self.drive_here.is_some() => &ACTIONS,
-            View::Folder => &ACTIONS[..5],
+            View::Settings => &SETTINGS_ACTIONS,
+            View::Folder if self.drive_here.is_some() => &DRIVE_ACTIONS,
+            View::Folder => &FOLDER_ACTIONS,
         }
     }
 
@@ -119,21 +125,18 @@ impl Filepad {
                 "Empty trash".to_owned(),
                 !self.entries.is_empty(),
             ),
-            Action::ZoomIn => (
-                ActionIcon::ZoomIn,
-                "Zoom +".to_owned(),
-                self.scale.percent() < 200,
-            ),
-            Action::ZoomOut => (
-                ActionIcon::ZoomOut,
-                "Zoom −".to_owned(),
-                self.scale.percent() > 50,
-            ),
-            Action::ZoomReset => (
-                ActionIcon::ZoomReset,
-                "Reset zoom".to_owned(),
-                self.scale.percent() != 100,
-            ),
+            Action::Zoom(zoom) => {
+                let label = match zoom {
+                    ZoomAction::In => "Zoom +",
+                    ZoomAction::Out => "Zoom −",
+                    ZoomAction::Reset => "Reset zoom",
+                };
+                (
+                    ActionIcon::Zoom(zoom),
+                    label.to_owned(),
+                    self.scale.would_change(zoom),
+                )
+            }
             Action::Hidden => (
                 ActionIcon::Hidden(self.settings.show_hidden),
                 "Hidden files".to_owned(),
@@ -151,11 +154,11 @@ impl Filepad {
                 "A ticks items, Start acts on them. A here or B turns it off"
             }
             Action::Select => "Tick several items, then press Start to act on all of them",
-            Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
-                let does = match action {
-                    Action::ZoomIn => "makes everything larger",
-                    Action::ZoomOut => "makes everything smaller",
-                    _ => "puts it back to 100%",
+            Action::Zoom(zoom) => {
+                let does = match zoom {
+                    ZoomAction::In => "makes everything larger",
+                    ZoomAction::Out => "makes everything smaller",
+                    ZoomAction::Reset => "puts it back to 100%",
                 };
                 return (
                     format!("Zoom {}%", self.scale.percent()),
@@ -198,9 +201,7 @@ impl Filepad {
             }
             Action::Terminal => self.open_terminal(ctx),
             Action::Select => self.toggle_select_mode(),
-            Action::ZoomIn => self.zoom(ZoomAction::In),
-            Action::ZoomOut => self.zoom(ZoomAction::Out),
-            Action::ZoomReset => self.zoom(ZoomAction::Reset),
+            Action::Zoom(zoom) => self.zoom(zoom),
             Action::Hidden => self.toggle_hidden(),
             Action::Clipboard if self.staged.is_some() => {
                 self.leave_select_mode();
@@ -226,9 +227,7 @@ impl Filepad {
             },
         }
     }
-}
 
-impl Filepad {
     pub(super) fn select_label(&self) -> String {
         if self.select_mode {
             format!("{} selected", self.selected.len())

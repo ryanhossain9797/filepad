@@ -2,6 +2,7 @@ use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, pos2, vec2};
 
 use super::{ActionIcon, Icon, paint_checkbox, paint_file, paint_folder, paint_icon, paint_page};
 use crate::files::file_type::FileType;
+use crate::ui::scale::ZoomAction;
 
 pub(in crate::ui::widgets) fn paint_action(
     painter: &Painter,
@@ -30,11 +31,18 @@ pub(in crate::ui::widgets) fn paint_action(
         }
         ActionIcon::Paste => paint_clipboard_board(painter, rect, &fade),
         ActionIcon::Select(on) => paint_checklist(painter, rect, on, &fade),
-        ActionIcon::ZoomIn => paint_setting(painter, rect, Icon::ZoomIn, MINT, &fade),
-        ActionIcon::ZoomOut => paint_setting(painter, rect, Icon::ZoomOut, AMBER, &fade),
-        ActionIcon::ZoomReset => paint_setting(painter, rect, Icon::ZoomReset, SKY, &fade),
-        ActionIcon::Hidden(true) => paint_setting(painter, rect, Icon::Reveal, PINK, &fade),
-        ActionIcon::Hidden(false) => paint_setting(painter, rect, Icon::Conceal, PINK, &fade),
+        ActionIcon::Zoom(zoom) => {
+            let (glyph, colors) = match zoom {
+                ZoomAction::In => (Icon::ZoomIn, MINT),
+                ZoomAction::Out => (Icon::ZoomOut, AMBER),
+                ZoomAction::Reset => (Icon::ZoomReset, SKY),
+            };
+            paint_setting(painter, rect, glyph, colors, &fade);
+        }
+        ActionIcon::Hidden(shown) => {
+            let glyph = if shown { Icon::Reveal } else { Icon::Conceal };
+            paint_setting(painter, rect, glyph, PINK, &fade);
+        }
         ActionIcon::Eject => {
             paint_drive(painter, rect, &fade);
             paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {

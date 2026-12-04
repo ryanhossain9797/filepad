@@ -44,7 +44,7 @@ impl Sighting {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ZoomAction {
     Out,
     Reset,
@@ -90,16 +90,24 @@ impl Scale {
             .map_or("Current display", |d| d.name.as_str())
     }
 
+    fn zoomed(&self, action: ZoomAction) -> Zoom {
+        match action {
+            ZoomAction::Out => self.zoom.stepped(-1),
+            ZoomAction::Reset => Zoom::DEFAULT,
+            ZoomAction::In => self.zoom.stepped(1),
+        }
+    }
+
+    pub fn would_change(&self, action: ZoomAction) -> bool {
+        self.zoomed(action) != self.zoom
+    }
+
     pub fn change(
         &mut self,
         action: ZoomAction,
         settings: &mut Settings,
     ) -> Result<(), settings::Error> {
-        let zoom = match action {
-            ZoomAction::Out => self.zoom.stepped(-1),
-            ZoomAction::Reset => Zoom::DEFAULT,
-            ZoomAction::In => self.zoom.stepped(1),
-        };
+        let zoom = self.zoomed(action);
         if zoom == self.zoom {
             return Ok(());
         }

@@ -1,5 +1,7 @@
 use egui::{Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 
+use crate::ui::scale::ZoomAction;
+
 mod action;
 mod file;
 mod glyph;
@@ -21,9 +23,7 @@ pub enum ActionIcon {
     Eject,
     EmptyTrash,
     Select(bool),
-    ZoomIn,
-    ZoomOut,
-    ZoomReset,
+    Zoom(ZoomAction),
     Hidden(bool),
 }
 

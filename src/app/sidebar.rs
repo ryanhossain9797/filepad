@@ -157,14 +157,14 @@ impl Filepad {
         match self.sidebar_row(self.sidebar_sel) {
             SidebarRow::Place(i) => {
                 let place = &self.places[i];
-                let detail = match place.kind {
+                let detail = match &place.kind {
                     PlaceKind::Settings => {
                         "Filepad's settings, as files. A on one applies it".to_owned()
                     }
                     PlaceKind::Trash => {
                         "What you moved to Trash, to restore or delete forever".to_owned()
                     }
-                    PlaceKind::Folder => place.path.display().to_string(),
+                    PlaceKind::Folder(path) => path.display().to_string(),
                 };
                 (place.label.to_owned(), detail)
             }
@@ -230,13 +230,10 @@ impl Filepad {
 
     pub(super) fn run_sidebar(&mut self, index: usize, ctx: &egui::Context) {
         match self.sidebar_row(index) {
-            SidebarRow::Place(i) => match self.places[i].kind {
+            SidebarRow::Place(i) => match &self.places[i].kind {
                 PlaceKind::Settings => self.open_settings(),
                 PlaceKind::Trash => self.open_trash(),
-                PlaceKind::Folder => {
-                    let path = self.places[i].path.clone();
-                    self.open(path, None);
-                }
+                PlaceKind::Folder(path) => self.open(path.clone(), None),
             },
             SidebarRow::Volume(i) => self.open_volume(i),
             SidebarRow::Folder(i) => {
