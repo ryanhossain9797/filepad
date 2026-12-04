@@ -268,23 +268,44 @@ fn paint_setting(
 }
 
 fn paint_checklist(painter: &Painter, rect: Rect, on: bool, fade: &impl Fn(Color32) -> Color32) {
-    let size = rect.height() * 0.22;
-    let line = Stroke::new(3.0, fade(Color32::from_gray(0xA8)));
-    let left = rect.center().x - rect.height() * 0.4;
-    for i in 0..3 {
-        let y = rect.top() + rect.height() * (0.2 + 0.3 * i as f32);
-        let check = Rect::from_center_size(pos2(left + size * 0.5, y), vec2(size, size));
-        paint_checkbox(
-            painter,
-            check,
-            on,
-            fade(GREEN),
-            fade(Color32::from_gray(0xC8)),
-        );
+    let shift = rect.height() * 0.05;
+    let sheet = Rect::from_center_size(rect.center(), rect.size() * 0.94);
+    paint_page(
+        painter,
+        sheet.translate(vec2(shift, -shift)),
+        fade(Color32::from_rgb(0x8E, 0x95, 0x9E)),
+        fade(Color32::from_rgb(0x5A, 0x63, 0x70)),
+    );
+    let ink = fade(Color32::from_rgb(0x8A, 0x8A, 0x8A));
+    let page = paint_page(
+        painter,
+        sheet.translate(vec2(-shift, shift)),
+        fade(Color32::from_rgb(0xE4, 0xE4, 0xE4)),
+        ink,
+    );
+    let size = page.width() * 0.3;
+    let left = page.left() + page.width() * 0.16;
+    let line = Stroke::new(page.width() * 0.07, ink);
+    for row in [0.45, 0.75] {
+        let y = page.top() + page.height() * row;
+        let check = Rect::from_min_size(pos2(left, y - size * 0.5), vec2(size, size));
+        paint_checkbox(painter, check, on, fade(GREEN), ink);
         painter.hline(
-            (check.right() + 8.0)..=(rect.center().x + rect.height() * 0.4),
+            (check.right() + page.width() * 0.1)..=(page.right() - page.width() * 0.16),
             y,
             line,
         );
+    }
+    if on {
+        paint_badge(painter, rect, GREEN, fade, |painter, c, r, white| {
+            painter.line(
+                vec![
+                    pos2(c.x - r * 0.45, c.y + r * 0.02),
+                    pos2(c.x - r * 0.12, c.y + r * 0.35),
+                    pos2(c.x + r * 0.48, c.y - r * 0.32),
+                ],
+                Stroke::new(2.5, white),
+            );
+        });
     }
 }
