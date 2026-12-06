@@ -8,7 +8,7 @@ for tool in resvg usvg; do
         exit 1
     fi
 done
-if ! fc-list : family | grep -qx Ubuntu; then
+if ! fc-list : family | grep -x Ubuntu >/dev/null; then
     echo "the Ubuntu font is needed for the wordmark" >&2
     exit 1
 fi
@@ -78,10 +78,9 @@ wordmark() {
     echo '<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="620" viewBox="0 0 1920 620">'
     defs
     cat <<'EOF'
-<linearGradient id="fadeL" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#151515" stop-opacity=".97"/><stop offset=".42" stop-color="#151515" stop-opacity=".55"/><stop offset=".7" stop-color="#151515" stop-opacity="0"/></linearGradient>
-<linearGradient id="fadeB" x1="0" x2="0" y1="0" y2="1"><stop offset=".55" stop-color="#151515" stop-opacity="0"/><stop offset="1" stop-color="#151515" stop-opacity=".85"/></linearGradient>
-<rect width="1920" height="620" fill="#151515"/>
-<rect x="-40" y="24" width="2000" height="640" rx="22" fill="#232323"/>
+<linearGradient id="fadeL" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#222222" stop-opacity=".97"/><stop offset=".42" stop-color="#222222" stop-opacity=".55"/><stop offset=".7" stop-color="#222222" stop-opacity="0"/></linearGradient>
+<linearGradient id="fadeB" x1="0" x2="0" y1="0" y2="1"><stop offset=".55" stop-color="#222222" stop-opacity="0"/><stop offset="1" stop-color="#222222" stop-opacity=".85"/></linearGradient>
+<rect width="1920" height="620" fill="#222222"/>
 EOF
     grid 0 40 12 4 160 150 0 21
     echo '<rect width="1920" height="620" fill="url(#fadeL)"/><rect width="1920" height="620" fill="url(#fadeB)"/></svg>'
@@ -91,9 +90,8 @@ EOF
     echo '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900" viewBox="0 0 600 900">'
     defs
     cat <<'EOF'
-<linearGradient id="fade" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#151515" stop-opacity=".1"/><stop offset=".42" stop-color="#151515" stop-opacity=".75"/><stop offset=".56" stop-color="#151515" stop-opacity="1"/></linearGradient>
-<rect width="600" height="900" fill="#151515"/>
-<rect x="24" y="24" width="552" height="852" rx="22" fill="#232323"/>
+<linearGradient id="fade" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#222222" stop-opacity=".1"/><stop offset=".42" stop-color="#222222" stop-opacity=".75"/><stop offset=".56" stop-color="#222222" stop-opacity="1"/></linearGradient>
+<rect width="600" height="900" fill="#222222"/>
 EOF
     grid 30 40 3 5 180 150 3 4
     echo '<rect width="600" height="900" fill="url(#fade)"/>'
@@ -106,9 +104,8 @@ EOF
     echo '<svg xmlns="http://www.w3.org/2000/svg" width="920" height="430" viewBox="0 0 920 430">'
     defs
     cat <<'EOF'
-<linearGradient id="fade" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#151515" stop-opacity="1"/><stop offset=".45" stop-color="#151515" stop-opacity=".95"/><stop offset=".8" stop-color="#151515" stop-opacity=".55"/><stop offset="1" stop-color="#151515" stop-opacity=".3"/></linearGradient>
-<rect width="920" height="430" fill="#151515"/>
-<rect x="20" y="20" width="880" height="390" rx="20" fill="#232323"/>
+<linearGradient id="fade" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#222222" stop-opacity="1"/><stop offset=".45" stop-color="#222222" stop-opacity=".95"/><stop offset=".8" stop-color="#222222" stop-opacity=".55"/><stop offset="1" stop-color="#222222" stop-opacity=".3"/></linearGradient>
+<rect width="920" height="430" fill="#222222"/>
 EOF
     grid 20 26 7 3 130 128 7
     echo '<rect width="920" height="430" fill="url(#fade)"/>'

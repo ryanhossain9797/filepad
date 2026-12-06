@@ -1,9 +1,9 @@
 <svg width="600" height="900" xmlns="http://www.w3.org/2000/svg">
     <defs>
         <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1" gradientUnits="userSpaceOnUse" gradientTransform="matrix(600 0 0 900 0 0)">
-            <stop offset="0" stop-color="#151515" stop-opacity="0.1"/>
-            <stop offset="0.42" stop-color="#151515" stop-opacity="0.75"/>
-            <stop offset="0.56" stop-color="#151515"/>
+            <stop offset="0" stop-color="#222222" stop-opacity="0.1"/>
+            <stop offset="0.42" stop-color="#222222" stop-opacity="0.75"/>
+            <stop offset="0.56" stop-color="#222222"/>
         </linearGradient>
         <clipPath id="clipPath1">
             <path fill="#000000" stroke="none" d="M 89 73 L 152 73 L 152 122 L 89 122 Z"/>
@@ -54,8 +54,7 @@
             <path fill="#000000" stroke="none" d="M 150 420 L 450 420 L 450 720 L 150 720 Z"/>
         </clipPath>
     </defs>
-    <path fill="#151515" stroke="none" d="M 0 0 L 600 0 L 600 900 L 0 900 Z"/>
-    <path fill="#232323" stroke="none" d="M 46 24 L 554 24 C 566.15027 24 576 33.849735 576 46 L 576 854 C 576 866.1502 566.15027 876 554 876 L 46 876 C 33.849735 876 24 866.1502 24 854 L 24 46 C 24 33.849735 33.849735 24 46 24 Z"/>
+    <path fill="#222222" stroke="none" d="M 0 0 L 600 0 L 600 900 L 0 900 Z"/>
     <g clip-path="url(#clipPath1)">
         <g>
             <g transform="matrix(0.6282051 0 0 0.6282051 89.089745 73)">
