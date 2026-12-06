@@ -39,6 +39,7 @@ fn entry(item: &TrashItem) -> Entry {
         name,
         kind,
         size,
+        executable: false,
         modified: None,
     }
 }

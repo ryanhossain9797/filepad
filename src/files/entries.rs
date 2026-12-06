@@ -21,6 +21,7 @@ pub struct Entry {
     pub kind: Kind,
     pub file_type: FileType,
     pub size: u64,
+    pub executable: bool,
     pub modified: Option<SystemTime>,
 }
 
@@ -36,6 +37,7 @@ pub fn load_dir(dir: &Path) -> io::Result<Vec<Entry>> {
                 kind: Kind::Parent,
                 file_type: FileType::Other,
                 size: 0,
+                executable: false,
                 modified: None,
             },
         );
@@ -63,6 +65,7 @@ fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
                     Kind::File
                 },
                 size: meta.as_ref().map_or(0, fs::Metadata::len),
+                executable,
                 modified: meta.and_then(|m| m.modified().ok()),
             }
         })

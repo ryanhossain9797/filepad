@@ -8,9 +8,10 @@ pub mod staging;
 mod storage;
 mod view;
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ::trash::TrashItem;
 use egui::{Ui, ViewportCommand};
@@ -149,6 +150,7 @@ pub struct Filepad {
     egui_ctx: egui::Context,
     video: Video,
     thumbnails: Thumbnails,
+    runnable: RefCell<Option<(PathBuf, Option<SystemTime>, bool)>>,
 }
 
 struct Notice {
@@ -261,6 +263,7 @@ impl Filepad {
             egui_ctx: cc.egui_ctx.clone(),
             video: Video::new(cc),
             thumbnails: Thumbnails::new(&cc.egui_ctx, None),
+            runnable: RefCell::new(None),
         };
         app.open(home, None);
         app

@@ -3,6 +3,7 @@ use egui::{Color32, FontId, Ui, Vec2, vec2};
 use super::actions::Tile;
 use super::{Filepad, Focus, GAP, Screen};
 use crate::files::entries::{self, Entry, Kind};
+use crate::files::ops;
 use crate::files::trash;
 use crate::ui::widgets::{self, Highlight, Marquee, TILE};
 
@@ -209,6 +210,9 @@ impl Filepad {
         let kind = match entry.kind {
             Kind::Parent => return entry.path.display().to_string(),
             Kind::Folder => "Folder".to_owned(),
+            Kind::File if self.runs(entry) => {
+                format!("{} · executable", entries::format_size(entry.size))
+            }
             Kind::File => entries::format_size(entry.size),
         };
         let from = self
@@ -218,6 +222,23 @@ impl Filepad {
         match from {
             Some(item) => format!("{kind} · from {}", item.original_parent.display()),
             None => kind,
+        }
+    }
+
+    fn runs(&self, entry: &Entry) -> bool {
+        if !entry.executable {
+            return false;
+        }
+        let mut cache = self.runnable.borrow_mut();
+        match &*cache {
+            Some((path, modified, runs)) if *path == entry.path && *modified == entry.modified => {
+                *runs
+            }
+            _ => {
+                let runs = ops::runnable_contents(&entry.path);
+                *cache = Some((entry.path.clone(), entry.modified, runs));
+                runs
+            }
         }
     }
 }
