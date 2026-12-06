@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::files::file_type::FileType;
+use crate::files::ops;
 use crate::platform::fs as native;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -21,6 +22,7 @@ pub struct Entry {
     pub kind: Kind,
     pub file_type: FileType,
     pub size: u64,
+    pub runnable: bool,
     pub modified: Option<SystemTime>,
 }
 
@@ -36,6 +38,7 @@ pub fn load_dir(dir: &Path) -> io::Result<Vec<Entry>> {
                 kind: Kind::Parent,
                 file_type: FileType::Other,
                 size: 0,
+                runnable: false,
                 modified: None,
             },
         );
@@ -52,8 +55,13 @@ fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
             let executable = meta
                 .as_ref()
                 .is_some_and(|m| native::is_executable(&path, m));
+            let file_type = FileType::of(&path, executable);
+            let runnable = file_type.may_run()
+                && meta
+                    .as_ref()
+                    .is_some_and(|m| m.is_file() && ops::runs(&path, m));
             Entry {
-                file_type: FileType::of(&path, executable),
+                file_type,
                 path,
                 hidden: native::is_hidden(&name, meta.as_ref()),
                 name,
@@ -63,6 +71,7 @@ fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
                     Kind::File
                 },
                 size: meta.as_ref().map_or(0, fs::Metadata::len),
+                runnable,
                 modified: meta.and_then(|m| m.modified().ok()),
             }
         })

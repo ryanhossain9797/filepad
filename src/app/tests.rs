@@ -1194,3 +1194,35 @@ fn without_steam_add_to_steam_is_never_offered() {
     assert!(pad.harness.query_by_label("Add to Steam").is_none());
     assert!(pad.harness.query_by_label("Make executable").is_none());
 }
+
+#[test]
+fn the_top_bar_says_when_a_runnable_file_is_already_executable() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut pad = Pad::new(|home| {
+        for (name, contents, mode) in [
+            ("ready.sh", &b"#!/bin/sh\n"[..], 0o755),
+            ("fresh.sh", &b"#!/bin/sh\n"[..], 0o644),
+            ("photo.png", &b"\x89PNG\r\n"[..], 0o755),
+            ("oddly.png", &b"#!/bin/sh\n"[..], 0o755),
+            ("others.sh", &b"#!/bin/sh\n"[..], 0o645),
+        ] {
+            fs::write(home.join(name), contents).unwrap();
+            fs::set_permissions(home.join(name), fs::Permissions::from_mode(mode)).unwrap();
+        }
+    });
+    let detail = |pad: &Pad, name: &str| {
+        let app = pad.app();
+        let entry = app.entries.iter().find(|e| e.name == name).unwrap();
+        app.detail(entry)
+    };
+    assert_eq!(detail(&pad, "ready.sh"), "10 B · executable");
+    assert_eq!(detail(&pad, "fresh.sh"), "10 B");
+    assert_eq!(detail(&pad, "photo.png"), "6 B");
+    assert_eq!(detail(&pad, "oddly.png"), "10 B");
+    assert_eq!(detail(&pad, "others.sh"), "10 B");
+
+    fs::set_permissions(pad.path("fresh.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    pad.harness.state_mut().reload();
+    pad.settle();
+    assert_eq!(detail(&pad, "fresh.sh"), "10 B · executable");
+}

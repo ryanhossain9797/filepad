@@ -209,6 +209,9 @@ impl Filepad {
         let kind = match entry.kind {
             Kind::Parent => return entry.path.display().to_string(),
             Kind::Folder => "Folder".to_owned(),
+            Kind::File if entry.runnable => {
+                format!("{} · executable", entries::format_size(entry.size))
+            }
             Kind::File => entries::format_size(entry.size),
         };
         let from = self
