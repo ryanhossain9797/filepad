@@ -56,6 +56,13 @@ jobs:
         with:
           path: assets
           merge-multiple: true
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: source
+      - name: Zip the Steam artwork
+        run: |
+          cd source/packaging/steam
+          zip -X -j "$GITHUB_WORKSPACE/assets/Filepad-steam-artwork.zip" README.txt cover.png wide.png hero.png logo.png icon.png
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,6 +78,8 @@ jobs:
           every component (Rust crates, the Rust standard library, the native libraries
           and their Debian packages) as a CycloneDX SBOM for vulnerability scanners.
           Filepad-<arch>.AppImage.zsync lets AppImage updaters fetch new versions.
+          Filepad-steam-artwork.zip has a cover, wide cover, banner, logo and icon
+          for Filepad's Steam shortcut, with how to set them.
           NOTES
           gh release create "$GITHUB_REF_NAME" assets/* --verify-tag \
             --title "Filepad $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
