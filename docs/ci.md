@@ -125,4 +125,4 @@ it locally with `scripts/distro-smoke.sh <AppImage> <image>`.
 
 ## Steam artwork
 
-The Steam shortcut artwork lives in `packaging/steam/`: the SVGs are the source, with the text already turned into outlines so they render the same without the Ubuntu font. After changing one, run `scripts/steam-art.sh` (it needs `resvg` 0.50.0) and commit the PNGs it writes; the icon is rendered from `packaging/filepad.svg`. The Release workflow zips the committed PNGs with `README.txt` as `Filepad-steam-artwork.zip`.
+The Steam shortcut artwork lives in `packaging/steam/`: the SVGs are the source, with the text already turned into outlines so they render the same without the Ubuntu font. After changing one, run `scripts/steam-art.sh` (it needs `resvg` 0.50.0) and commit the PNGs it writes; the icon is rendered from `packaging/filepad.svg`. The Release workflow zips the committed PNGs as `Filepad-steam-artwork.zip`.
