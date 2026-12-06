@@ -13,6 +13,15 @@ pub enum FileType {
     Other,
 }
 
+impl FileType {
+    pub fn may_run(self) -> bool {
+        !matches!(
+            self,
+            Self::Document | Self::Image | Self::Video | Self::Audio | Self::Archive
+        )
+    }
+}
+
 const TYPES: &[(FileType, &[&str])] = &[
     (
         FileType::Text,
