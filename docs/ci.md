@@ -69,7 +69,7 @@ checks container, on the host or by the shipped AppImage.
    `scripts/check-linux.sh` on both architectures from the tagged commit, and
    publishes a release with `Filepad-<arch>.AppImage`, its `.zsync` file (for
    updaters),
-   `Filepad-media-sources-<arch>.tar.xz` and `Filepad-sbom-<arch>.cdx.json` for each, the licence note (which tells
+   `Filepad-media-sources-<arch>.tar.xz` and `Filepad-sbom-<arch>.cdx.json` for each, `Filepad-steam-artwork.zip` (the Steam shortcut artwork from `packaging/steam/`, once per release), the licence note (which tells
    people downloading an AppImage where its sources are) and generated notes.
 5. Add the highlights to the release notes:
 
@@ -122,3 +122,7 @@ It must keep running for eight seconds on Wayland and on X11 without a panic.
 The bundled Debian 12 libraries load before the host's own, so this is what
 notices a newer distro (a newer Mesa, say) that they no longer work with. Run
 it locally with `scripts/distro-smoke.sh <AppImage> <image>`.
+
+## Steam artwork
+
+The Steam shortcut artwork lives in `packaging/steam/`. `build.sh` there is its source: it writes the designs as SVG, turns their text into outlines with `usvg` (so the committed SVGs render the same without the Ubuntu font) and renders the PNGs with `resvg`; it needs `usvg` and `resvg` 0.50.0 and the Ubuntu font, and running it again gives identical files. After changing the design, run it and commit the SVGs and PNGs it writes; the icon is rendered from `packaging/filepad.svg`. The Release workflow zips the committed PNGs as `Filepad-steam-artwork.zip`.
