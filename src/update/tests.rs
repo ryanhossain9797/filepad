@@ -1,17 +1,22 @@
-use super::{newer, parse, switched_off, tag_name};
+use super::{Checked, judge, parse, switched_off, tag_name};
 
-#[test]
-fn versions_compare_as_numbers() {
-    assert_eq!(newer("0.1.9", "v0.1.10").as_deref(), Some("0.1.10"));
-    assert_eq!(newer("0.1.54", "v0.2.0").as_deref(), Some("0.2.0"));
-    assert_eq!(newer("0.1.54", "v1.0.0").as_deref(), Some("1.0.0"));
-    assert_eq!(newer("0.1.54", "v0.1.54"), None);
-    assert_eq!(newer("0.1.55", "v0.1.54"), None);
-    assert_eq!(newer("0.1.10", "v0.1.9"), None);
+fn newer(version: &str) -> Checked {
+    Checked::Newer(version.to_owned())
 }
 
 #[test]
-fn only_plain_release_tags_count() {
+fn versions_compare_as_numbers() {
+    assert_eq!(judge("0.1.9", Some("v0.1.10")), newer("0.1.10"));
+    assert_eq!(judge("0.1.54", Some("v0.2.0")), newer("0.2.0"));
+    assert_eq!(judge("0.1.54", Some("v1.0.0")), newer("1.0.0"));
+    assert_eq!(judge("0.1.54", Some("v0.1.54")), Checked::Latest);
+    assert_eq!(judge("0.1.55", Some("v0.1.54")), Checked::Latest);
+    assert_eq!(judge("0.1.10", Some("v0.1.9")), Checked::Latest);
+}
+
+#[test]
+fn no_reply_or_an_odd_tag_means_the_check_failed() {
+    assert_eq!(judge("0.1.54", None), Checked::Failed);
     for tag in [
         "0.1.99",
         "v0.1",
@@ -23,10 +28,10 @@ fn only_plain_release_tags_count() {
         "nightly",
         "",
     ] {
-        assert_eq!(newer("0.1.54", tag), None, "{tag}");
+        assert_eq!(judge("0.1.54", Some(tag)), Checked::Failed, "{tag}");
     }
+    assert_eq!(judge("not a version", Some("v9.9.9")), Checked::Failed);
     assert_eq!(parse("0.1.54"), Some((0, 1, 54)));
-    assert_eq!(newer("not a version", "v9.9.9"), None);
 }
 
 #[test]

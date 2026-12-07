@@ -8,7 +8,7 @@ use crate::files::entries::{Entry, Kind};
 use crate::ui::popup::{ItemAction, ItemPopup};
 use crate::ui::scale::ZoomAction;
 use crate::ui::widgets::ActionIcon;
-use crate::update::{OWN, RELEASES};
+use crate::update::{Checked, OWN, RELEASES};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
@@ -149,6 +149,16 @@ impl Filepad {
         }
     }
 
+    fn update_status(&self) -> &'static str {
+        match self.update.checked() {
+            None => "Still checking for a newer release",
+            Some(Checked::Latest) => "This is the latest version",
+            Some(Checked::Failed) => "Couldn't check for a newer release",
+            Some(Checked::Off) => "The update check is switched off",
+            Some(Checked::Newer(_)) => "A newer release is out",
+        }
+    }
+
     pub(super) fn action_dot(&self, action: Action) -> bool {
         action == Action::Updates && self.update.available().is_some()
     }
@@ -183,7 +193,7 @@ impl Filepad {
                     ),
                     None => (
                         "Updates".to_owned(),
-                        format!("Filepad {OWN}. No newer release found"),
+                        format!("Filepad {OWN}. {}", self.update_status()),
                     ),
                 };
             }
@@ -227,7 +237,7 @@ impl Filepad {
                 Some(version) => self.show_info(format!(
                     "Download Filepad {version} from {RELEASES}, replace your AppImage with it, then make it executable again"
                 )),
-                None => self.show_info(format!("No newer release found. Releases are at {RELEASES}")),
+                None => self.show_info(format!("{}. Releases are at {RELEASES}", self.update_status())),
             },
             Action::Clipboard if self.staged.is_some() => {
                 self.leave_select_mode();

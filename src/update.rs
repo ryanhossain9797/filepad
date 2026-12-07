@@ -13,36 +13,53 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const LIMIT: u64 = 1 << 20;
 const SWITCH: &str = "FILEPAD_NO_UPDATE_CHECK";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checked {
+    Newer(String),
+    Latest,
+    Failed,
+    Off,
+}
+
 #[derive(Clone, Default)]
-pub struct Update(Arc<OnceLock<String>>);
+pub struct Update(Arc<OnceLock<Checked>>);
 
 impl Update {
     pub fn check(ctx: egui::Context) -> Self {
         let update = Self::default();
         if switched_off(env::var(SWITCH).ok().as_deref()) {
+            let _ = update.0.set(Checked::Off);
             return update;
         }
-        let found = update.clone();
-        let _ = thread::Builder::new()
+        let result = update.clone();
+        let spawned = thread::Builder::new()
             .name("update-check".to_owned())
             .spawn(move || {
-                if let Some(version) = latest().and_then(|tag| newer(OWN, &tag)) {
-                    let _ = found.0.set(version);
-                    ctx.request_repaint();
-                }
+                let _ = result.0.set(judge(OWN, latest().as_deref()));
+                ctx.request_repaint();
             });
+        if spawned.is_err() {
+            let _ = update.0.set(Checked::Failed);
+        }
         update
     }
 
     #[cfg(test)]
-    pub fn found(version: &str) -> Self {
+    pub fn with(checked: Checked) -> Self {
         let update = Self::default();
-        let _ = update.0.set(version.to_owned());
+        let _ = update.0.set(checked);
         update
     }
 
+    pub fn checked(&self) -> Option<&Checked> {
+        self.0.get()
+    }
+
     pub fn available(&self) -> Option<&str> {
-        self.0.get().map(String::as_str)
+        match self.checked()? {
+            Checked::Newer(version) => Some(version),
+            Checked::Latest | Checked::Failed | Checked::Off => None,
+        }
     }
 }
 
@@ -89,9 +106,15 @@ fn tag_name(body: &str) -> Option<String> {
     Some(reply.get("tag_name")?.as_str()?.to_owned())
 }
 
-fn newer(own: &str, tag: &str) -> Option<String> {
-    let version = tag.strip_prefix('v')?;
-    (parse(version)? > parse(own)?).then(|| version.to_owned())
+fn judge(own: &str, tag: Option<&str>) -> Checked {
+    let version = tag.and_then(|tag| tag.strip_prefix('v'));
+    match (version.and_then(parse), parse(own)) {
+        (Some(latest), Some(own)) if latest > own => {
+            Checked::Newer(version.unwrap_or_default().to_owned())
+        }
+        (Some(_), Some(_)) => Checked::Latest,
+        _ => Checked::Failed,
+    }
 }
 
 fn parse(version: &str) -> Option<(u64, u64, u64)> {

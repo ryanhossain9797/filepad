@@ -1231,7 +1231,8 @@ fn the_top_bar_says_when_a_runnable_file_is_already_executable() {
 fn settings_and_its_updates_file_carry_a_dot_when_a_release_is_out() {
     let mut pad = Pad::new(folders);
     assert!((0..pad.app().sidebar_rows()).all(|row| !pad.app().sidebar_dot(row)));
-    pad.harness.state_mut().update = crate::update::Update::found("9.9.9");
+    pad.harness.state_mut().update =
+        crate::update::Update::with(crate::update::Checked::Newer("9.9.9".to_owned()));
     pad.settle();
     let dotted: Vec<usize> = (0..pad.app().sidebar_rows())
         .filter(|&row| pad.app().sidebar_dot(row))
@@ -1256,21 +1257,34 @@ fn settings_and_its_updates_file_carry_a_dot_when_a_release_is_out() {
 }
 
 #[test]
-fn updates_says_when_no_newer_release_was_found() {
-    let mut pad = Pad::new(folders);
-    pad.go_to_sidebar_row(0);
-    pad.press(A);
-    pad.go_to_action(Action::Updates);
-    assert!(!pad.app().action_dot(Action::Updates));
-    assert!(
-        pad.app()
-            .highlighted()
-            .1
-            .ends_with("No newer release found")
-    );
-    pad.press(A);
-    assert!(
-        pad.notice()
-            .is_some_and(|n| n.starts_with("No newer release found"))
-    );
+fn updates_says_whether_it_checked_when_nothing_newer_is_shown() {
+    use crate::update::{Checked, Update};
+    for (update, said) in [
+        (Update::default(), "Still checking for a newer release"),
+        (Update::with(Checked::Latest), "This is the latest version"),
+        (
+            Update::with(Checked::Failed),
+            "Couldn't check for a newer release",
+        ),
+        (
+            Update::with(Checked::Off),
+            "The update check is switched off",
+        ),
+    ] {
+        let mut pad = Pad::new(folders);
+        pad.harness.state_mut().update = update;
+        pad.go_to_sidebar_row(0);
+        assert!(!pad.app().sidebar_dot(pad.app().sidebar_sel));
+        pad.press(A);
+        pad.go_to_action(Action::Updates);
+        assert!(!pad.app().action_dot(Action::Updates));
+        assert!(pad.app().highlighted().1.ends_with(said), "{said}");
+        pad.press(A);
+        let notice = pad.notice().unwrap_or_default();
+        assert!(notice.starts_with(said), "{notice}");
+        assert!(
+            notice.contains("github.com/ryanhossain9797/filepad/releases"),
+            "{notice}"
+        );
+    }
 }
