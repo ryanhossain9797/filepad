@@ -213,7 +213,9 @@ fn copy_and_paste_through_the_popup_and_the_clipboard_tile() {
 #[test]
 fn delete_asks_first_and_cancel_keeps_the_folder() {
     let mut pad = Pad::new(folders);
-    pad.presses(&[Start, Down, Right, Right, A]);
+    pad.presses(&[Start, Down, Down]);
+    assert_eq!(pad.item_popup().unwrap().selected_label(), "Delete");
+    pad.press(A);
     assert!(pad.item_popup().is_some());
     assert!(
         pad.harness
@@ -232,12 +234,15 @@ fn delete_asks_first_and_cancel_keeps_the_folder() {
     assert_eq!(pad.app().cwd, pad.home.path());
     assert!(pad.path("alpha").exists());
 
-    pad.presses(&[Start, Down, Right, Right, A, Right, A]);
+    pad.presses(&[Start, Down, Down]);
+    assert_eq!(pad.item_popup().unwrap().selected_label(), "Delete");
+    pad.presses(&[A, Right, A]);
     pad.until("the delete job", |app| {
         app.app().is_none() && app.notice.is_some()
     });
     pad.settle();
     assert!(!pad.path("alpha").exists());
+    assert_eq!(pad.notice().as_deref(), Some("Deleted alpha"));
     assert_eq!(pad.selected_name(), "beta");
 }
 
