@@ -163,7 +163,6 @@ impl Filepad {
             None => "Still checking for a newer release",
             Some(Checked::Latest) => "This is the latest version",
             Some(Checked::Failed) => "Couldn't check for a newer release",
-            Some(Checked::Off) => "The update check is switched off",
         };
         (
             "Updates".to_owned(),

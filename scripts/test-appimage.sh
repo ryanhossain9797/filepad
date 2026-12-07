@@ -7,7 +7,7 @@ FILEPAD_FEATURES=dev-tools APPIMAGE_SUFFIX=-e2e "$root/scripts/build-appimage.sh
 test_image
 artifacts=${E2E_ARTIFACTS:-$root/target/e2e-failures}
 mkdir -p "$artifacts"
-docker run --rm --network none -u "$(id -u):$(id -g)" \
+docker run --rm --network none --add-host api.github.com:192.0.2.1 -u "$(id -u):$(id -g)" \
     -v "$root:/src:ro" -v "$artifacts:/artifacts" -w /src \
     -e "ARCH=$arch" -e E2E_ARTIFACTS=/artifacts \
     -e "RENDERER=${RENDERER:-gl}" \
