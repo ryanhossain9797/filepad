@@ -8,6 +8,7 @@ use crate::files::entries::{Entry, Kind};
 use crate::ui::popup::{ItemAction, ItemPopup};
 use crate::ui::scale::ZoomAction;
 use crate::ui::widgets::ActionIcon;
+use crate::update::{OWN, RELEASES};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
@@ -20,6 +21,7 @@ pub(super) enum Action {
     EmptyTrash,
     Zoom(ZoomAction),
     Hidden,
+    Updates,
 }
 
 const FOLDER_ACTIONS: [Action; 5] = [
@@ -41,11 +43,12 @@ const DRIVE_ACTIONS: [Action; 6] = [
 
 const TRASH_ACTIONS: [Action; 2] = [Action::EmptyTrash, Action::Select];
 
-const SETTINGS_ACTIONS: [Action; 4] = [
+const SETTINGS_ACTIONS: [Action; 5] = [
     Action::Zoom(ZoomAction::In),
     Action::Zoom(ZoomAction::Out),
     Action::Zoom(ZoomAction::Reset),
     Action::Hidden,
+    Action::Updates,
 ];
 
 pub(super) enum Tile<'a> {
@@ -142,7 +145,12 @@ impl Filepad {
                 "Hidden files".to_owned(),
                 true,
             ),
+            Action::Updates => (ActionIcon::Updates, "Updates".to_owned(), true),
         }
+    }
+
+    pub(super) fn action_dot(&self, action: Action) -> bool {
+        action == Action::Updates && self.update.available().is_some()
     }
 
     pub(super) fn action_detail(&self, action: Action) -> (String, String) {
@@ -167,6 +175,18 @@ impl Filepad {
             }
             Action::Hidden if self.settings.show_hidden => "Shown, dimmed. A hides them",
             Action::Hidden => "Hidden. A shows them",
+            Action::Updates => {
+                return match self.update.available() {
+                    Some(version) => (
+                        format!("Filepad {version} is out"),
+                        format!("You have {OWN}. A says where to get it"),
+                    ),
+                    None => (
+                        "Updates".to_owned(),
+                        format!("Filepad {OWN}. No newer release found"),
+                    ),
+                };
+            }
             Action::EmptyTrash if self.entries.is_empty() => "The Trash is empty",
             Action::EmptyTrash => "Delete everything in the Trash forever",
             Action::Clipboard => match &self.staged {
@@ -203,6 +223,12 @@ impl Filepad {
             Action::Select => self.toggle_select_mode(),
             Action::Zoom(zoom) => self.zoom(zoom),
             Action::Hidden => self.toggle_hidden(),
+            Action::Updates => match self.update.available() {
+                Some(version) => self.show_info(format!(
+                    "Download Filepad {version} from {RELEASES}, replace your AppImage with it, then make it executable again"
+                )),
+                None => self.show_info(format!("No newer release found. Releases are at {RELEASES}")),
+            },
             Action::Clipboard if self.staged.is_some() => {
                 self.leave_select_mode();
                 self.open_stage_popup();

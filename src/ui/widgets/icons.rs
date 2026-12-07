@@ -25,6 +25,7 @@ pub enum ActionIcon {
     Select(bool),
     Zoom(ZoomAction),
     Hidden(bool),
+    Updates,
 }
 
 #[derive(Clone, Copy)]

@@ -43,6 +43,7 @@ pub(in crate::ui::widgets) fn paint_action(
             let glyph = if shown { Icon::Reveal } else { Icon::Conceal };
             paint_setting(painter, rect, glyph, PINK, &fade);
         }
+        ActionIcon::Updates => paint_setting(painter, rect, Icon::Extract, LAVENDER, &fade),
         ActionIcon::Eject => {
             paint_drive(painter, rect, &fade);
             paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {
@@ -250,6 +251,10 @@ const SKY: (Color32, Color32) = (
 const PINK: (Color32, Color32) = (
     Color32::from_rgb(0xE8, 0x8F, 0xC7),
     Color32::from_rgb(0x5C, 0x1E, 0x45),
+);
+const LAVENDER: (Color32, Color32) = (
+    Color32::from_rgb(0xB4, 0x9C, 0xF0),
+    Color32::from_rgb(0x34, 0x24, 0x5C),
 );
 
 fn paint_setting(

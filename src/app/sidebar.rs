@@ -153,14 +153,25 @@ impl Filepad {
         self.sidebar_sel = self.sidebar_index(row);
     }
 
+    pub(super) fn sidebar_dot(&self, index: usize) -> bool {
+        match self.sidebar_row(index) {
+            SidebarRow::Place(i) => match self.places[i].kind {
+                PlaceKind::Settings => self.update.available().is_some(),
+                PlaceKind::Folder(_) | PlaceKind::Trash => false,
+            },
+            _ => false,
+        }
+    }
+
     pub(super) fn sidebar_highlighted(&self) -> (String, String) {
         match self.sidebar_row(self.sidebar_sel) {
             SidebarRow::Place(i) => {
                 let place = &self.places[i];
                 let detail = match &place.kind {
-                    PlaceKind::Settings => {
-                        "Filepad's settings, as files. A on one applies it".to_owned()
-                    }
+                    PlaceKind::Settings => match self.update.available() {
+                        Some(version) => format!("Filepad {version} is out. Updates is in here"),
+                        None => "Filepad's settings, as files. A on one applies it".to_owned(),
+                    },
                     PlaceKind::Trash => {
                         "What you moved to Trash, to restore or delete forever".to_owned()
                     }
@@ -203,13 +214,7 @@ impl Filepad {
                 "Back to sidebar".to_owned(),
                 "Places, drives and settings".to_owned(),
             ),
-            SidebarRow::Exit => (
-                "Exit".to_owned(),
-                match self.update.available() {
-                    Some(version) => format!("Close Filepad · version {version} is available"),
-                    None => "Close Filepad".to_owned(),
-                },
-            ),
+            SidebarRow::Exit => ("Exit".to_owned(), "Close Filepad".to_owned()),
         }
     }
 
@@ -478,15 +483,16 @@ impl Filepad {
         clicks: &mut Clicks,
     ) {
         let highlighted = self.focus == Focus::Sidebar && self.sidebar_sel == index;
+        let dot = self.sidebar_dot(index);
         let response = match look {
-            Look::Plain => widgets::sidebar_row(ui, label, highlighted),
+            Look::Plain => widgets::sidebar_row(ui, label, highlighted, dot),
             Look::Menu => {
                 let mark = if highlighted && self.moving.is_some() {
                     Mark::Moving
                 } else {
                     Mark::Menu
                 };
-                widgets::sidebar_marked_row(ui, label, highlighted, mark)
+                widgets::sidebar_marked_row(ui, label, highlighted, mark, dot)
             }
         };
         if scroll && highlighted {
@@ -537,14 +543,6 @@ impl Filepad {
                 ui.horizontal(|ui| {
                     ui.add_space(14.0);
                     ui.label(RichText::new(VERSION).small().weak());
-                    if let Some(version) = self.update.available() {
-                        let color = widgets::notice_color(ui, false);
-                        ui.label(
-                            RichText::new(format!("· {version} available"))
-                                .small()
-                                .color(color),
-                        );
-                    }
                 });
             });
         clicks

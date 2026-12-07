@@ -452,22 +452,6 @@ fn hidden_files_can_be_hidden_and_the_choice_is_saved() {
 }
 
 #[test]
-fn a_newer_release_shows_beside_the_version() {
-    let mut pad = Pad::new(folders);
-    assert!(pad.harness.query_by_label_contains("available").is_none());
-    pad.harness.state_mut().update = crate::update::Update::found("9.9.9");
-    pad.settle();
-    let note = pad.harness.get_by_label("· 9.9.9 available").rect();
-    let exit = pad.harness.get_by_label("Exit").rect();
-    assert!(note.right() <= exit.right(), "{note:?} {exit:?}");
-    pad.go_to_sidebar_row(1);
-    assert_eq!(
-        pad.app().highlighted().1,
-        "Close Filepad · version 9.9.9 is available"
-    );
-}
-
-#[test]
 fn the_sidebar_wraps_around() {
     let mut pad = Pad::new(folders);
     pad.go_to_sidebar_row(1);
@@ -558,7 +542,7 @@ fn the_settings_folder_zooms_live_reflows_and_saves() {
     pad.press(A);
     assert!(matches!(pad.app().view, View::Settings));
     assert_eq!(pad.app().focus, Focus::Grid);
-    assert_eq!(pad.app().tile_count(), 4);
+    assert_eq!(pad.app().tile_count(), 5);
     assert!(pad.harness.query_by_label("Settings").is_some());
     assert!(pad.harness.query_by_label("Zoom +").is_some());
     assert!(pad.harness.query_by_label("Zoom −").is_some());
@@ -1023,7 +1007,7 @@ fn settings_ignore_start_and_folder_changes() {
     assert!(matches!(pad.app().view, View::Settings));
     assert!(pad.app().entries.is_empty());
     assert!(pad.app().listing.is_none());
-    assert_eq!(pad.app().tile_count(), 4);
+    assert_eq!(pad.app().tile_count(), 5);
 }
 
 #[test]
@@ -1241,4 +1225,52 @@ fn the_top_bar_says_when_a_runnable_file_is_already_executable() {
     pad.harness.state_mut().reload();
     pad.settle();
     assert_eq!(detail(&pad, "fresh.sh"), "10 B · executable");
+}
+
+#[test]
+fn settings_and_its_updates_file_carry_a_dot_when_a_release_is_out() {
+    let mut pad = Pad::new(folders);
+    assert!((0..pad.app().sidebar_rows()).all(|row| !pad.app().sidebar_dot(row)));
+    pad.harness.state_mut().update = crate::update::Update::found("9.9.9");
+    pad.settle();
+    let dotted: Vec<usize> = (0..pad.app().sidebar_rows())
+        .filter(|&row| pad.app().sidebar_dot(row))
+        .collect();
+    assert_eq!(dotted, [0]);
+    pad.go_to_sidebar_row(0);
+    assert!(pad.app().highlighted().1.contains("9.9.9 is out"));
+    pad.press(A);
+    assert!(matches!(pad.app().view, View::Settings));
+    pad.go_to_action(Action::Updates);
+    assert!(pad.harness.query_by_label("Updates").is_some());
+    assert!(pad.app().action_dot(Action::Updates));
+    assert_eq!(pad.app().highlighted().0, "Filepad 9.9.9 is out");
+    pad.press(A);
+    let notice = pad.notice().unwrap();
+    assert!(notice.contains("9.9.9"), "{notice}");
+    assert!(
+        notice.contains("github.com/ryanhossain9797/filepad/releases"),
+        "{notice}"
+    );
+    assert!(notice.contains("make it executable"), "{notice}");
+}
+
+#[test]
+fn updates_says_when_no_newer_release_was_found() {
+    let mut pad = Pad::new(folders);
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    pad.go_to_action(Action::Updates);
+    assert!(!pad.app().action_dot(Action::Updates));
+    assert!(
+        pad.app()
+            .highlighted()
+            .1
+            .ends_with("No newer release found")
+    );
+    pad.press(A);
+    assert!(
+        pad.notice()
+            .is_some_and(|n| n.starts_with("No newer release found"))
+    );
 }

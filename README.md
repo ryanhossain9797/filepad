@@ -69,15 +69,27 @@ A mouse and keyboard work too. See the [player guide](docs/player.md) for all it
 
 ## Install
 
-1. Download `Filepad-x86_64.AppImage` from [Releases](../../releases).
-2. Make it executable: `chmod +x Filepad-x86_64.AppImage`.
-3. On a Steam Deck, add it to Steam with **Add a Non-Steam Game** and start it from Gaming Mode. On a desktop, just run it.
+1. Download the AppImage from [Releases](../../releases/latest): `Filepad-x86_64.AppImage` for a Steam Deck or most PCs, `Filepad-aarch64.AppImage` for ARM ones.
+2. Make it executable. In Dolphin, right-click it, open **Properties → Permissions** and tick **Is executable**. Or run `chmod +x Filepad-x86_64.AppImage`.
+3. On a Steam Deck, add it to Steam from Desktop Mode with **Add a Non-Steam Game**, then start it from Gaming Mode. On a desktop, just run it.
 
-Gear Lever, AppImageUpdate and AppImageLauncher can update it to the latest release.
+**Library artwork:** `Filepad-steam-artwork.zip` on the release page has a cover, banner, logo and icon for the Steam shortcut.
 
 **Docked to a TV?** Set the shortcut's **Properties → Game Resolution** to **Native** for a sharp picture.
 
 Runs on SteamOS, Bazzite, ChimeraOS, Fedora, Arch, Ubuntu 22.04+, Linux Mint 21+ and Debian 12+.
+
+## Updating
+
+When a new version is out, **Settings** in the sidebar gets a dot, and **Updates** inside it says which one.
+
+1. Download the new AppImage from [Releases](../../releases/latest).
+2. Put it where the old one was, under the same name, so your Steam shortcut keeps working.
+3. Make it executable again, as when you installed it.
+
+Filepad can do the last two itself: press Start on the new AppImage and pick **Make executable**, then **Cut** it and **Paste (overwrite)** it over the old one. Restart Filepad to run the new version.
+
+Gear Lever, AppImageUpdate and AppImageLauncher can also update it for you.
 
 ## Building
 

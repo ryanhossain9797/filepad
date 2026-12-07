@@ -7,7 +7,8 @@ use serde_json::Value;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 const LATEST: &str = "https://api.github.com/repos/ryanhossain9797/filepad/releases/latest";
-const OWN: &str = env!("CARGO_PKG_VERSION");
+pub const OWN: &str = env!("CARGO_PKG_VERSION");
+pub const RELEASES: &str = "github.com/ryanhossain9797/filepad/releases";
 const TIMEOUT: Duration = Duration::from_secs(20);
 const LIMIT: u64 = 1 << 20;
 const SWITCH: &str = "FILEPAD_NO_UPDATE_CHECK";
