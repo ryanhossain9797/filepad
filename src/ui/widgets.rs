@@ -69,10 +69,7 @@ pub fn tile(
         }
     };
 
-    let icon_rect = Rect::from_center_size(
-        pos2(rect.center().x, rect.top() + ICON_HEIGHT / 2.0 + 8.0),
-        vec2(72.0, 64.0),
-    );
+    let icon_rect = tile_icon_rect(rect);
     match (entry.kind, thumbnail) {
         (Kind::Parent, _) => paint_back_arrow(painter, icon_rect),
         (Kind::Folder, _) => paint_folder(painter, icon_rect, fade),
@@ -243,10 +240,7 @@ pub fn action_tile(
             color.lerp_to_gamma(card_fill(visuals), 1.0 - HIDDEN_OPACITY)
         }
     };
-    let icon_rect = Rect::from_center_size(
-        pos2(rect.center().x, rect.top() + ICON_HEIGHT / 2.0 + 8.0),
-        vec2(72.0, 64.0),
-    );
+    let icon_rect = tile_icon_rect(rect);
     paint_action(ui.painter(), icon_rect, icon, fade);
     let text_color = fade(if highlight == Highlight::Focused {
         visuals.selection.stroke.color
@@ -291,8 +285,19 @@ fn paint_dot(ui: &Ui, center: egui::Pos2) {
     ui.painter().circle_filled(center, DOT_RADIUS, DOT);
 }
 
+fn tile_icon_rect(rect: Rect) -> Rect {
+    Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + ICON_HEIGHT / 2.0 + 8.0),
+        vec2(72.0, 64.0),
+    )
+}
+
 fn paint_tile_dot(ui: &Ui, rect: Rect) {
-    let center = rect.right_top() + vec2(-8.0 - DOT_RADIUS, 8.0 + DOT_RADIUS);
+    let icon = tile_icon_rect(rect);
+    let center = pos2(
+        icon.center().x + icon.height() * 0.39 - 2.0,
+        icon.top() + 2.0,
+    );
     ui.painter()
         .circle_filled(center, DOT_RADIUS + 2.0, card_fill(ui.visuals()));
     paint_dot(ui, center);
