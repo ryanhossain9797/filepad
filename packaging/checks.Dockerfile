@@ -1,6 +1,6 @@
 ARG TOOLCHAIN
 FROM filepad-mpv:${TOOLCHAIN}
-RUN apt-get update && apt-get install -y --no-install-recommends dbus && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends dbus gcc-mingw-w64-x86-64 && rm -rf /var/lib/apt/lists/*
 RUN rustup component add clippy rustfmt && rustup target add x86_64-pc-windows-gnu
 RUN cargo install uncomment --version 3.10.3 --locked --root /opt/filepad-tools
 RUN cargo install cargo-deny --version 0.20.2 --locked --root /opt/filepad-tools

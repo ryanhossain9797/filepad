@@ -203,7 +203,13 @@ impl Filepad {
                 "Back to sidebar".to_owned(),
                 "Places, drives and settings".to_owned(),
             ),
-            SidebarRow::Exit => ("Exit".to_owned(), "Close Filepad".to_owned()),
+            SidebarRow::Exit => (
+                "Exit".to_owned(),
+                match self.update.available() {
+                    Some(version) => format!("Close Filepad · version {version} is available"),
+                    None => "Close Filepad".to_owned(),
+                },
+            ),
         }
     }
 
@@ -531,6 +537,14 @@ impl Filepad {
                 ui.horizontal(|ui| {
                     ui.add_space(14.0);
                     ui.label(RichText::new(VERSION).small().weak());
+                    if let Some(version) = self.update.available() {
+                        let color = widgets::notice_color(ui, false);
+                        ui.label(
+                            RichText::new(format!("· {version} available"))
+                                .small()
+                                .color(color),
+                        );
+                    }
                 });
             });
         clicks

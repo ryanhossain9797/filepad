@@ -37,6 +37,7 @@ use crate::ui::layout::Layout;
 use crate::ui::popup::{DrivePopup, FolderPopup, ItemPopup, StagePopup};
 use crate::ui::scale::Scale;
 use crate::ui::thumbnails::Thumbnails;
+use crate::update::Update;
 
 pub const VERSION: &str = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
 const GAP: f32 = 12.0;
@@ -137,6 +138,7 @@ pub struct Filepad {
     watch: Watch,
     lister: Lister,
     steam: Option<Steam>,
+    update: Update,
     listing: Option<Listing>,
     listings: u64,
     refresh_again: bool,
@@ -183,6 +185,7 @@ impl Filepad {
         );
         app.storage = Storage::spawn(cc.egui_ctx.clone());
         app.inhibit = Inhibitor::new(Hold::Suspend);
+        app.update = Update::check(cc.egui_ctx.clone());
         app.thumbnails = Thumbnails::new(
             &cc.egui_ctx,
             dirs::cache_dir().map(|cache| cache.join("thumbnails")),
@@ -249,6 +252,7 @@ impl Filepad {
             watch: Watch::new(cc.egui_ctx.clone()),
             lister: Lister::spawn(cc.egui_ctx.clone()),
             steam: steam_client::steam().cloned(),
+            update: Update::default(),
             listing: None,
             listings: 0,
             refresh_again: false,

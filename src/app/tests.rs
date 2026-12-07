@@ -452,6 +452,22 @@ fn hidden_files_can_be_hidden_and_the_choice_is_saved() {
 }
 
 #[test]
+fn a_newer_release_shows_beside_the_version() {
+    let mut pad = Pad::new(folders);
+    assert!(pad.harness.query_by_label_contains("available").is_none());
+    pad.harness.state_mut().update = crate::update::Update::found("9.9.9");
+    pad.settle();
+    let note = pad.harness.get_by_label("· 9.9.9 available").rect();
+    let exit = pad.harness.get_by_label("Exit").rect();
+    assert!(note.right() <= exit.right(), "{note:?} {exit:?}");
+    pad.go_to_sidebar_row(1);
+    assert_eq!(
+        pad.app().highlighted().1,
+        "Close Filepad · version 9.9.9 is available"
+    );
+}
+
+#[test]
 fn the_sidebar_wraps_around() {
     let mut pad = Pad::new(folders);
     pad.go_to_sidebar_row(1);
