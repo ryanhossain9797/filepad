@@ -149,14 +149,27 @@ impl Filepad {
         }
     }
 
-    fn update_status(&self) -> &'static str {
-        match self.update.checked() {
+    fn updates_text(&self) -> (String, String, String) {
+        let status = match self.update.checked() {
+            Some(Checked::Newer(version)) => {
+                return (
+                    format!("Filepad {version} is out"),
+                    format!("You have {OWN}. A says where to get it"),
+                    format!(
+                        "Download Filepad {version} from {RELEASES}, replace your AppImage with it, then make it executable again"
+                    ),
+                );
+            }
             None => "Still checking for a newer release",
             Some(Checked::Latest) => "This is the latest version",
             Some(Checked::Failed) => "Couldn't check for a newer release",
             Some(Checked::Off) => "The update check is switched off",
-            Some(Checked::Newer(_)) => "A newer release is out",
-        }
+        };
+        (
+            "Updates".to_owned(),
+            format!("Filepad {OWN}. {status}"),
+            format!("{status}. Releases are at {RELEASES}"),
+        )
     }
 
     pub(super) fn action_dot(&self, action: Action) -> bool {
@@ -186,16 +199,8 @@ impl Filepad {
             Action::Hidden if self.settings.show_hidden => "Shown, dimmed. A hides them",
             Action::Hidden => "Hidden. A shows them",
             Action::Updates => {
-                return match self.update.available() {
-                    Some(version) => (
-                        format!("Filepad {version} is out"),
-                        format!("You have {OWN}. A says where to get it"),
-                    ),
-                    None => (
-                        "Updates".to_owned(),
-                        format!("Filepad {OWN}. {}", self.update_status()),
-                    ),
-                };
+                let (title, detail, _) = self.updates_text();
+                return (title, detail);
             }
             Action::EmptyTrash if self.entries.is_empty() => "The Trash is empty",
             Action::EmptyTrash => "Delete everything in the Trash forever",
@@ -233,12 +238,10 @@ impl Filepad {
             Action::Select => self.toggle_select_mode(),
             Action::Zoom(zoom) => self.zoom(zoom),
             Action::Hidden => self.toggle_hidden(),
-            Action::Updates => match self.update.available() {
-                Some(version) => self.show_info(format!(
-                    "Download Filepad {version} from {RELEASES}, replace your AppImage with it, then make it executable again"
-                )),
-                None => self.show_info(format!("{}. Releases are at {RELEASES}", self.update_status())),
-            },
+            Action::Updates => {
+                let (_, _, message) = self.updates_text();
+                self.show_info(message);
+            }
             Action::Clipboard if self.staged.is_some() => {
                 self.leave_select_mode();
                 self.open_stage_popup();
