@@ -98,6 +98,11 @@ impl ItemPopup {
         self.actions.iter().map(|a| a.option().1).collect()
     }
 
+    #[cfg(test)]
+    pub fn selected_label(&self) -> &'static str {
+        self.actions[self.selected].option().1
+    }
+
     pub fn new(targets: Vec<PathBuf>, applies: Applies) -> Self {
         if let Applies::Trashed = applies {
             return Self::with(targets, vec![ItemAction::Restore, ItemAction::Delete]);
