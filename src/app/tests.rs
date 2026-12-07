@@ -242,6 +242,7 @@ fn delete_asks_first_and_cancel_keeps_the_folder() {
     });
     pad.settle();
     assert!(!pad.path("alpha").exists());
+    assert_eq!(pad.notice().as_deref(), Some("Deleted alpha"));
     assert_eq!(pad.selected_name(), "beta");
 }
 
