@@ -1,4 +1,4 @@
-use super::{Checked, judge, parse, switched_off, tag_name};
+use super::{Checked, judge, parse, tag_name};
 
 fn newer(version: &str) -> Checked {
     Checked::Newer(version.to_owned())
@@ -41,13 +41,4 @@ fn the_tag_comes_from_githubs_reply() {
     assert_eq!(tag_name(r#"{"message":"API rate limit exceeded"}"#), None);
     assert_eq!(tag_name(r#"{"tag_name":55}"#), None);
     assert_eq!(tag_name("<html>"), None);
-}
-
-#[test]
-fn the_check_can_be_switched_off() {
-    assert!(!switched_off(None));
-    assert!(!switched_off(Some("")));
-    assert!(!switched_off(Some("0")));
-    assert!(switched_off(Some("1")));
-    assert!(switched_off(Some("yes")));
 }

@@ -35,7 +35,7 @@ Only the latest release gets fixes. A fix ships within a week, and a critical on
 
 **Clipboard:** only when you press Copy, Cut or Paste on the on-screen keyboard, or use the keyboard shortcuts in a text field.
 
-**Network:** none. Filepad never opens a network connection, and its bundled FFmpeg is built without network support. Every end-to-end test fails if any process opens an internet socket.
+**Network:** one request at each start, to see whether a newer release is out: `GET https://api.github.com/repos/ryanhossain9797/filepad/releases/latest`, over HTTPS checked against bundled root certificates. It sends nothing about you beyond what any web request does (your IP address, and `User-Agent: Filepad`), reads only the release's version number, and downloads nothing. Nothing else in Filepad opens a network connection, and its bundled FFmpeg is built without network support. Every end-to-end test fails if any process opens an internet socket other than this request's.
 
 A test (`src/tests.rs`) fails when the code starts a program, uses a D-Bus service, reads an environment variable or names a system path that isn't in this list.
 
@@ -50,6 +50,7 @@ Files you download or plug in can be crafted. This is what Filepad reads from th
 | **SVG** | Read through a 64 MiB limit. Never opens other files it names; embedded images get the image limits. | |
 | **Video and audio** | FFmpeg and mpv (C), LGPL builds with no network support. mpv never follows playlists, edit lists or references inside a file. The weekly security check opens an issue for each new FFmpeg point release and Debian update. | FFmpeg's decoders run inside Filepad's process, without a sandbox. |
 | **File names** | Never passed to a shell to run. The terminal's `cd` is quoted, and a name with control characters isn't typed at all. Add to Steam percent-encodes the path. mpv gets the path as bytes. | |
+| **GitHub's reply** (the update check) | Read through a 1 MiB limit, HTTPS only. Only a tag made of three numbers (`v0.1.55`) is used; anything else counts as a failed check, and no other text from the reply is shown. | |
 | **Monitor EDID** | Pure-Rust parser with bounds checks. | |
 | **A folder that keeps changing** | Changes are collected for 250 ms before reloading. | |
 | **Pasting into the terminal** | When the program asks for bracketed paste, escape characters are removed so the paste can't end early. | Without bracketed paste, a pasted newline runs the line, as in any terminal. |

@@ -15,6 +15,7 @@ const TOUCHED: &[&str] = &[
     "/sys/class/drm",
     "/tmp/addnonsteamgamefile",
     "/var/lib/flatpak/app",
+    "https://api.github.com/repos/ryanhossain9797/filepad/releases/latest",
     "Command::new in src/platform/steam_client.rs",
     "env COMSPEC",
     "env FILEPAD_MPV_DIAGNOSTICS",
@@ -65,8 +66,10 @@ fn scan(dir: &Path, root: &Path, found: &mut BTreeSet<String>) {
         }
         let relative = path.strip_prefix(root).unwrap().display().to_string();
         for line in fs::read_to_string(&path).unwrap().lines() {
-            for literal in
-                literals_after(line, "\"/").chain(literals_after(line, "\"org.freedesktop."))
+            for literal in literals_after(line, "\"/")
+                .chain(literals_after(line, "\"org.freedesktop."))
+                .chain(literals_after(line, "\"https:"))
+                .chain(literals_after(line, "\"http:"))
             {
                 found.insert(literal.to_owned());
             }

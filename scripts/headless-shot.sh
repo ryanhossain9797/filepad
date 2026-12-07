@@ -10,7 +10,6 @@ if [[ -z ${BIN:-} ]]; then
     cargo build --quiet --features dev-tools --manifest-path "$root/Cargo.toml"
 fi
 bin=${BIN:-$root/target/debug/filepad}
-export FILEPAD_NO_UPDATE_CHECK=1
 tmp=$(mktemp -d)
 cleanup() {
     local result=$?

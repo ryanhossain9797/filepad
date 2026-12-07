@@ -1,4 +1,3 @@
-use std::env;
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -11,14 +10,12 @@ pub const OWN: &str = env!("CARGO_PKG_VERSION");
 pub const RELEASES: &str = "github.com/ryanhossain9797/filepad/releases";
 const TIMEOUT: Duration = Duration::from_secs(20);
 const LIMIT: u64 = 1 << 20;
-const SWITCH: &str = "FILEPAD_NO_UPDATE_CHECK";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Checked {
     Newer(String),
     Latest,
     Failed,
-    Off,
 }
 
 #[derive(Clone, Default)]
@@ -27,10 +24,6 @@ pub struct Update(Arc<OnceLock<Checked>>);
 impl Update {
     pub fn check(ctx: egui::Context) -> Self {
         let update = Self::default();
-        if switched_off(env::var(SWITCH).ok().as_deref()) {
-            let _ = update.0.set(Checked::Off);
-            return update;
-        }
         let result = update.clone();
         let spawned = thread::Builder::new()
             .name("update-check".to_owned())
@@ -58,13 +51,9 @@ impl Update {
     pub fn available(&self) -> Option<&str> {
         match self.checked()? {
             Checked::Newer(version) => Some(version),
-            Checked::Latest | Checked::Failed | Checked::Off => None,
+            Checked::Latest | Checked::Failed => None,
         }
     }
-}
-
-fn switched_off(value: Option<&str>) -> bool {
-    value.is_some_and(|value| !value.is_empty() && value != "0")
 }
 
 fn latest() -> Option<String> {

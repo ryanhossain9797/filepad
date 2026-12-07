@@ -1271,10 +1271,6 @@ fn updates_says_whether_it_checked_when_nothing_newer_is_shown() {
             Update::with(Checked::Failed),
             "Couldn't check for a newer release",
         ),
-        (
-            Update::with(Checked::Off),
-            "The update check is switched off",
-        ),
     ] {
         let mut pad = Pad::new(folders);
         pad.harness.state_mut().update = update;

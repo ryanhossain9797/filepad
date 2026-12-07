@@ -14,8 +14,24 @@ export PULSE_SERVER=unix:$work/no-pulse
 wait_steps=$(printf 'wait %.0s' $(seq 25))
 failed=0
 traced=$work/traced
-printf '#!/bin/sh\nexec strace --seccomp-bpf -f -qq -e trace=socket,connect -o "$FILEPAD_TRACE" "$FILEPAD_TRACED" "$@"\n' >"$traced"
+printf '#!/bin/sh\nexec strace --seccomp-bpf -ff -qq -e trace=socket,connect -o "$FILEPAD_TRACE" "$FILEPAD_TRACED" "$@"\n' >"$traced"
 chmod +x "$traced"
+github=192.0.2.1
+
+internet_sockets() {
+    cat "$1".* 2>/dev/null | awk -v allowed="inet_addr(\"$github\")" '
+        /socket\(AF_INET6?,/ { open[$NF] = $0; next }
+        /connect\(/ && /sa_family=AF_INET6?/ {
+            fd = $0
+            sub(/^[^(]*\(/, "", fd)
+            sub(/,.*/, "", fd)
+            if (index($0, allowed)) { delete open[fd]; next }
+            print
+            next
+        }
+        END { for (fd in open) print open[fd] }
+    '
+}
 
 scenario() {
     local name=$1 script=$2 check=$3 setup=${4:-}
@@ -32,7 +48,7 @@ scenario() {
     elif grep -q panicked "$work/$name.log"; then
         echo "FAIL $name: panicked"
         failed=1
-    elif grep -E 'socket\(AF_INET6?,' "$trace" >"$work/$name.net"; then
+    elif internet_sockets "$trace" >"$work/$name.net" && [[ -s $work/$name.net ]]; then
         echo "FAIL $name: opened an internet socket"
         cat "$work/$name.net"
         failed=1
@@ -51,12 +67,12 @@ scenario() {
         mkdir -p "$E2E_ARTIFACTS"
         cp "$work/$name.log" "$E2E_ARTIFACTS/" 2>/dev/null || true
         cp "$work/$name.ppm" "$E2E_ARTIFACTS/" 2>/dev/null || true
-        cp "$trace" "$E2E_ARTIFACTS/" 2>/dev/null || true
+        cp "$trace".* "$E2E_ARTIFACTS/" 2>/dev/null || true
     fi
 }
 
 W=$wait_steps
-scenario starts "$W" 'grep -q "Filepad screenshot maximized: true" "$work/$name.log" && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log"'
+scenario starts "$W" 'grep -q "Filepad screenshot maximized: true" "$work/$name.log" && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log" && cat "$work/$name.strace".* | grep -q "inet_addr(\"$github\")"'
 for dimensions in 1920x1080 3840x2160; do
     WIDTH=${dimensions%x*} HEIGHT=${dimensions#*x} scenario "maximized_$dimensions" "$W" \
         'grep -q "Filepad screenshot maximized: true" "$work/$name.log" && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log" && read -r image_width image_height < <(head -n2 "$shot" | tail -n1) && [[ $image_width -eq $WIDTH && $image_height -le $HEIGHT && $image_height -ge $((HEIGHT - 100)) ]]'
