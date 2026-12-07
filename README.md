@@ -83,11 +83,10 @@ Runs on SteamOS, Bazzite, ChimeraOS, Fedora, Arch, Ubuntu 22.04+, Linux Mint 21+
 
 When a new version is out, **Settings** in the sidebar gets a dot, and **Updates** inside it says which one.
 
-1. Download the new AppImage from [Releases](../../releases/latest).
-2. Put it where the old one was, under the same name, so your Steam shortcut keeps working.
-3. Make it executable again, as when you installed it.
-
-Filepad can do the last two itself: press Start on the new AppImage and pick **Make executable**, then **Cut** it and **Paste (overwrite)** it over the old one. Restart Filepad to run the new version.
+1. Download the new AppImage from [Releases](../../releases/latest). You can do this in the Steam Deck's Gaming Mode too, by adding Firefox as a Non-Steam Game.
+2. Overwrite the old version with it. You can do this in Filepad, and it can replace itself.
+3. Make it executable again, as when you installed it. You can do this in Filepad too.
+4. If you used Filepad to update itself, quit and restart it to use the new version.
 
 Gear Lever, AppImageUpdate and AppImageLauncher can also update it for you.
 
