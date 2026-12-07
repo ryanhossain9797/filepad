@@ -154,32 +154,8 @@ impl Filepad {
                     for row in row_range {
                         ui.horizontal(|ui| {
                             for i in layout.items(row) {
-                                let highlight = match (i == self.grid_sel, self.focus) {
-                                    (true, Focus::Grid) => Highlight::Focused,
-                                    (true, _) => Highlight::Remembered,
-                                    (false, _) => Highlight::None,
-                                };
-                                let response = match self.tile(i) {
-                                    Some(Tile::Entry(entry)) => {
-                                        let check = (self.select_mode
-                                            && entry.kind != Kind::Parent)
-                                            .then(|| self.selected.contains(&entry.path));
-                                        let thumbnail = (!self.in_trash())
-                                            .then(|| self.thumbnails.get(entry))
-                                            .flatten();
-                                        widgets::tile(
-                                            ui,
-                                            entry,
-                                            highlight,
-                                            check,
-                                            thumbnail.as_ref(),
-                                        )
-                                    }
-                                    Some(Tile::Action(action)) => {
-                                        let (icon, label, enabled) = self.action_option(action);
-                                        widgets::action_tile(ui, (icon, &label), highlight, enabled)
-                                    }
-                                    None => continue,
+                                let Some(response) = self.grid_tile(ui, i) else {
+                                    continue;
                                 };
                                 if response.double_clicked() {
                                     double_clicked = Some(i);
@@ -205,6 +181,29 @@ impl Filepad {
 }
 
 impl Filepad {
+    fn grid_tile(&self, ui: &mut Ui, i: usize) -> Option<egui::Response> {
+        let highlight = match (i == self.grid_sel, self.focus) {
+            (true, Focus::Grid) => Highlight::Focused,
+            (true, _) => Highlight::Remembered,
+            (false, _) => Highlight::None,
+        };
+        Some(match self.tile(i)? {
+            Tile::Entry(entry) => {
+                let check = (self.select_mode && entry.kind != Kind::Parent)
+                    .then(|| self.selected.contains(&entry.path));
+                let thumbnail = (!self.in_trash())
+                    .then(|| self.thumbnails.get(entry))
+                    .flatten();
+                widgets::tile(ui, entry, highlight, check, thumbnail.as_ref(), false)
+            }
+            Tile::Action(action) => {
+                let (icon, label, enabled) = self.action_option(action);
+                let dot = self.action_dot(action);
+                widgets::action_tile(ui, (icon, &label), highlight, enabled, dot)
+            }
+        })
+    }
+
     pub(super) fn detail(&self, entry: &Entry) -> String {
         let kind = match entry.kind {
             Kind::Parent => return entry.path.display().to_string(),

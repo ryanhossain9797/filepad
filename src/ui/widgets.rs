@@ -51,6 +51,7 @@ pub fn tile(
     highlight: Highlight,
     check: Option<bool>,
     thumbnail: Option<&egui::TextureHandle>,
+    dot: bool,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(TILE, Sense::click());
     response.widget_info(|| {
@@ -68,10 +69,7 @@ pub fn tile(
         }
     };
 
-    let icon_rect = Rect::from_center_size(
-        pos2(rect.center().x, rect.top() + ICON_HEIGHT / 2.0 + 8.0),
-        vec2(72.0, 64.0),
-    );
+    let icon_rect = tile_icon_rect(rect);
     match (entry.kind, thumbnail) {
         (Kind::Parent, _) => paint_back_arrow(painter, icon_rect),
         (Kind::Folder, _) => paint_folder(painter, icon_rect, fade),
@@ -98,6 +96,9 @@ pub fn tile(
         visuals.text_color()
     });
     paint_tile_label(ui, rect, &entry.name, text_color);
+    if dot {
+        paint_tile_dot(ui, rect);
+    }
 
     if let Some(ticked) = check {
         let corner = Rect::from_min_size(rect.min + vec2(8.0, 8.0), Vec2::splat(CHECK_SIZE));
@@ -226,6 +227,7 @@ pub fn action_tile(
     (icon, label): (ActionIcon, &str),
     highlight: Highlight,
     enabled: bool,
+    dot: bool,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(TILE, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
@@ -238,10 +240,7 @@ pub fn action_tile(
             color.lerp_to_gamma(card_fill(visuals), 1.0 - HIDDEN_OPACITY)
         }
     };
-    let icon_rect = Rect::from_center_size(
-        pos2(rect.center().x, rect.top() + ICON_HEIGHT / 2.0 + 8.0),
-        vec2(72.0, 64.0),
-    );
+    let icon_rect = tile_icon_rect(rect);
     paint_action(ui.painter(), icon_rect, icon, fade);
     let text_color = fade(if highlight == Highlight::Focused {
         visuals.selection.stroke.color
@@ -249,6 +248,9 @@ pub fn action_tile(
         visuals.text_color()
     });
     paint_tile_label(ui, rect, label, text_color);
+    if dot {
+        paint_tile_dot(ui, rect);
+    }
     response
 }
 
@@ -274,6 +276,31 @@ fn paint_highlight(ui: &Ui, rect: Rect, highlight: Highlight) {
         }
         Highlight::None => {}
     }
+}
+
+const DOT: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x3D);
+const DOT_RADIUS: f32 = 6.0;
+
+fn paint_dot(ui: &Ui, center: egui::Pos2) {
+    ui.painter().circle_filled(center, DOT_RADIUS, DOT);
+}
+
+fn tile_icon_rect(rect: Rect) -> Rect {
+    Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + ICON_HEIGHT / 2.0 + 8.0),
+        vec2(72.0, 64.0),
+    )
+}
+
+fn paint_tile_dot(ui: &Ui, rect: Rect) {
+    let icon = tile_icon_rect(rect);
+    let center = pos2(
+        icon.center().x + icon.height() * 0.39 - 2.0,
+        icon.top() + 2.0,
+    );
+    ui.painter()
+        .circle_filled(center, DOT_RADIUS + 2.0, card_fill(ui.visuals()));
+    paint_dot(ui, center);
 }
 
 fn paint_tile_label(ui: &Ui, rect: Rect, label: &str, color: Color32) {
@@ -313,8 +340,8 @@ pub enum Mark {
     Moving,
 }
 
-pub fn sidebar_row(ui: &mut Ui, label: &str, highlighted: bool) -> egui::Response {
-    sidebar_marked_row(ui, label, highlighted, Mark::None)
+pub fn sidebar_row(ui: &mut Ui, label: &str, highlighted: bool, dot: bool) -> egui::Response {
+    sidebar_marked_row(ui, label, highlighted, Mark::None, dot)
 }
 
 pub fn sidebar_marked_row(
@@ -322,6 +349,7 @@ pub fn sidebar_marked_row(
     label: &str,
     highlighted: bool,
     mark: Mark,
+    dot: bool,
 ) -> egui::Response {
     const MENU: f32 = 14.0;
     let (rect, response) = ui.allocate_exact_size(
@@ -339,8 +367,14 @@ pub fn sidebar_marked_row(
     };
     let mut text_clip = rect;
     let right = rect.right() - 12.0;
+    let mut end = right;
     if mark != Mark::None {
-        text_clip.max.x = right - MENU - 6.0;
+        end = right - MENU - 6.0;
+        text_clip.max.x = end;
+    }
+    if dot {
+        paint_dot(ui, pos2(end - DOT_RADIUS, rect.center().y));
+        text_clip.max.x = end - 2.0 * DOT_RADIUS - 6.0;
     }
     match mark {
         Mark::None => {}

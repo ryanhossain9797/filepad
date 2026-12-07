@@ -8,6 +8,7 @@ use crate::files::entries::{Entry, Kind};
 use crate::ui::popup::{ItemAction, ItemPopup};
 use crate::ui::scale::ZoomAction;
 use crate::ui::widgets::ActionIcon;
+use crate::update::{Checked, OWN, RELEASES};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
@@ -20,6 +21,7 @@ pub(super) enum Action {
     EmptyTrash,
     Zoom(ZoomAction),
     Hidden,
+    Updates,
 }
 
 const FOLDER_ACTIONS: [Action; 5] = [
@@ -41,11 +43,12 @@ const DRIVE_ACTIONS: [Action; 6] = [
 
 const TRASH_ACTIONS: [Action; 2] = [Action::EmptyTrash, Action::Select];
 
-const SETTINGS_ACTIONS: [Action; 4] = [
+const SETTINGS_ACTIONS: [Action; 5] = [
     Action::Zoom(ZoomAction::In),
     Action::Zoom(ZoomAction::Out),
     Action::Zoom(ZoomAction::Reset),
     Action::Hidden,
+    Action::Updates,
 ];
 
 pub(super) enum Tile<'a> {
@@ -142,7 +145,35 @@ impl Filepad {
                 "Hidden files".to_owned(),
                 true,
             ),
+            Action::Updates => (ActionIcon::Updates, "Updates".to_owned(), true),
         }
+    }
+
+    fn updates_text(&self) -> (String, String, String) {
+        let status = match self.update.checked() {
+            Some(Checked::Newer(version)) => {
+                return (
+                    format!("Filepad {version} is out"),
+                    format!("You have {OWN}. A says where to get it"),
+                    format!(
+                        "Download Filepad {version} from {RELEASES}, replace your AppImage with it, then make it executable again"
+                    ),
+                );
+            }
+            None => "Still checking for a newer release",
+            Some(Checked::Latest) => "This is the latest version",
+            Some(Checked::Failed) => "Couldn't check for a newer release",
+            Some(Checked::Off) => "The update check is switched off",
+        };
+        (
+            "Updates".to_owned(),
+            format!("Filepad {OWN}. {status}"),
+            format!("{status}. Releases are at {RELEASES}"),
+        )
+    }
+
+    pub(super) fn action_dot(&self, action: Action) -> bool {
+        action == Action::Updates && self.update.available().is_some()
     }
 
     pub(super) fn action_detail(&self, action: Action) -> (String, String) {
@@ -167,6 +198,10 @@ impl Filepad {
             }
             Action::Hidden if self.settings.show_hidden => "Shown, dimmed. A hides them",
             Action::Hidden => "Hidden. A shows them",
+            Action::Updates => {
+                let (title, detail, _) = self.updates_text();
+                return (title, detail);
+            }
             Action::EmptyTrash if self.entries.is_empty() => "The Trash is empty",
             Action::EmptyTrash => "Delete everything in the Trash forever",
             Action::Clipboard => match &self.staged {
@@ -203,6 +238,10 @@ impl Filepad {
             Action::Select => self.toggle_select_mode(),
             Action::Zoom(zoom) => self.zoom(zoom),
             Action::Hidden => self.toggle_hidden(),
+            Action::Updates => {
+                let (_, _, message) = self.updates_text();
+                self.show_info(message);
+            }
             Action::Clipboard if self.staged.is_some() => {
                 self.leave_select_mode();
                 self.open_stage_popup();

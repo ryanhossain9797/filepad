@@ -6,6 +6,7 @@ mod input;
 mod platform;
 mod settings;
 mod ui;
+mod update;
 
 #[cfg(test)]
 mod tests;
