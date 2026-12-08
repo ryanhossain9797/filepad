@@ -247,7 +247,7 @@ impl Filepad {
             landing: true,
             viewport_height: 0.0,
             scale: Scale::new(fit_to_output),
-            dev: Tools::from_env(),
+            dev: Tools::from_args(),
             screen: Screen::Browser(Overlay::None),
             staged: None,
             inhibit: None,

@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use super::tools::flag;
+
 const DEFAULT_DELAY: Duration = Duration::from_millis(1500);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -19,14 +21,10 @@ pub struct Screenshot {
 
 impl Screenshot {
     pub fn from_args() -> Option<Self> {
-        let mut args = std::env::args()
-            .skip_while(|arg| arg != "--screenshot")
-            .skip(1);
-        args.next().map(|path| Self {
+        flag("--screenshot").map(|path| Self {
             path: path.into(),
             started: Instant::now(),
-            delay: std::env::var("FILEPAD_SCREENSHOT_DELAY_MS")
-                .ok()
+            delay: flag("--screenshot-delay")
                 .and_then(|ms| ms.parse().ok())
                 .map_or(DEFAULT_DELAY, Duration::from_millis),
             requested: false,

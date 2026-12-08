@@ -5,7 +5,7 @@ use crate::platform::EnvChange;
 
 pub fn command(changes: &[EnvChange]) -> Command {
     Command {
-        program: std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_owned()),
+        program: crate::platform::var("COMSPEC").unwrap_or_else(|| "cmd.exe".to_owned()),
         args: Vec::new(),
         env: changes
             .iter()

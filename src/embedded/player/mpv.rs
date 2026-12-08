@@ -38,7 +38,6 @@ const OBSERVED: [(&str, Format); 9] = [
 pub struct Mpv {
     render: OwnedRenderContext,
     media: Media,
-    diagnostics: bool,
 }
 
 #[derive(Default)]
@@ -168,7 +167,6 @@ impl Mpv {
                 },
                 tracks: Node::default(),
             },
-            diagnostics: std::env::var_os("FILEPAD_MPV_DIAGNOSTICS").is_some(),
         })
     }
 }
@@ -176,7 +174,7 @@ impl Mpv {
 impl Engine for Mpv {
     fn run(&mut self, command: Command) -> Result<(), String> {
         let result = run_command(self.render.core(), command);
-        if result.is_ok() && self.diagnostics {
+        if result.is_ok() {
             let line = format!("Filepad player command: {command:?}\n");
             let _ = std::io::stderr().write_all(line.as_bytes());
         }
@@ -193,9 +191,7 @@ impl Engine for Mpv {
 
     fn poll_event(&mut self) -> Option<Event> {
         while let Some(event) = self.render.core().poll_event() {
-            if self.diagnostics {
-                self.diagnose(&event);
-            }
+            self.diagnose(&event);
             if let Some(event) = self.media.apply(event) {
                 return Some(event);
             }

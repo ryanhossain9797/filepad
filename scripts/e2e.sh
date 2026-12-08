@@ -39,9 +39,10 @@ scenario() {
     mkdir -p "$home/a" "$home/b"
     printf 'hello\n' >"$home/a/note.txt"
     (cd "$home" && eval "$setup")
-    if ! HOME=$home SHELL=/bin/bash XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$home/.config \
-        BIN=$traced FILEPAD_TRACED=$bin FILEPAD_TRACE=$trace FILEPAD_SCREENSHOT_DELAY_MS=${DELAY_MS:-1000} \
-        FILEPAD_SCRIPT=$script timeout --kill-after=10 120 "$root/scripts/headless-shot.sh" "$work/$name.ppm" \
+    if ! HOME=$home XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$home/.config \
+        BIN=$traced FILEPAD_TRACED=$bin FILEPAD_TRACE=$trace \
+        timeout --kill-after=10 120 "$root/scripts/headless-shot.sh" "$work/$name.ppm" \
+        -- --screenshot-delay "${DELAY_MS:-1000}" --script "$script" \
         >"$work/$name.log" 2>&1; then
         echo "FAIL $name: Filepad didn't run to the end"
         failed=1
@@ -110,24 +111,24 @@ scenario viewer "right right start $W a $W $W $W" 'video_shown 0.3' "cp '$bars' 
 
 clip=$root/tests/data/clip.mp4
 scenario player "right right start $W a $W $W $W" 'video_shown 0.15' "cp '$clip' ."
-FILEPAD_MPV_DIAGNOSTICS=1 scenario player_controls "right right start $W a $W a $W right $W" \
+scenario player_controls "right right start $W a $W a $W right $W" \
     'video_shown 0.15 && grep -q "Filepad player command: TogglePause" "$work/$name.log"' \
     "cp '$clip' ."
 scenario player_again "right right start $W a $W b b $W start $W a $W $W" 'video_shown 0.15' \
     "cp '$clip' ."
 
-FILEPAD_MPV_DIAGNOSTICS=1 scenario player_volume \
+scenario player_volume \
     "right right a $W a $W right a down a a b b $W a $W a $W right a down b $W" \
     'video_shown 0.15 && grep -q "Filepad player command: Volume(95.0)" "$work/$name.log" && grep -q "Filepad player command: Volume(90.0)" "$work/$name.log" && grep -q "Filepad player command: Mute(true)" "$work/$name.log" && grep -q "Filepad player command: Mute(false)" "$work/$name.log" && grep -q "player_volume = 90.0" .config/filepad/settings.toml' \
     "cp '$clip' ."
 
-FILEPAD_MPV_DIAGNOSTICS=1 scenario player_saved_volume \
+scenario player_saved_volume \
     "right right a $W a $W right a down b $W" \
     'video_shown 0.15 && grep -q "Filepad player command: Volume(30.0)" "$work/$name.log" && grep -q "player_volume = 30.0" .config/filepad/settings.toml' \
     "cp '$clip' .; mkdir -p .config/filepad; printf 'show_hidden = false\\nplayer_volume = 35.0\\n' > .config/filepad/settings.toml"
 
 tracks=$root/tests/data/tracks.mkv
-FILEPAD_MPV_DIAGNOSTICS=1 scenario player_tracks \
+scenario player_tracks \
     "right right start $W a $W a right right a right a down right a left left a $W" \
     'video_shown 0.15 && grep -q "Filepad player command: Audio(2)" "$work/$name.log" && grep -q "Filepad player command: Subtitle(Some(2))" "$work/$name.log" && grep -q "Filepad player command: Subtitle(None)" "$work/$name.log"' \
     "cp '$tracks' ."
@@ -144,7 +145,7 @@ scenario player_fullscreen_back \
     '! video_shown 0.15 && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log" && [[ -f clip.mp4 ]]' \
     "cp '$clip' ."
 
-FILEPAD_MPV_DIAGNOSTICS=1 scenario subtitle_sync \
+scenario subtitle_sync \
     "right right start $W a $W a right right a down right right right a $W left left $W" \
     'grep -q "Filepad player command: SubtitleDelay(-0.2)" "$work/$name.log" && grep -q "Filepad player command: SubtitleDelay(-0.1)" "$work/$name.log"' \
     "cp '$tracks' ."
@@ -155,7 +156,7 @@ printf "#EXTM3U\nhttp://example.com/b.mp4\n" >playlist.mp4'
 scenario offline "right right start $W a $W $W" '[[ -f edl.mp4 ]]' "$lures"
 
 audio=$root/tests/data/tone.flac
-FILEPAD_MPV_DIAGNOSTICS=1 scenario player_audio \
+scenario player_audio \
     "right right start $W a $W a up right $W b b $W start $W a $W right a down a a b $W" \
     'grep -q "Filepad media loaded: audio-only" "$work/$name.log" && grep -q "Filepad player command: TogglePause" "$work/$name.log" && grep -q "Filepad player command: Seek(10.0)" "$work/$name.log" && grep -q "Filepad player command: Volume(95.0)" "$work/$name.log" && [[ $(grep -c "Filepad media loaded: audio-only" "$work/$name.log") -eq 2 ]]' \
     "cp '$audio' ."

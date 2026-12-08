@@ -12,10 +12,12 @@ pub struct Tools {
 }
 
 impl Tools {
-    pub fn from_env() -> Self {
+    pub fn from_args() -> Self {
         Self {
             screenshot: Screenshot::from_args(),
-            script: script::from_env(),
+            script: flag("--script")
+                .map(|steps| script::parse(&steps))
+                .unwrap_or_default(),
         }
     }
 
@@ -44,4 +46,8 @@ impl Tools {
     pub fn keeps_focus(&self) -> bool {
         self.screenshot.is_some()
     }
+}
+
+pub fn flag(name: &str) -> Option<String> {
+    std::env::args().skip_while(|arg| arg != name).nth(1)
 }

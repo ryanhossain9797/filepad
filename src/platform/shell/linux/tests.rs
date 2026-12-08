@@ -1,6 +1,6 @@
 use std::fs;
 
-use super::{cd_keys, environment, quoted, runnable};
+use super::{cd_keys, environment, login_shell, quoted, runnable};
 
 #[test]
 fn quotes_paths_for_the_shell() {
@@ -57,4 +57,16 @@ fn only_a_shell_that_can_run_is_used() {
     assert!(!runnable(odd.join("sh").to_str().unwrap()));
     assert!(!runnable(tmp.path().to_str().unwrap()));
     assert!(!runnable(""));
+}
+
+#[test]
+fn the_shell_is_the_one_on_the_account() {
+    let accounts = "root:x:0:0:root:/root:/bin/bash\n\
+        broken line\n\
+        deck:x:1000:1000:Steam Deck User:/home/deck:/usr/bin/zsh\n\
+        other:x:1001:1001::/home/other:\n";
+    assert_eq!(login_shell(accounts, 1000).as_deref(), Some("/usr/bin/zsh"));
+    assert_eq!(login_shell(accounts, 0).as_deref(), Some("/bin/bash"));
+    assert_eq!(login_shell(accounts, 1001).as_deref(), Some(""));
+    assert_eq!(login_shell(accounts, 4242), None);
 }

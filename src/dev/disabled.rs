@@ -7,7 +7,7 @@ use crate::input::Input;
 pub struct Tools;
 
 impl Tools {
-    pub fn from_env() -> Self {
+    pub fn from_args() -> Self {
         Self
     }
 

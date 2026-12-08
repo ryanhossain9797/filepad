@@ -20,7 +20,7 @@ fn the_native_client_on_path_wins_then_the_flatpak_then_nothing() {
     let (bin, apps) = (tmp.path().join("bin"), tmp.path().join("apps"));
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(&apps).unwrap();
-    let path = Some(bin.as_os_str());
+    let path = std::slice::from_ref(&bin);
     assert_eq!(detect(path, std::slice::from_ref(&apps)), None);
 
     executable(&bin.join("flatpak"), b"#!/bin/sh\n");

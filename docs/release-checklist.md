@@ -64,7 +64,7 @@ Run on a Steam Deck with the AppImage from the release build, before tagging. Au
 
 ## Media playback, Gaming Mode
 
-Use the release AppImage without installing mpv. Run it with `FILEPAD_MPV_DIAGNOSTICS=1` and capture stderr; `Filepad hwdec-current:` records the active hardware decoder (empty or `no` means CPU). Record the AppImage version, file, resolution, decoder and result for each row. Hardware decoding is optional; CPU fallback must still play.
+Use the release AppImage without installing mpv. Run it from a terminal and capture stderr; `Filepad hwdec-current:` records the active hardware decoder (empty or `no` means CPU). Record the AppImage version, file, resolution, decoder and result for each row. Hardware decoding is optional; CPU fallback must still play.
 
 | Codec | File / resolution | hwdec-current | Picture and sound | Seek, pause and resume |
 |---|---|---|---|---|

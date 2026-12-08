@@ -1,10 +1,8 @@
-use std::env;
-
 use x11rb::protocol::xproto::ConnectionExt;
 
 pub fn without_dpi() -> bool {
-    let set = |var: &str| env::var_os(var).is_some_and(|value| !value.is_empty());
-    if set("WAYLAND_DISPLAY") || !set("DISPLAY") {
+    let set = |value: Option<std::ffi::OsString>| value.is_some_and(|value| !value.is_empty());
+    if set(super::var_os("WAYLAND_DISPLAY")) || !set(super::var_os("DISPLAY")) {
         return false;
     }
     dpi_published() == Some(false)

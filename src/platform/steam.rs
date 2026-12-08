@@ -1,5 +1,3 @@
-use std::env;
-
 use super::EnvChange;
 
 #[cfg(target_os = "linux")]
@@ -9,7 +7,7 @@ mod pads;
 pub use self::pads::PadFilter;
 
 pub fn preload_without_overlay() -> Option<EnvChange> {
-    let preload = env::var("LD_PRELOAD").ok()?;
+    let preload = super::var("LD_PRELOAD")?;
     Some(("LD_PRELOAD", without_overlay(&preload)?))
 }
 

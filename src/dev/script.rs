@@ -34,11 +34,7 @@ impl Step {
     }
 }
 
-pub fn from_env() -> VecDeque<Step> {
-    parse(&std::env::var("FILEPAD_SCRIPT").unwrap_or_default())
-}
-
-fn parse(script: &str) -> VecDeque<Step> {
+pub fn parse(script: &str) -> VecDeque<Step> {
     script
         .split_whitespace()
         .map(|token| {
@@ -59,7 +55,7 @@ fn parse(script: &str) -> VecDeque<Step> {
                 "quit" => return Step::Quit,
                 other => {
                     let Some(text) = other.strip_prefix("type:") else {
-                        panic!("FILEPAD_SCRIPT: unknown step `{other}`");
+                        panic!("--script: unknown step `{other}`");
                     };
                     return Step::Type(text.to_owned());
                 }

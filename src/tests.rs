@@ -3,32 +3,35 @@ use std::fs;
 use std::path::Path;
 
 const TOUCHED: &[&str] = &[
+    "/bin",
     "/bin/bash",
     "/bin/sh",
+    "/etc/passwd",
     "/gameoverlayrenderer.so",
     "/org/freedesktop/ScreenSaver",
     "/org/freedesktop/UDisks2",
     "/org/freedesktop/portal/desktop",
+    "/proc/self",
     "/proc/{pid}/cwd",
     "/proc/{pid}/stat",
     "/ScreenSaver",
     "/sys/class/drm",
     "/tmp/addnonsteamgamefile",
+    "/usr/bin",
+    "/usr/games",
+    "/usr/local/bin",
     "/var/lib/flatpak/app",
     "https://api.github.com/repos/ryanhossain9797/filepad/releases/latest",
     "Command::new in src/platform/steam_client.rs",
     "Command::new in src/update/install.rs",
     "env APPIMAGE",
     "env COMSPEC",
-    "env FILEPAD_MPV_DIAGNOSTICS",
-    "env FILEPAD_SCREENSHOT_DELAY_MS",
-    "env FILEPAD_SCRIPT",
+    "env DISPLAY",
     "env LD_PRELOAD",
-    "env PATH",
     "env SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
     "env SDL_GAMECONTROLLER_IGNORE_DEVICES",
     "env SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT",
-    "env SHELL",
+    "env WAYLAND_DISPLAY",
     "org.freedesktop.DBus",
     "org.freedesktop.DBus.ObjectManager",
     "org.freedesktop.DBus.Properties",
@@ -85,6 +88,9 @@ fn scan(dir: &Path, root: &Path, found: &mut BTreeSet<String>) {
             }
             if line.contains("Command::new") {
                 found.insert(format!("Command::new in {relative}"));
+            }
+            if line.contains("env::var") && relative != "src/platform.rs" {
+                found.insert(format!("env::var outside platform::var in {relative}"));
             }
         }
     }
