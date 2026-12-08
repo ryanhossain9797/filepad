@@ -16,6 +16,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const LIMIT: u64 = 1 << 20;
 const SUMS: &str = "SHA256SUMS";
 const SIGNATURE: &str = "SHA256SUMS.minisig";
+const HIGHLIGHTS: usize = 8;
+const HIGHLIGHT_LENGTH: usize = 400;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
@@ -29,6 +31,7 @@ pub struct Release {
     pub appimage: Option<Asset>,
     pub sums: Option<Asset>,
     pub signature: Option<Asset>,
+    pub highlights: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +146,11 @@ fn judge(own: &str, body: Option<&str>) -> Checked {
                 appimage: asset(&appimage_name()),
                 sums: asset(SUMS),
                 signature: asset(SIGNATURE),
+                highlights: reply
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .map(highlights)
+                    .unwrap_or_default(),
             })
         }
         (Some(_), Some(_)) => Checked::Latest,
@@ -160,6 +168,24 @@ fn asset(reply: &Value, name: &str) -> Option<Asset> {
         url: asset.get("browser_download_url")?.as_str()?.to_owned(),
         size: asset.get("size")?.as_u64()?,
     })
+}
+
+fn highlights(body: &str) -> Vec<String> {
+    body.lines()
+        .map(str::trim)
+        .skip_while(|line| !line.eq_ignore_ascii_case("## Highlights"))
+        .skip(1)
+        .filter(|line| !line.is_empty())
+        .map_while(|line| line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")))
+        .take(HIGHLIGHTS)
+        .map(|line| {
+            line.replace("**", "")
+                .replace('`', "")
+                .chars()
+                .take(HIGHLIGHT_LENGTH)
+                .collect()
+        })
+        .collect()
 }
 
 fn parse(version: &str) -> Option<(u64, u64, u64)> {

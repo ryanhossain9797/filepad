@@ -154,13 +154,6 @@ impl Operation {
         }
     }
 
-    pub fn stop_note(&self) -> &'static str {
-        match self {
-            Operation::Update { .. } => "Filepad stays as it is",
-            _ => "What's already done stays done",
-        }
-    }
-
     pub fn verb(&self) -> &'static str {
         match self {
             Operation::Trash(_) => "moving to Trash",

@@ -63,12 +63,12 @@ fn no_reply_or_an_odd_tag_means_the_check_failed() {
 #[test]
 fn a_newer_release_brings_its_appimage_and_signed_checksums() {
     let body = format!(
-        r#"{{"tag_name":"v0.1.56","assets":[
+        r###"{{"tag_name":"v0.1.56","body":"## Highlights\r\n\r\n- **Update notice:** a dot\r\n- `Steam` artwork\r\n\r\nFilepad is licensed GPL-3.0","assets":[
             {{"name":"{}","browser_download_url":"https://example.org/a","size":22000000}},
             {{"name":"Filepad-other.AppImage","browser_download_url":"https://example.org/o","size":1}},
             {{"name":"SHA256SUMS","browser_download_url":"https://example.org/s","size":900}},
             {{"name":"SHA256SUMS.minisig","browser_download_url":"https://example.org/m","size":300}}
-        ]}}"#,
+        ]}}"###,
         appimage_name()
     );
     let asset = |url: &str, size| {
@@ -84,6 +84,10 @@ fn a_newer_release_brings_its_appimage_and_signed_checksums() {
             appimage: asset("https://example.org/a", 22_000_000),
             sums: asset("https://example.org/s", 900),
             signature: asset("https://example.org/m", 300),
+            highlights: vec![
+                "Update notice: a dot".to_owned(),
+                "Steam artwork".to_owned()
+            ],
         })
     );
     assert_eq!(
@@ -104,4 +108,16 @@ fn skipping_a_version_covers_it_and_everything_older() {
     assert!(!skipped("0.2.0", Some("0.1.99")));
     assert!(!skipped("0.1.57", None));
     assert!(!skipped("0.1.57", Some("soon")));
+}
+
+#[test]
+fn highlights_are_the_bullets_under_their_heading() {
+    let body = "Intro\n\n## Highlights\n\n- **One:** first\n* second\n\n- third\n\nFilepad is licensed\n- not this\n";
+    assert_eq!(super::highlights(body), ["One: first", "second", "third"]);
+    assert_eq!(
+        super::highlights("## What's Changed\n- a PR\n"),
+        Vec::<String>::new()
+    );
+    let many = format!("## Highlights\n{}", "- x\n".repeat(20));
+    assert_eq!(super::highlights(&many).len(), 8);
 }

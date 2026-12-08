@@ -180,7 +180,7 @@ fn prepare(
         return Err(Error::NotAnAppImage);
     }
     if let Some(mode) = platform::fs::with_mode(0o755) {
-        fs::set_permissions(part, mode)?;
+        let _ = fs::set_permissions(part, mode);
     }
     self_check(part, version)
 }
@@ -246,7 +246,7 @@ pub fn self_check(path: &Path, version: &str) -> Result<(), Error> {
         .arg("--self-check")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     for variable in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
         command.env_remove(variable);
     }
@@ -256,6 +256,8 @@ pub fn self_check(path: &Path, version: &str) -> Result<(), Error> {
     let mut child = command
         .spawn()
         .map_err(|why| Error::SelfCheck(why.to_string()))?;
+    let out = child.stdout.take().map(collect);
+    let err = child.stderr.take().map(collect);
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -270,18 +272,33 @@ pub fn self_check(path: &Path, version: &str) -> Result<(), Error> {
         }
         thread::sleep(Duration::from_millis(50));
     };
-    let mut said = String::new();
-    if let Some(out) = child.stdout.take() {
-        let _ = out.take(SMALL).read_to_string(&mut said);
-    }
+    let said = out.and_then(|out| out.join().ok()).unwrap_or_default();
+    let complaint = err.and_then(|err| err.join().ok()).unwrap_or_default();
     let expected = format!("Filepad {version}");
     if status.success() && said.trim() == expected {
         Ok(())
     } else if status.success() {
         Err(Error::SelfCheck(format!("it said {:?}", said.trim())))
     } else {
-        Err(Error::SelfCheck(status.to_string()))
+        let last = complaint.lines().rev().find(|line| !line.trim().is_empty());
+        Err(Error::SelfCheck(match last {
+            Some(line) => format!(
+                "{status}: {}",
+                line.trim().chars().take(300).collect::<String>()
+            ),
+            None => status.to_string(),
+        }))
     }
+}
+
+fn collect(stream: impl Read + Send + 'static) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        let mut stream = stream;
+        let mut text = String::new();
+        let _ = (&mut stream).take(SMALL).read_to_string(&mut text);
+        let _ = io::copy(&mut stream, &mut io::sink());
+        text
+    })
 }
 
 #[cfg(test)]

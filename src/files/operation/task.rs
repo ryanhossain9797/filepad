@@ -40,10 +40,9 @@ impl Task {
             .name("file-operation".into())
             .spawn(move || {
                 let result = guarded(&operation.subject(), || operation.run(&mut worker));
-                let result = if worker.cancelled() {
-                    Err(operation.cancelled())
-                } else {
-                    result
+                let result = match result {
+                    Err(_) if worker.cancelled() => Err(operation.cancelled()),
+                    result => result,
                 };
                 worker.send(Event::Finished(result));
             })

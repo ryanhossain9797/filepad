@@ -92,6 +92,7 @@ fn release(size: u64) -> Release {
         appimage: asset("app"),
         sums: asset("sums"),
         signature: asset("sig"),
+        highlights: Vec::new(),
     }
 }
 

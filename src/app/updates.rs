@@ -2,8 +2,7 @@ use egui::{Context, ViewportCommand};
 
 use super::Filepad;
 use crate::embedded::EmbeddedApp;
-use crate::embedded::updater::Updater;
-use crate::files::operation::Operation;
+use crate::embedded::updater::{Outcome, Phase, Updater};
 use crate::update::{self, Checked, OWN, RELEASES, Release};
 
 pub(super) enum Offer<'a> {
@@ -86,17 +85,17 @@ impl Filepad {
     }
 
     pub(super) fn open_updates(&mut self) {
-        let (release, skipped, installed) = match self.offer() {
+        let (release, skipped, phase) = match self.offer() {
             Offer::Installed(version) => (
                 Release {
                     version: version.to_owned(),
                     ..Release::default()
                 },
                 false,
-                true,
+                Phase::Installed,
             ),
-            Offer::Newer(release) => (release.clone(), false, false),
-            Offer::Skipped(release) => (release.clone(), true, false),
+            Offer::Newer(release) => (release.clone(), false, Phase::Offer),
+            Offer::Skipped(release) => (release.clone(), true, Phase::Offer),
             Offer::Nothing => {
                 let (_, _, message) = self.updates_text();
                 self.show_info(message);
@@ -108,21 +107,35 @@ impl Filepad {
             release,
             target: update::running_appimage(),
             skipped,
-            installed,
+            phase,
         }));
     }
 
     pub(super) fn start_update(&mut self) {
-        let Some(EmbeddedApp::Updater(updater)) = self.app() else {
+        let ctx = self.egui_ctx.clone();
+        if let Some(EmbeddedApp::Updater(updater)) = self.app_mut() {
+            updater.start(&ctx);
+        }
+        if let Some(session) = self.session_mut() {
+            session.control = 0;
+        }
+    }
+
+    pub(super) fn poll_updater(&mut self) {
+        let Some(session) = self.session_mut() else {
             return;
         };
-        let Some(target) = updater.target.clone() else {
+        let EmbeddedApp::Updater(updater) = &mut session.app else {
             return;
         };
-        let release = updater.release.clone();
-        self.close_app();
-        self.installing = Some(release.version.clone());
-        self.start(Operation::Update { release, target });
+        let outcome = updater.poll();
+        let version = updater.release.version.clone();
+        session.control = session
+            .control
+            .min(updater.controls().len().saturating_sub(1));
+        if let Some(Outcome::Installed) = outcome {
+            self.finish_update(version);
+        }
     }
 
     pub(super) fn finish_update(&mut self, version: String) {
@@ -132,7 +145,9 @@ impl Filepad {
             self.show_error(why);
         }
         self.installed = Some(version);
-        self.open_updates();
+        if let Some(session) = self.session_mut() {
+            session.control = 0;
+        }
     }
 
     pub(super) fn set_skip(&mut self, skip: bool) {

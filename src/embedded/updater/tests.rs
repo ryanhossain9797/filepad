@@ -1,53 +1,68 @@
 use std::path::PathBuf;
 
-use super::Updater;
+use super::{Phase, Updater, progress};
 use crate::embedded::Control;
 use crate::update::Release;
 
-fn updater(target: Option<&str>, skipped: bool, installed: bool) -> Updater {
+fn updater(target: Option<&str>, skipped: bool, phase: Phase) -> Updater {
     Updater {
         release: Release {
             version: "9.9.9".to_owned(),
+            highlights: vec!["Faster".to_owned()],
             ..Release::default()
         },
         target: target.map(PathBuf::from),
         skipped,
-        installed,
+        phase,
     }
 }
 
+const APP: Option<&str> = Some("/apps/Filepad.AppImage");
+
 #[test]
 fn controls_follow_what_can_be_done() {
-    let app = Some("/apps/Filepad.AppImage");
     assert_eq!(
-        updater(app, false, false).controls(),
+        updater(APP, false, Phase::Offer).controls(),
         [Control::Update, Control::SkipVersion, Control::Close]
     );
     assert_eq!(
-        updater(app, true, false).controls(),
+        updater(APP, true, Phase::Offer).controls(),
         [Control::Update, Control::Unskip, Control::Close]
     );
     assert_eq!(
-        updater(None, false, false).controls(),
+        updater(None, false, Phase::Offer).controls(),
         [Control::SkipVersion, Control::Close]
     );
     assert_eq!(
-        updater(app, false, true).controls(),
+        updater(APP, false, Phase::Failed("no".to_owned())).controls(),
+        [Control::Update, Control::Close]
+    );
+    assert_eq!(
+        updater(APP, false, Phase::Installed).controls(),
         [Control::Restart, Control::Later]
     );
 }
 
 #[test]
 fn it_says_what_update_replaces_or_where_to_download() {
-    let (headline, _, notes) = updater(Some("/apps/Filepad.AppImage"), true, false).lines();
+    let (headline, _, notes) = updater(APP, true, Phase::Offer).lines();
     assert_eq!(headline, "Filepad 9.9.9 is out");
     assert!(notes[0].contains("replaces Filepad.AppImage"), "{notes:?}");
     assert!(notes[1].contains("skipped"), "{notes:?}");
-    let (_, _, notes) = updater(None, false, false).lines();
+    let (_, _, notes) = updater(None, false, Phase::Offer).lines();
     assert!(
         notes[0].contains("github.com/ryanhossain9797/filepad/releases"),
         "{notes:?}"
     );
-    let (headline, _, _) = updater(None, false, true).lines();
+    let (_, _, notes) = updater(APP, false, Phase::Failed("no network".to_owned())).lines();
+    assert_eq!(notes[0], "Couldn't update: no network");
+    let (headline, _, _) = updater(None, false, Phase::Installed).lines();
     assert_eq!(headline, "Filepad 9.9.9 is installed");
+}
+
+#[test]
+fn progress_reads_in_sizes_then_checking() {
+    assert_eq!(progress((0, 0)), "Starting…");
+    assert!(progress((1 << 20, 28 << 20)).contains(" of "));
+    assert_eq!(progress((28 << 20, 28 << 20)), "Checking the download…");
 }

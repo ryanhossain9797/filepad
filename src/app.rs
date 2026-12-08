@@ -140,7 +140,6 @@ pub struct Filepad {
     lister: Lister,
     steam: Option<Steam>,
     update: Update,
-    installing: Option<String>,
     installed: Option<String>,
     listing: Option<Listing>,
     listings: u64,
@@ -256,7 +255,6 @@ impl Filepad {
             lister: Lister::spawn(cc.egui_ctx.clone()),
             steam: steam_client::steam().cloned(),
             update: Update::default(),
-            installing: None,
             installed: None,
             listing: None,
             listings: 0,
@@ -610,16 +608,12 @@ impl Filepad {
             let last = mover.controls().len().saturating_sub(1);
             session.control = session.control.min(last);
         }
+        working |= matches!(self.app(), Some(EmbeddedApp::Updater(updater)) if updater.updating());
         if let Some(inhibit) = &mut self.inhibit {
             inhibit.set_active(working);
         }
         if let Some(text) = finished {
-            let installing = self.installing.take();
             self.close_app();
-            if let Some(version) = installing {
-                self.finish_update(version);
-                return;
-            }
             if !text.is_empty() {
                 self.show_info(text);
             }
@@ -682,6 +676,7 @@ impl eframe::App for Filepad {
         self.scale
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
         self.poll_mover();
+        self.poll_updater();
         self.poll_listing(ctx);
         if self.watch.take_changed() {
             self.reload();

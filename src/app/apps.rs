@@ -85,10 +85,7 @@ impl Filepad {
                 self.open(self.cwd.clone(), Some(&player.path));
                 self.notice = self.notice.take().or(notice);
             }
-            EmbeddedApp::Mover(_) => {
-                self.installing = None;
-                self.reload();
-            }
+            EmbeddedApp::Mover(_) => self.reload(),
             EmbeddedApp::Updater(_) => {}
             EmbeddedApp::Viewer(viewer) => {
                 if let Some(path) = viewer.path() {
@@ -138,6 +135,12 @@ impl Filepad {
     }
 
     pub(super) fn request_close(&mut self) {
+        if let Some(EmbeddedApp::Updater(updater)) = self.app_mut()
+            && updater.updating()
+        {
+            updater.cancel();
+            return;
+        }
         if matches!(self.app(), Some(EmbeddedApp::Mover(_))) {
             self.mover_back();
             return;
@@ -249,6 +252,9 @@ impl Filepad {
             Control::Exit => {
                 self.close_app();
                 self.terminal.exit();
+            }
+            Control::Cancel if matches!(self.app(), Some(EmbeddedApp::Updater(_))) => {
+                self.request_close();
             }
             Control::Cancel if matches!(self.app(), Some(EmbeddedApp::Mover(_))) => {
                 self.mover_back();
@@ -499,7 +505,7 @@ fn chrome(
             None,
         ),
         EmbeddedApp::Player(player) => (player.name.clone(), "", None),
-        EmbeddedApp::Updater(updater) => (updater.title(), "A  Select    B  Close", None),
+        EmbeddedApp::Updater(updater) => (updater.title(), updater.hint(), None),
         EmbeddedApp::Viewer(viewer) => (viewer.title(), viewer.hint(), None),
         EmbeddedApp::Mover(mover) => {
             let hint = match &mover.phase {

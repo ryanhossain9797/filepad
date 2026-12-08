@@ -16,7 +16,9 @@ use rstest::rstest;
 
 use super::actions::{Action, Tile};
 use super::{Filepad, Focus, Overlay, Screen, View};
+use crate::embedded::updater::Phase;
 use crate::embedded::{Control, EmbeddedApp};
+use crate::files::operation::{Operation, Task};
 use crate::input::gamepad::{Gamepads, PadButton, PadEvent};
 use crate::settings::Settings;
 use crate::ui::popup::ItemPopup;
@@ -1307,13 +1309,26 @@ fn an_installed_update_offers_a_restart_and_keeps_the_dot() {
         .settings
         .set_ignore_until(Some("9.9.9".to_owned()))
         .unwrap();
-    pad.harness.state_mut().finish_update("9.9.9".to_owned());
-    pad.settle();
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    pad.go_to_action(Action::Updates);
+    pad.press(A);
+    let ctx = pad.harness.ctx.clone();
+    let Some(EmbeddedApp::Updater(updater)) = pad.harness.state_mut().app_mut() else {
+        panic!("Updates didn't open the updater");
+    };
+    updater.phase = Phase::Updating {
+        task: Task::start(Operation::Delete(Vec::new()), ctx),
+        bytes: (0, 0),
+        stopping: false,
+    };
+    pad.until("the update to finish", |app| {
+        matches!(app.app(), Some(EmbeddedApp::Updater(u)) if matches!(u.phase, Phase::Installed))
+    });
     assert_eq!(pad.app().settings.ignore_until, None);
     let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
-        panic!("finishing didn't reopen the updater");
+        panic!("the updater closed");
     };
-    assert!(updater.installed);
     assert_eq!(updater.controls(), [Control::Restart, Control::Later]);
     pad.press(B);
     assert!(pad.app().update_dot());
