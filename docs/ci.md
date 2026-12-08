@@ -71,6 +71,12 @@ checks container, on the host or by the shipped AppImage.
    updaters),
    `Filepad-media-sources-<arch>.tar.xz` and `Filepad-sbom-<arch>.cdx.json` for each, `Filepad-steam-artwork.zip` (the Steam shortcut artwork from `packaging/steam/`, once per release), the licence note (which tells
    people downloading an AppImage where its sources are) and generated notes.
+   Before publishing, `scripts/sign-release.sh` writes `SHA256SUMS` (every
+   asset's SHA-256) and signs it with minisign 0.12 (pinned in
+   `packaging/minisign.sha256`) using the `MINISIGN_SECRET_KEY` secret, with
+   the trusted comment `Filepad v<version>`. It then checks the signature
+   against `packaging/minisign.pub`, the public key Filepad's updater trusts,
+   and stops the release if it doesn't match.
 5. Add the highlights to the release notes:
 
    ```sh

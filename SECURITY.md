@@ -63,4 +63,5 @@ Files you download or plug in can be crafted. This is what Filepad reads from th
 - A bundle audit: no GPL code, no encoders, no network protocols in the media libraries.
 - Every source download is checked against a fixed checksum, and every GitHub Action is pinned to a commit.
 - Each release has an SBOM (`Filepad-sbom-<arch>.cdx.json`) for scanners such as Grype and Trivy.
+- Each release has `SHA256SUMS`, signed with minisign (`SHA256SUMS.minisig`, key in `packaging/minisign.pub`). Check a download with `minisign -Vm SHA256SUMS -p minisign.pub`, then `sha256sum -c --ignore-missing SHA256SUMS`.
 - Every Monday, a security check looks for new FFmpeg and Debian fixes and Rust advisories, and opens an issue for each.
