@@ -19,6 +19,7 @@ pub enum Phase {
 pub struct Mover {
     pub title: String,
     verb: &'static str,
+    stop_note: &'static str,
     task: Task,
     archives: Vec<PathBuf>,
     pub items: Vec<(String, State)>,
@@ -36,6 +37,7 @@ impl Mover {
         };
         let title = operation.title();
         let verb = operation.verb();
+        let stop_note = operation.stop_note();
         let items = operation
             .items()
             .into_iter()
@@ -45,6 +47,7 @@ impl Mover {
         Self {
             title,
             verb,
+            stop_note,
             task: Task::start(operation, ctx.clone()),
             archives,
             items,
@@ -118,10 +121,7 @@ impl Mover {
 
     pub fn question(&self) -> Option<String> {
         match &self.phase {
-            Phase::Confirming => Some(format!(
-                "Stop {}? What's already done stays done",
-                self.verb
-            )),
+            Phase::Confirming => Some(format!("Stop {}? {}", self.verb, self.stop_note)),
             Phase::Stopping => Some(format!("Stopping {}…", self.verb)),
             Phase::Ended(why) => Some(why.clone()),
             _ => None,

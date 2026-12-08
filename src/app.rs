@@ -6,6 +6,7 @@ mod popups;
 mod sidebar;
 pub mod staging;
 mod storage;
+mod updates;
 mod view;
 
 use std::collections::HashSet;
@@ -139,6 +140,8 @@ pub struct Filepad {
     lister: Lister,
     steam: Option<Steam>,
     update: Update,
+    installing: Option<String>,
+    installed: Option<String>,
     listing: Option<Listing>,
     listings: u64,
     refresh_again: bool,
@@ -253,6 +256,8 @@ impl Filepad {
             lister: Lister::spawn(cc.egui_ctx.clone()),
             steam: steam_client::steam().cloned(),
             update: Update::default(),
+            installing: None,
+            installed: None,
             listing: None,
             listings: 0,
             refresh_again: false,
@@ -609,7 +614,12 @@ impl Filepad {
             inhibit.set_active(working);
         }
         if let Some(text) = finished {
+            let installing = self.installing.take();
             self.close_app();
+            if let Some(version) = installing {
+                self.finish_update(version);
+                return;
+            }
             if !text.is_empty() {
                 self.show_info(text);
             }

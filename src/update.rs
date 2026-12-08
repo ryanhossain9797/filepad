@@ -1,3 +1,7 @@
+pub mod install;
+
+use std::env;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -10,10 +14,26 @@ pub const OWN: &str = env!("CARGO_PKG_VERSION");
 pub const RELEASES: &str = "github.com/ryanhossain9797/filepad/releases";
 const TIMEOUT: Duration = Duration::from_secs(20);
 const LIMIT: u64 = 1 << 20;
+const SUMS: &str = "SHA256SUMS";
+const SIGNATURE: &str = "SHA256SUMS.minisig";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asset {
+    pub url: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Release {
+    pub version: String,
+    pub appimage: Option<Asset>,
+    pub sums: Option<Asset>,
+    pub signature: Option<Asset>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Checked {
-    Newer(String),
+    Newer(Release),
     Latest,
     Failed,
 }
@@ -48,28 +68,48 @@ impl Update {
         self.0.get()
     }
 
-    pub fn available(&self) -> Option<&str> {
+    pub fn available(&self) -> Option<&Release> {
         match self.checked()? {
-            Checked::Newer(version) => Some(version),
+            Checked::Newer(release) => Some(release),
             Checked::Latest | Checked::Failed => None,
         }
     }
 }
 
-fn latest() -> Option<String> {
+pub fn appimage_name() -> String {
+    format!("Filepad-{}.AppImage", env::consts::ARCH)
+}
+
+pub fn running_appimage() -> Option<PathBuf> {
+    let path = PathBuf::from(env::var_os("APPIMAGE")?);
+    (path.is_absolute() && path.is_file()).then_some(path)
+}
+
+pub fn skipped(version: &str, ignore_until: Option<&str>) -> bool {
+    match (parse(version), ignore_until.and_then(parse)) {
+        (Some(version), Some(until)) => version <= until,
+        _ => false,
+    }
+}
+
+fn agent(body: Duration) -> ureq::Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::WebPki)
         .unversioned_rustls_crypto_provider(Arc::new(ring()))
         .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .https_only(true)
         .tls_config(tls)
-        .timeout_global(Some(TIMEOUT))
         .user_agent("Filepad")
-        .build()
-        .into();
-    let body = agent
+        .timeout_connect(Some(TIMEOUT))
+        .timeout_recv_response(Some(TIMEOUT))
+        .timeout_recv_body(Some(body));
+    config.build().into()
+}
+
+fn latest() -> Option<String> {
+    agent(TIMEOUT)
         .get(LATEST)
         .header("Accept", "application/vnd.github+json")
         .call()
@@ -78,8 +118,7 @@ fn latest() -> Option<String> {
         .with_config()
         .limit(LIMIT)
         .read_to_string()
-        .ok()?;
-    tag_name(&body)
+        .ok()
 }
 
 #[expect(
@@ -90,20 +129,37 @@ fn ring() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 
-fn tag_name(body: &str) -> Option<String> {
-    let reply: Value = serde_json::from_str(body).ok()?;
-    Some(reply.get("tag_name")?.as_str()?.to_owned())
-}
-
-fn judge(own: &str, tag: Option<&str>) -> Checked {
+fn judge(own: &str, body: Option<&str>) -> Checked {
+    let Some(reply) = body.and_then(|body| serde_json::from_str::<Value>(body).ok()) else {
+        return Checked::Failed;
+    };
+    let tag = reply.get("tag_name").and_then(Value::as_str);
     let version = tag.and_then(|tag| tag.strip_prefix('v'));
     match (version.and_then(parse), parse(own)) {
         (Some(latest), Some(own)) if latest > own => {
-            Checked::Newer(version.unwrap_or_default().to_owned())
+            let asset = |name: &str| asset(&reply, name);
+            Checked::Newer(Release {
+                version: version.unwrap_or_default().to_owned(),
+                appimage: asset(&appimage_name()),
+                sums: asset(SUMS),
+                signature: asset(SIGNATURE),
+            })
         }
         (Some(_), Some(_)) => Checked::Latest,
         _ => Checked::Failed,
     }
+}
+
+fn asset(reply: &Value, name: &str) -> Option<Asset> {
+    let asset = reply
+        .get("assets")?
+        .as_array()?
+        .iter()
+        .find(|asset| asset.get("name").and_then(Value::as_str) == Some(name))?;
+    Some(Asset {
+        url: asset.get("browser_download_url")?.as_str()?.to_owned(),
+        size: asset.get("size")?.as_u64()?,
+    })
 }
 
 fn parse(version: &str) -> Option<(u64, u64, u64)> {

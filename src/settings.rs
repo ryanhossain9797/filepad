@@ -43,6 +43,8 @@ pub enum Error {
     NotBool { key: &'static str },
     #[error("player_volume in settings.toml must be a number from 0 to 100")]
     InvalidPlayerVolume,
+    #[error("ignore_until in settings.toml must be a version in quotes, such as \"0.1.57\"")]
+    InvalidIgnoreUntil,
     #[error("sidebar_folders in settings.toml must be a list of folders, each with a file:// path")]
     InvalidSidebarFolders,
     #[error("displays in settings.toml must be a table of display zoom percentages")]
@@ -90,6 +92,7 @@ pub struct Settings {
     pub show_hidden: bool,
     pub keyboard_visible: bool,
     pub player_volume: f64,
+    pub ignore_until: Option<String>,
     sidebar_folders: Vec<SidebarFolder>,
 }
 
@@ -140,6 +143,7 @@ impl Settings {
             show_hidden: true,
             keyboard_visible: true,
             player_volume: 100.0,
+            ignore_until: None,
             sidebar_folders: Vec::new(),
         }
     }
@@ -168,6 +172,13 @@ impl Settings {
                 Some(volume) => settings.player_volume = volume,
                 None => problem = problem.or(Some(Error::InvalidPlayerVolume)),
             }
+        }
+        match settings.table.get("ignore_until") {
+            None => {}
+            Some(Value::String(version)) => {
+                settings.ignore_until = Some(version.clone());
+            }
+            Some(_) => problem = problem.or(Some(Error::InvalidIgnoreUntil)),
         }
         if let Some(value) = settings.table.get("sidebar_folders") {
             let (folders, bad) = folders_value(value);
@@ -245,6 +256,20 @@ impl Settings {
         self.player_volume = volume;
         self.table
             .insert("player_volume".to_owned(), Value::Float(volume));
+        self.save()
+    }
+
+    pub fn set_ignore_until(&mut self, version: Option<String>) -> Result<(), Error> {
+        match &version {
+            Some(version) => {
+                self.table
+                    .insert("ignore_until".to_owned(), Value::String(version.clone()));
+            }
+            None => {
+                self.table.remove("ignore_until");
+            }
+        }
+        self.ignore_until = version;
         self.save()
     }
 

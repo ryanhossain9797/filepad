@@ -14,6 +14,7 @@ Only the latest release gets fixes. A fix ships within a week, and a critical on
 - Thumbnails: `~/.cache/thumbnails`, the cache Linux desktops share. Filepad's thumbnails are private to you (`0600`).
 - The Trash: `~/.local/share/Trash` and the `.Trash-<uid>` folders on drives.
 - `/tmp/addnonsteamgamefile`, an empty file Steam requires, only when you choose Add to Steam.
+- Its own AppImage, only when you choose Update in Updates: the new version is downloaded beside it as `<name>.filepad-part`, then renamed over it.
 
 **System services** (D-Bus)
 - UDisks2, on the system bus: lists removable drives, and mounts, unmounts, locks and powers them off when you ask. Your system's polkit rules decide what's allowed.
@@ -30,12 +31,13 @@ Only the latest release gets fixes. A fix ships within a week, and a critical on
 **Programs it starts**
 - Your shell (`$SHELL`, else bash, else sh), only when you open the terminal.
 - `steam`, or `flatpak run com.valvesoftware.Steam`, only when you choose Add to Steam.
+- A downloaded Filepad update, only when you choose Update: once with `--self-check` to make sure it starts, and again when you choose Restart.
 
-**Environment variables it reads:** `SHELL`, `PATH`, `LD_PRELOAD` (to keep Steam's overlay out of the shell), Steam's `SDL_GAMECONTROLLER_*` controller lists, and `FILEPAD_MPV_DIAGNOSTICS` for debugging the player.
+**Environment variables it reads:** `SHELL`, `PATH`, `LD_PRELOAD` (to keep Steam's overlay out of the shell), Steam's `SDL_GAMECONTROLLER_*` controller lists, `APPIMAGE` (the file to replace when updating), and `FILEPAD_MPV_DIAGNOSTICS` for debugging the player.
 
 **Clipboard:** only when you press Copy, Cut or Paste on the on-screen keyboard, or use the keyboard shortcuts in a text field.
 
-**Network:** one request at each start, to see whether a newer release is out: `GET https://api.github.com/repos/ryanhossain9797/filepad/releases/latest`, over HTTPS checked against bundled root certificates. It sends nothing about you beyond what any web request does (your IP address, and `User-Agent: Filepad`), reads only the release's version number, and downloads nothing. Nothing else in Filepad opens a network connection, and its bundled FFmpeg is built without network support. Every end-to-end test fails if any process opens an internet socket other than this request's.
+**Network:** one request at each start, to see whether a newer release is out: `GET https://api.github.com/repos/ryanhossain9797/filepad/releases/latest`, over HTTPS checked against bundled root certificates. It sends nothing about you beyond what any web request does (your IP address, and `User-Agent: Filepad`), reads only the release's version number and its files' addresses, and downloads nothing by itself. When you choose Update, it downloads that release's `SHA256SUMS`, `SHA256SUMS.minisig` and AppImage from GitHub over HTTPS. Nothing else in Filepad opens a network connection, and its bundled FFmpeg is built without network support. Every end-to-end test fails if any process opens an internet socket other than this request's.
 
 A test (`src/tests.rs`) fails when the code starts a program, uses a D-Bus service, reads an environment variable or names a system path that isn't in this list.
 
@@ -51,6 +53,7 @@ Files you download or plug in can be crafted. This is what Filepad reads from th
 | **Video and audio** | FFmpeg and mpv (C), LGPL builds with no network support. mpv never follows playlists, edit lists or references inside a file. The weekly security check opens an issue for each new FFmpeg point release and Debian update. | FFmpeg's decoders run inside Filepad's process, without a sandbox. |
 | **File names** | Never passed to a shell to run. The terminal's `cd` is quoted, and a name with control characters isn't typed at all. Add to Steam percent-encodes the path. mpv gets the path as bytes. | |
 | **GitHub's reply** (the update check) | Read through a 1 MiB limit, HTTPS only. Only a tag made of three numbers (`v0.1.55`) is used; anything else counts as a failed check, and no other text from the reply is shown. | |
+| **A downloaded update** | `SHA256SUMS` must carry a minisign signature from the release key built into Filepad (`packaging/minisign.pub`) whose trusted comment names that release, so an older signed list can't pass for a newer one. The AppImage must match its signed SHA-256, be at most 512 MiB, be an AppImage, and answer `--self-check` with the expected version within a minute; until all of that holds it stays a separate `.filepad-part` file, and only then is it renamed over the running AppImage, so a failure leaves the old one untouched. | Whoever holds the release signing key can publish an update Filepad accepts. |
 | **Monitor EDID** | Pure-Rust parser with bounds checks. | |
 | **A folder that keeps changing** | Changes are collected for 250 ms before reloading. | |
 | **Pasting into the terminal** | When the program asks for bracketed paste, escape characters are removed so the paste can't end early. | Without bracketed paste, a pasted newline runs the line, as in any terminal. |

@@ -85,7 +85,11 @@ impl Filepad {
                 self.open(self.cwd.clone(), Some(&player.path));
                 self.notice = self.notice.take().or(notice);
             }
-            EmbeddedApp::Mover(_) => self.reload(),
+            EmbeddedApp::Mover(_) => {
+                self.installing = None;
+                self.reload();
+            }
+            EmbeddedApp::Updater(_) => {}
             EmbeddedApp::Viewer(viewer) => {
                 if let Some(path) = viewer.path() {
                     let notice = self.notice.take();
@@ -272,6 +276,11 @@ impl Filepad {
             }
             Control::Discard => self.close_app_and_finish_quit(ui),
             Control::Keyboard => self.set_keyboard_visible(!self.settings.keyboard_visible),
+            Control::Update => self.start_update(),
+            Control::SkipVersion => self.set_skip(true),
+            Control::Unskip => self.set_skip(false),
+            Control::Restart => self.restart(ui.ctx()),
+            Control::Later => self.close_app(),
             Control::Previous
             | Control::Next
             | Control::Fit
@@ -433,6 +442,7 @@ impl Filepad {
                 Some(name) => cancelled = name_field(ui, name),
                 None => mover.show(ui),
             },
+            EmbeddedApp::Updater(updater) => updater.show(ui),
             EmbeddedApp::Player(_) | EmbeddedApp::Viewer(_) => {}
         });
         if let Some(press) = output.press {
@@ -489,6 +499,7 @@ fn chrome(
             None,
         ),
         EmbeddedApp::Player(player) => (player.name.clone(), "", None),
+        EmbeddedApp::Updater(updater) => (updater.title(), "A  Select    B  Close", None),
         EmbeddedApp::Viewer(viewer) => (viewer.title(), viewer.hint(), None),
         EmbeddedApp::Mover(mover) => {
             let hint = match &mover.phase {

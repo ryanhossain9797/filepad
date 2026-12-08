@@ -16,7 +16,7 @@ use rstest::rstest;
 
 use super::actions::{Action, Tile};
 use super::{Filepad, Focus, Overlay, Screen, View};
-use crate::embedded::EmbeddedApp;
+use crate::embedded::{Control, EmbeddedApp};
 use crate::input::gamepad::{Gamepads, PadButton, PadEvent};
 use crate::settings::Settings;
 use crate::ui::popup::ItemPopup;
@@ -1236,8 +1236,7 @@ fn the_top_bar_says_when_a_runnable_file_is_already_executable() {
 fn settings_and_its_updates_file_carry_a_dot_when_a_release_is_out() {
     let mut pad = Pad::new(folders);
     assert!((0..pad.app().sidebar_rows()).all(|row| !pad.app().sidebar_dot(row)));
-    pad.harness.state_mut().update =
-        crate::update::Update::with(crate::update::Checked::Newer("9.9.9".to_owned()));
+    pad.harness.state_mut().update = newer("9.9.9");
     pad.settle();
     let dotted: Vec<usize> = (0..pad.app().sidebar_rows())
         .filter(|&row| pad.app().sidebar_dot(row))
@@ -1252,13 +1251,78 @@ fn settings_and_its_updates_file_carry_a_dot_when_a_release_is_out() {
     assert!(pad.app().action_dot(Action::Updates));
     assert_eq!(pad.app().highlighted().0, "Filepad 9.9.9 is out");
     pad.press(A);
-    let notice = pad.notice().unwrap();
-    assert!(notice.contains("9.9.9"), "{notice}");
+    let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
+        panic!("Updates didn't open the updater");
+    };
+    assert_eq!(updater.title(), "Updates · Filepad 9.9.9");
+    assert!(updater.target.is_none());
+    assert_eq!(updater.controls(), [Control::SkipVersion, Control::Close]);
+    pad.press(B);
+    assert!(pad.app().app().is_none());
+}
+
+fn newer(version: &str) -> crate::update::Update {
+    crate::update::Update::with(crate::update::Checked::Newer(crate::update::Release {
+        version: version.to_owned(),
+        ..crate::update::Release::default()
+    }))
+}
+
+#[test]
+fn skip_this_version_hides_the_dot_until_a_newer_release() {
+    let mut pad = Pad::new(folders);
+    pad.harness.state_mut().update = newer("9.9.9");
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    pad.go_to_action(Action::Updates);
+    pad.press(A);
+    pad.press(A);
+    assert_eq!(pad.app().settings.ignore_until.as_deref(), Some("9.9.9"));
+    assert!(!pad.app().update_dot());
+    let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
+        panic!("the updater closed");
+    };
+    assert_eq!(updater.controls(), [Control::Unskip, Control::Close]);
+    pad.press(B);
+    assert!(!pad.app().action_dot(Action::Updates));
+    assert!(pad.app().highlighted().1.contains("You skipped 9.9.9"));
+
+    pad.harness.state_mut().update = newer("9.9.10");
+    pad.settle();
+    assert!(pad.app().action_dot(Action::Updates));
+    pad.harness.state_mut().update = newer("9.9.9");
+    pad.settle();
+    pad.press(A);
+    pad.press(A);
+    assert_eq!(pad.app().settings.ignore_until, None);
+    assert!(pad.app().update_dot());
+}
+
+#[test]
+fn an_installed_update_offers_a_restart_and_keeps_the_dot() {
+    let mut pad = Pad::new(folders);
+    pad.harness.state_mut().update = newer("9.9.9");
+    pad.harness
+        .state_mut()
+        .settings
+        .set_ignore_until(Some("9.9.9".to_owned()))
+        .unwrap();
+    pad.harness.state_mut().finish_update("9.9.9".to_owned());
+    pad.settle();
+    assert_eq!(pad.app().settings.ignore_until, None);
+    let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
+        panic!("finishing didn't reopen the updater");
+    };
+    assert!(updater.installed);
+    assert_eq!(updater.controls(), [Control::Restart, Control::Later]);
+    pad.press(B);
+    assert!(pad.app().update_dot());
     assert!(
-        notice.contains("github.com/ryanhossain9797/filepad/releases"),
-        "{notice}"
+        pad.app()
+            .settings_update_detail()
+            .unwrap()
+            .contains("9.9.9 is installed")
     );
-    assert!(notice.contains("make it executable"), "{notice}");
 }
 
 #[test]

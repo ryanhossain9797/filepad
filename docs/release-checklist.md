@@ -40,7 +40,8 @@ Run on a Steam Deck with the AppImage from the release build, before tagging. Au
 
 ## Steam and permissions
 
-- [ ] Update check: online, Settings → Updates reads "This is the latest version" with no dot on Settings; with Wi-Fi off from the start, "Couldn't check for a newer release". After the next release, this build shows the dot on Settings and Updates, and A says where to download it.
+- [ ] Update check: online, Settings → Updates reads "This is the latest version" with no dot on Settings; with Wi-Fi off from the start, "Couldn't check for a newer release". After the next release, this build shows the dot on Settings and Updates, and A opens the updater.
+- [ ] Built-in updater, from the previous release to this one, in Gaming Mode from Steam and in Desktop Mode: Update shows progress and then Restart; Restart brings up the new version (the sidebar's version line) and Steam still shows Filepad as running. Cancel during the download leaves the old AppImage and no `.filepad-part`. Skip this version hides the dot; Stop skipping brings it back. An AppImage in a folder Filepad can't write to fails with the reason.
 - [ ] Download an AppImage and a `.sh` script to Downloads: Start offers Make executable; after it, Add to Steam. In Gaming Mode and in Desktop Mode, Add to Steam puts it in the library (Proton for an `.exe` chosen in Steam), and Filepad's top bar says it asked Steam.
 - [ ] Make executable on a file on an exFAT SD card or USB stick says the drive can't store file permissions.
 - [ ] On a desktop without Steam, Add to Steam is never offered; with the Flatpak Steam, it adds the game.
