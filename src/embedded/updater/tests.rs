@@ -35,7 +35,11 @@ fn controls_follow_what_can_be_done() {
     );
     assert_eq!(
         updater(APP, false, Phase::Failed("no".to_owned())).controls(),
-        [Control::Update, Control::Close]
+        [Control::Update, Control::SkipVersion, Control::Close]
+    );
+    assert_eq!(
+        updater(APP, true, Phase::Failed("no".to_owned())).controls(),
+        [Control::Update, Control::Unskip, Control::Close]
     );
     assert_eq!(
         updater(APP, false, Phase::Installed).controls(),

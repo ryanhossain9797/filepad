@@ -43,11 +43,12 @@ impl Updater {
                 stopping: false, ..
             } => &[Control::Cancel],
             Phase::Updating { stopping: true, .. } => &[],
-            Phase::Failed(_) if target => &[Control::Update, Control::Close],
-            Phase::Offer if target && self.skipped => {
+            Phase::Offer | Phase::Failed(_) if target && self.skipped => {
                 &[Control::Update, Control::Unskip, Control::Close]
             }
-            Phase::Offer if target => &[Control::Update, Control::SkipVersion, Control::Close],
+            Phase::Offer | Phase::Failed(_) if target => {
+                &[Control::Update, Control::SkipVersion, Control::Close]
+            }
             _ if self.skipped => &[Control::Unskip, Control::Close],
             _ => &[Control::SkipVersion, Control::Close],
         }
