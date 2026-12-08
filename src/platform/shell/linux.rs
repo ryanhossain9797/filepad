@@ -1,5 +1,6 @@
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use super::Command;
@@ -49,8 +50,10 @@ fn environment(changes: &[EnvChange]) -> Vec<(String, String)> {
 }
 
 fn shell() -> String {
-    std::env::var("SHELL")
-        .ok()
+    let uid = fs::metadata("/proc/self").map(|meta| meta.uid());
+    let accounts = fs::read_to_string("/etc/passwd").unwrap_or_default();
+    uid.ok()
+        .and_then(|uid| login_shell(&accounts, uid))
         .filter(|shell| runnable(shell))
         .or_else(|| {
             ["/bin/bash", "/bin/sh"]
@@ -59,6 +62,13 @@ fn shell() -> String {
                 .map(str::to_owned)
         })
         .unwrap_or_else(|| "/bin/sh".to_owned())
+}
+
+fn login_shell(accounts: &str, uid: u32) -> Option<String> {
+    accounts.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split(':').collect();
+        (fields.len() == 7 && fields[2].parse() == Ok(uid)).then(|| fields[6].to_owned())
+    })
 }
 
 fn runnable(shell: &str) -> bool {

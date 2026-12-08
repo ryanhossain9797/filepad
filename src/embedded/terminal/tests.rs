@@ -186,7 +186,6 @@ fn overlay_is_removed_before_the_first_terminal_executable_starts() {
             ])
             .env(CHILD, kept)
             .env("LD_PRELOAD", preload)
-            .env("SHELL", "/bin/sh")
             .output()
             .unwrap();
         assert!(

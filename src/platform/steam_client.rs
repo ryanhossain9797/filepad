@@ -1,5 +1,3 @@
-use std::env;
-use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -11,6 +9,14 @@ use crate::files::ops;
 
 const FLATPAK_ID: &str = "com.valvesoftware.Steam";
 const SENTINEL: &str = "/tmp/addnonsteamgamefile";
+const PROGRAMS: [&str; 6] = [
+    "/usr/bin",
+    "/usr/games",
+    "/usr/local/bin",
+    "/bin",
+    "/snap/bin",
+    "/var/lib/snapd/snap/bin",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum AddError {
@@ -34,8 +40,9 @@ pub fn steam() -> Option<&'static Steam> {
                 return None;
             }
             let home = dirs::home_dir().unwrap_or_default();
+            let programs: Vec<PathBuf> = PROGRAMS.iter().map(PathBuf::from).collect();
             detect(
-                env::var_os("PATH").as_deref(),
+                &programs,
                 &[
                     PathBuf::from("/var/lib/flatpak/app"),
                     home.join(".local/share/flatpak/app"),
@@ -45,10 +52,10 @@ pub fn steam() -> Option<&'static Steam> {
         .as_ref()
 }
 
-fn detect(path: Option<&OsStr>, flatpak_apps: &[PathBuf]) -> Option<Steam> {
+fn detect(programs: &[PathBuf], flatpak_apps: &[PathBuf]) -> Option<Steam> {
     let find = |name: &str| {
-        path.iter()
-            .flat_map(env::split_paths)
+        programs
+            .iter()
             .map(|dir| dir.join(name))
             .find(|file| executable(file))
     };

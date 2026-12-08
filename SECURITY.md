@@ -26,14 +26,15 @@ Only the latest release gets fixes. A fix ships within a week, and a critical on
 - `/sys/class/drm`: the connected monitors' names and sizes (EDID), to remember zoom per display.
 - `/proc/<pid>/cwd` and `/proc/<pid>/stat`, only for the terminal's own shell, to keep it in the same folder as the browser.
 - X11 settings (`XSETTINGS`, `Xft.dpi`), for the screen scale.
-- Whether Steam is installed: `steam` on `PATH`, or its Flatpak in `/var/lib/flatpak/app` or `~/.local/share/flatpak/app`.
+- Whether Steam is installed: `steam` (or `flatpak`) in `/usr/bin`, `/usr/games`, `/usr/local/bin`, `/bin`, or the Snap folders `/snap/bin` and `/var/lib/snapd/snap/bin`, and its Flatpak in `/var/lib/flatpak/app` or `~/.local/share/flatpak/app`.
+- `/etc/passwd` and `/proc/self`, only to find your login shell when you open the terminal.
 
 **Programs it starts**
-- Your shell (`$SHELL`, else bash, else sh), only when you open the terminal.
+- Your login shell (from `/etc/passwd`, else bash, else sh), only when you open the terminal.
 - `steam`, or `flatpak run com.valvesoftware.Steam`, only when you choose Add to Steam.
 - A downloaded Filepad update, only when you choose Update: once with `--self-check` to make sure it starts, and again when you choose Restart.
 
-**Environment variables it reads:** `SHELL`, `PATH`, `LD_PRELOAD` (to keep Steam's overlay out of the shell), Steam's `SDL_GAMECONTROLLER_*` controller lists, `APPIMAGE` (the file to replace when updating), and `FILEPAD_MPV_DIAGNOSTICS` for debugging the player.
+**Environment variables it reads:** none that configure Filepad; its settings are all in Settings. It only reads what the system or Steam uses to tell it something: `LD_PRELOAD` (to keep Steam's overlay out of the shell), Steam's `SDL_GAMECONTROLLER_*` controller lists, `APPIMAGE` (the file to replace when updating), and `WAYLAND_DISPLAY` and `DISPLAY` (whether the X11 scale check applies).
 
 **Clipboard:** only when you press Copy, Cut or Paste on the on-screen keyboard, or use the keyboard shortcuts in a text field.
 

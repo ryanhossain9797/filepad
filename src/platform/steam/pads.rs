@@ -1,4 +1,3 @@
-use std::env;
 use std::fs;
 
 const STEAM_VIRTUAL_GAMEPAD: (u16, u16) = (0x28de, 0x11ff);
@@ -11,11 +10,18 @@ pub struct PadFilter {
 
 impl PadFilter {
     pub fn from_env() -> Self {
-        let var = |name| env::var(name).unwrap_or_default();
         Self {
-            allow_steam_virtual: enabled(&var("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD")),
-            allowed: vid_pid_list(&var("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT")),
-            ignored: vid_pid_list(&var("SDL_GAMECONTROLLER_IGNORE_DEVICES")),
+            allow_steam_virtual: enabled(
+                &crate::platform::var("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD")
+                    .unwrap_or_default(),
+            ),
+            allowed: vid_pid_list(
+                &crate::platform::var("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT")
+                    .unwrap_or_default(),
+            ),
+            ignored: vid_pid_list(
+                &crate::platform::var("SDL_GAMECONTROLLER_IGNORE_DEVICES").unwrap_or_default(),
+            ),
         }
     }
 

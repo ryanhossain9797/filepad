@@ -13,6 +13,7 @@ pub mod storage;
 #[cfg(target_os = "linux")]
 mod x11;
 
+use std::ffi::OsString;
 use std::sync::OnceLock;
 
 #[cfg(target_os = "linux")]
@@ -33,4 +34,12 @@ pub fn prepare() -> bool {
 
 pub fn child_env() -> &'static [EnvChange] {
     CHILD_ENV.get().map_or(&[], Vec::as_slice)
+}
+
+pub fn var(name: &'static str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+pub fn var_os(name: &'static str) -> Option<OsString> {
+    std::env::var_os(name)
 }

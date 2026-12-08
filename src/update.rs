@@ -84,7 +84,7 @@ pub fn appimage_name() -> String {
 }
 
 pub fn running_appimage() -> Option<PathBuf> {
-    let path = PathBuf::from(env::var_os("APPIMAGE")?);
+    let path = PathBuf::from(crate::platform::var_os("APPIMAGE")?);
     (path.is_absolute() && path.is_file()).then_some(path)
 }
 
