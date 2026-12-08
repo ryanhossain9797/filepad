@@ -15,7 +15,7 @@ fn executable(path: &Path, contents: &[u8]) {
 }
 
 #[test]
-fn the_native_client_on_path_wins_then_the_flatpak_then_nothing() {
+fn the_native_client_in_a_program_folder_wins_then_the_flatpak_then_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let (bin, apps) = (tmp.path().join("bin"), tmp.path().join("apps"));
     fs::create_dir_all(&bin).unwrap();
@@ -37,6 +37,12 @@ fn the_native_client_on_path_wins_then_the_flatpak_then_nothing() {
         Some(Steam::Flatpak(bin.join("flatpak")))
     );
     executable(&bin.join("steam"), b"#!/bin/sh\n");
+    let empty = tmp.path().join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    assert_eq!(
+        detect(&[empty, bin.clone()], std::slice::from_ref(&apps)),
+        Some(Steam::Native(bin.join("steam")))
+    );
     assert_eq!(
         detect(path, &[apps]),
         Some(Steam::Native(bin.join("steam")))

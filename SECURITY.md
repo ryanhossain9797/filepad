@@ -26,7 +26,7 @@ Only the latest release gets fixes. A fix ships within a week, and a critical on
 - `/sys/class/drm`: the connected monitors' names and sizes (EDID), to remember zoom per display.
 - `/proc/<pid>/cwd` and `/proc/<pid>/stat`, only for the terminal's own shell, to keep it in the same folder as the browser.
 - X11 settings (`XSETTINGS`, `Xft.dpi`), for the screen scale.
-- Whether Steam is installed: `steam` (or `flatpak`) in `/usr/bin`, `/usr/games`, `/usr/local/bin` or `/bin`, and its Flatpak in `/var/lib/flatpak/app` or `~/.local/share/flatpak/app`.
+- Whether Steam is installed: `steam` (or `flatpak`) in `/usr/bin`, `/usr/games`, `/usr/local/bin`, `/bin`, or the Snap folders `/snap/bin` and `/var/lib/snapd/snap/bin`, and its Flatpak in `/var/lib/flatpak/app` or `~/.local/share/flatpak/app`.
 - `/etc/passwd` and `/proc/self`, only to find your login shell when you open the terminal.
 
 **Programs it starts**

@@ -9,7 +9,14 @@ use crate::files::ops;
 
 const FLATPAK_ID: &str = "com.valvesoftware.Steam";
 const SENTINEL: &str = "/tmp/addnonsteamgamefile";
-const PROGRAMS: [&str; 4] = ["/usr/bin", "/usr/games", "/usr/local/bin", "/bin"];
+const PROGRAMS: [&str; 6] = [
+    "/usr/bin",
+    "/usr/games",
+    "/usr/local/bin",
+    "/bin",
+    "/snap/bin",
+    "/var/lib/snapd/snap/bin",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum AddError {
