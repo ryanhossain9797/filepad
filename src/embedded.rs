@@ -3,6 +3,7 @@ pub mod mover;
 pub mod player;
 pub mod terminal;
 pub mod typing;
+pub mod updater;
 pub mod viewer;
 
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use egui::{FontId, Ui};
 use self::editor::Editor;
 use self::mover::Mover;
 use self::player::Player;
+use self::updater::Updater;
 use self::viewer::Viewer;
 use crate::files::ops;
 use crate::ui::keyboard::{self, Keyboard, Meta, Press};
@@ -24,6 +26,7 @@ pub enum EmbeddedApp {
     Player(Player),
     Mover(Mover),
     Viewer(Viewer),
+    Updater(Updater),
 }
 
 impl EmbeddedApp {
@@ -49,11 +52,12 @@ impl EmbeddedApp {
             EmbeddedApp::Player(_) => &[],
             EmbeddedApp::Mover(mover) => mover.controls(),
             EmbeddedApp::Viewer(viewer) => viewer.controls(),
+            EmbeddedApp::Updater(updater) => updater.controls(),
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Rename,
     Create,
@@ -76,6 +80,11 @@ pub enum Control {
     Fit,
     Actual,
     Rotate,
+    Update,
+    SkipVersion,
+    Unskip,
+    Restart,
+    Later,
 }
 
 impl Control {
@@ -102,6 +111,11 @@ impl Control {
             Control::Fit => (Icon::ZoomOut, "Fit"),
             Control::Actual => (Icon::ZoomReset, "100%"),
             Control::Rotate => (Icon::Rotate, "Rotate"),
+            Control::Update => (Icon::Extract, "Update"),
+            Control::SkipVersion => (Icon::Clear, "Skip this version"),
+            Control::Unskip => (Icon::Check, "Stop skipping"),
+            Control::Restart => (Icon::Rotate, "Restart"),
+            Control::Later => (Icon::Back, "Later"),
         }
     }
 }

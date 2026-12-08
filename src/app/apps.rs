@@ -86,6 +86,7 @@ impl Filepad {
                 self.notice = self.notice.take().or(notice);
             }
             EmbeddedApp::Mover(_) => self.reload(),
+            EmbeddedApp::Updater(_) => {}
             EmbeddedApp::Viewer(viewer) => {
                 if let Some(path) = viewer.path() {
                     let notice = self.notice.take();
@@ -134,6 +135,12 @@ impl Filepad {
     }
 
     pub(super) fn request_close(&mut self) {
+        if let Some(EmbeddedApp::Updater(updater)) = self.app_mut()
+            && updater.updating()
+        {
+            updater.cancel();
+            return;
+        }
         if matches!(self.app(), Some(EmbeddedApp::Mover(_))) {
             self.mover_back();
             return;
@@ -246,6 +253,9 @@ impl Filepad {
                 self.close_app();
                 self.terminal.exit();
             }
+            Control::Cancel if matches!(self.app(), Some(EmbeddedApp::Updater(_))) => {
+                self.request_close();
+            }
             Control::Cancel if matches!(self.app(), Some(EmbeddedApp::Mover(_))) => {
                 self.mover_back();
             }
@@ -272,6 +282,11 @@ impl Filepad {
             }
             Control::Discard => self.close_app_and_finish_quit(ui),
             Control::Keyboard => self.set_keyboard_visible(!self.settings.keyboard_visible),
+            Control::Update => self.start_update(),
+            Control::SkipVersion => self.set_skip(true),
+            Control::Unskip => self.set_skip(false),
+            Control::Restart => self.restart(ui.ctx()),
+            Control::Later => self.close_app(),
             Control::Previous
             | Control::Next
             | Control::Fit
@@ -433,6 +448,7 @@ impl Filepad {
                 Some(name) => cancelled = name_field(ui, name),
                 None => mover.show(ui),
             },
+            EmbeddedApp::Updater(updater) => updater.show(ui),
             EmbeddedApp::Player(_) | EmbeddedApp::Viewer(_) => {}
         });
         if let Some(press) = output.press {
@@ -489,6 +505,7 @@ fn chrome(
             None,
         ),
         EmbeddedApp::Player(player) => (player.name.clone(), "", None),
+        EmbeddedApp::Updater(updater) => (updater.title(), updater.hint(), None),
         EmbeddedApp::Viewer(viewer) => (viewer.title(), viewer.hint(), None),
         EmbeddedApp::Mover(mover) => {
             let hint = match &mover.phase {

@@ -12,6 +12,13 @@ mod update;
 mod tests;
 
 fn main() -> eframe::Result {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--self-check")
+    {
+        println!("{}", app::VERSION);
+        return Ok(());
+    }
     let fit_to_output = platform::prepare();
 
     let viewport = egui::ViewportBuilder::default()

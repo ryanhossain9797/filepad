@@ -1,0 +1,264 @@
+use std::path::PathBuf;
+
+use egui::{Align, Label, Layout, RichText, Sense, Ui, vec2};
+
+use super::Control;
+use crate::files::entries::format_size;
+use crate::files::operation::{Error, Event, Operation, Task};
+use crate::ui::widgets;
+use crate::update::{OWN, RELEASES, Release};
+
+const COLUMN: f32 = 640.0;
+const RING: f32 = 200.0;
+const RING_SMALLEST: f32 = 120.0;
+
+pub enum Phase {
+    Offer,
+    Updating {
+        task: Task,
+        bytes: (u64, u64),
+        stopping: bool,
+    },
+    Failed(String),
+    Installed,
+}
+
+pub enum Outcome {
+    Installed,
+}
+
+pub struct Updater {
+    pub release: Release,
+    pub target: Option<PathBuf>,
+    pub skipped: bool,
+    pub phase: Phase,
+}
+
+impl Updater {
+    pub fn controls(&self) -> &'static [Control] {
+        let target = self.target.is_some();
+        match &self.phase {
+            Phase::Installed => &[Control::Restart, Control::Later],
+            Phase::Updating {
+                stopping: false, ..
+            } => &[Control::Cancel],
+            Phase::Updating { stopping: true, .. } => &[],
+            Phase::Offer | Phase::Failed(_) if target && self.skipped => {
+                &[Control::Update, Control::Unskip, Control::Close]
+            }
+            Phase::Offer | Phase::Failed(_) if target => {
+                &[Control::Update, Control::SkipVersion, Control::Close]
+            }
+            _ if self.skipped => &[Control::Unskip, Control::Close],
+            _ => &[Control::SkipVersion, Control::Close],
+        }
+    }
+
+    pub fn title(&self) -> String {
+        format!("Updates · Filepad {}", self.release.version)
+    }
+
+    pub fn hint(&self) -> &'static str {
+        match self.phase {
+            Phase::Updating {
+                stopping: false, ..
+            } => "A  Select    B  Cancel",
+            Phase::Updating { stopping: true, .. } => "",
+            Phase::Installed => "A  Select    B  Later",
+            Phase::Offer | Phase::Failed(_) => "A  Select    B  Close",
+        }
+    }
+
+    pub fn updating(&self) -> bool {
+        matches!(self.phase, Phase::Updating { .. })
+    }
+
+    pub fn start(&mut self, ctx: &egui::Context) {
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        let operation = Operation::Update {
+            release: self.release.clone(),
+            target,
+        };
+        self.phase = Phase::Updating {
+            task: Task::start(operation, ctx.clone()),
+            bytes: (0, 0),
+            stopping: false,
+        };
+    }
+
+    pub fn cancel(&mut self) {
+        if let Phase::Updating { task, stopping, .. } = &mut self.phase {
+            task.cancel();
+            *stopping = true;
+        }
+    }
+
+    pub fn poll(&mut self) -> Option<Outcome> {
+        let Phase::Updating { task, bytes, .. } = &mut self.phase else {
+            return None;
+        };
+        for event in task.poll() {
+            match event {
+                Event::Bytes { done, total } => *bytes = (done, total),
+                Event::Finished(Ok(_)) => {
+                    self.phase = Phase::Installed;
+                    return Some(Outcome::Installed);
+                }
+                Event::Finished(Err(Error::Cancelled(_))) => {
+                    self.phase = Phase::Offer;
+                    return None;
+                }
+                Event::Finished(Err(why)) => {
+                    self.phase = Phase::Failed(why.reason());
+                    return None;
+                }
+                Event::Item(..) | Event::Password { .. } => {}
+            }
+        }
+        None
+    }
+
+    pub fn lines(&self) -> (String, String, Vec<String>) {
+        let version = &self.release.version;
+        match &self.phase {
+            Phase::Installed => (
+                format!("Filepad {version} is installed"),
+                format!("This is still Filepad {OWN} until it restarts"),
+                vec!["Restart closes Filepad and starts the new version".to_owned()],
+            ),
+            Phase::Updating { stopping: true, .. } => (
+                format!("Stopping the update to {version}…"),
+                format!("Filepad {OWN} stays unless the download was already checked"),
+                Vec::new(),
+            ),
+            Phase::Updating { bytes, .. } => (
+                format!("Updating to Filepad {version}"),
+                progress(*bytes),
+                vec![
+                    "Filepad stays as it is if you cancel before the download is checked"
+                        .to_owned(),
+                ],
+            ),
+            Phase::Offer | Phase::Failed(_) => {
+                let mut notes = Vec::new();
+                if let Phase::Failed(why) = &self.phase {
+                    notes.push(format!("Couldn't update: {why}"));
+                }
+                match &self.target {
+                    Some(target) => notes.push(format!(
+                        "Update downloads it from GitHub, checks its signature and that it starts, then replaces {}. Settings and sidebar folders stay",
+                        target.file_name().unwrap_or_default().display()
+                    )),
+                    None => notes.push(format!(
+                        "Filepad isn't running from an AppImage, so it can't replace itself. Download it from {RELEASES}"
+                    )),
+                }
+                if self.skipped {
+                    notes.push("You skipped this version, so it shows no dot".to_owned());
+                }
+                (
+                    format!("Filepad {version} is out"),
+                    format!("You have {OWN}"),
+                    notes,
+                )
+            }
+        }
+    }
+
+    pub fn show(&self, ui: &mut Ui) {
+        let (headline, sub, notes) = self.lines();
+        let failed = matches!(self.phase, Phase::Failed(_));
+        widgets::card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_height(ui.available_height());
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space((ui.available_height() * 0.12).max(16.0));
+                        ui.label(RichText::new(headline).size(28.0).strong());
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(sub).weak());
+                        ui.add_space(20.0);
+                        let width = ui.available_width().min(COLUMN);
+                        column(ui, width, Align::Center, |ui| {
+                            if let Phase::Updating {
+                                bytes, stopping, ..
+                            } = &self.phase
+                            {
+                                ring(ui, *bytes, *stopping);
+                                ui.add_space(20.0);
+                            }
+                            for (i, note) in notes.into_iter().enumerate() {
+                                let text = RichText::new(note);
+                                let text = if failed && i == 0 {
+                                    text.color(widgets::CORAL)
+                                } else {
+                                    text
+                                };
+                                ui.add(Label::new(text).wrap());
+                                ui.add_space(8.0);
+                            }
+                        });
+                        if self.release.highlights.is_empty() {
+                            return;
+                        }
+                        ui.add_space(16.0);
+                        column(ui, width, Align::Min, |ui| {
+                            ui.label(RichText::new("What's new").strong());
+                            ui.add_space(6.0);
+                            for highlight in &self.release.highlights {
+                                ui.add(Label::new(format!("•  {highlight}")).wrap());
+                                ui.add_space(6.0);
+                            }
+                        });
+                    });
+                });
+        });
+    }
+}
+
+fn column(ui: &mut Ui, width: f32, align: Align, contents: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(align), |ui| {
+        ui.set_width(width);
+        contents(ui);
+    });
+}
+
+fn fraction((done, total): (u64, u64)) -> f32 {
+    if total == 0 {
+        0.0
+    } else {
+        (done as f32 / total as f32).min(1.0)
+    }
+}
+
+fn ring(ui: &mut Ui, bytes: (u64, u64), stopping: bool) {
+    let size = (ui.ctx().content_rect().height() * 0.25).clamp(RING_SMALLEST, RING);
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let color = if stopping {
+        ui.visuals().weak_text_color()
+    } else {
+        widgets::ring_accent(ui.visuals())
+    };
+    widgets::progress_ring(ui, rect, fraction(bytes), color, amount(bytes).as_deref());
+}
+
+fn amount((done, total): (u64, u64)) -> Option<String> {
+    (total > 0).then(|| format!("{} of {}", format_size(done), format_size(total)))
+}
+
+fn progress((done, total): (u64, u64)) -> String {
+    if total == 0 {
+        "Starting…".to_owned()
+    } else if done >= total {
+        "Checking the download…".to_owned()
+    } else {
+        "Downloading…".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests;

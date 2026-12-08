@@ -6,6 +6,7 @@ mod popups;
 mod sidebar;
 pub mod staging;
 mod storage;
+mod updates;
 mod view;
 
 use std::collections::HashSet;
@@ -37,7 +38,7 @@ use crate::ui::layout::Layout;
 use crate::ui::popup::{DrivePopup, FolderPopup, ItemPopup, StagePopup};
 use crate::ui::scale::Scale;
 use crate::ui::thumbnails::Thumbnails;
-use crate::update::Update;
+use crate::update::{Release, Update};
 
 pub const VERSION: &str = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
 const GAP: f32 = 12.0;
@@ -139,6 +140,7 @@ pub struct Filepad {
     lister: Lister,
     steam: Option<Steam>,
     update: Update,
+    installed: Option<Release>,
     listing: Option<Listing>,
     listings: u64,
     refresh_again: bool,
@@ -253,6 +255,7 @@ impl Filepad {
             lister: Lister::spawn(cc.egui_ctx.clone()),
             steam: steam_client::steam().cloned(),
             update: Update::default(),
+            installed: None,
             listing: None,
             listings: 0,
             refresh_again: false,
@@ -605,6 +608,7 @@ impl Filepad {
             let last = mover.controls().len().saturating_sub(1);
             session.control = session.control.min(last);
         }
+        working |= matches!(self.app(), Some(EmbeddedApp::Updater(updater)) if updater.updating());
         if let Some(inhibit) = &mut self.inhibit {
             inhibit.set_active(working);
         }
@@ -672,6 +676,7 @@ impl eframe::App for Filepad {
         self.scale
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
         self.poll_mover();
+        self.poll_updater();
         self.poll_listing(ctx);
         if self.watch.take_changed() {
             self.reload();

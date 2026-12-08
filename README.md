@@ -81,7 +81,9 @@ Runs on SteamOS, Bazzite, ChimeraOS, Fedora, Arch, Ubuntu 22.04+, Linux Mint 21+
 
 ## Updating
 
-When a new version is out, **Settings** in the sidebar gets a dot, and **Updates** inside it says which one.
+When a new version is out, **Settings** in the sidebar gets a dot. Open **Updates** inside it and choose **Update**: Filepad downloads the new version, checks that it's a genuine release that starts, and replaces itself. Then choose **Restart** to use it. **Skip this version** hides the dot until the next one comes out.
+
+To update by hand instead:
 
 1. Download the new AppImage from [Releases](../../releases/latest). You can do this in the Steam Deck's Gaming Mode too, by adding Firefox as a Non-Steam Game.
 2. Overwrite the old version with it. You can do this in Filepad, and it can replace itself.

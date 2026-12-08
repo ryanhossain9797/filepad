@@ -156,7 +156,7 @@ impl Filepad {
     pub(super) fn sidebar_dot(&self, index: usize) -> bool {
         match self.sidebar_row(index) {
             SidebarRow::Place(i) => match self.places[i].kind {
-                PlaceKind::Settings => self.update.available().is_some(),
+                PlaceKind::Settings => self.update_dot(),
                 PlaceKind::Folder(_) | PlaceKind::Trash => false,
             },
             _ => false,
@@ -168,10 +168,9 @@ impl Filepad {
             SidebarRow::Place(i) => {
                 let place = &self.places[i];
                 let detail = match &place.kind {
-                    PlaceKind::Settings => match self.update.available() {
-                        Some(version) => format!("Filepad {version} is out. Updates is in here"),
-                        None => "Filepad's settings, as files. A on one applies it".to_owned(),
-                    },
+                    PlaceKind::Settings => self.settings_update_detail().unwrap_or_else(|| {
+                        "Filepad's settings, as files. A on one applies it".to_owned()
+                    }),
                     PlaceKind::Trash => {
                         "What you moved to Trash, to restore or delete forever".to_owned()
                     }

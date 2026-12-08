@@ -17,6 +17,8 @@ const TOUCHED: &[&str] = &[
     "/var/lib/flatpak/app",
     "https://api.github.com/repos/ryanhossain9797/filepad/releases/latest",
     "Command::new in src/platform/steam_client.rs",
+    "Command::new in src/update/install.rs",
+    "env APPIMAGE",
     "env COMSPEC",
     "env FILEPAD_MPV_DIAGNOSTICS",
     "env FILEPAD_SCREENSHOT_DELAY_MS",
