@@ -188,7 +188,7 @@ impl Updater {
                             for (i, note) in notes.into_iter().enumerate() {
                                 let text = RichText::new(note);
                                 let text = if failed && i == 0 {
-                                    text.color(ui.visuals().error_fg_color)
+                                    text.color(widgets::CORAL)
                                 } else {
                                     text
                                 };
@@ -196,9 +196,7 @@ impl Updater {
                                 ui.add_space(8.0);
                             }
                         });
-                        if self.release.highlights.is_empty()
-                            || matches!(self.phase, Phase::Installed)
-                        {
+                        if self.release.highlights.is_empty() {
                             return;
                         }
                         ui.add_space(16.0);

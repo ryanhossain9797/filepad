@@ -6,7 +6,7 @@ use crate::embedded::updater::{Outcome, Phase, Updater};
 use crate::update::{self, Checked, OWN, RELEASES, Release};
 
 pub(super) enum Offer<'a> {
-    Installed(&'a str),
+    Installed(&'a Release),
     Newer(&'a Release),
     Skipped(&'a Release),
     Nothing,
@@ -14,8 +14,8 @@ pub(super) enum Offer<'a> {
 
 impl Filepad {
     pub(super) fn offer(&self) -> Offer<'_> {
-        if let Some(version) = &self.installed {
-            return Offer::Installed(version);
+        if let Some(release) = &self.installed {
+            return Offer::Installed(release);
         }
         match self.update.available() {
             Some(release)
@@ -34,8 +34,9 @@ impl Filepad {
 
     pub(super) fn settings_update_detail(&self) -> Option<String> {
         match self.offer() {
-            Offer::Installed(version) => Some(format!(
-                "Filepad {version} is installed. Restart it from Updates in here"
+            Offer::Installed(release) => Some(format!(
+                "Filepad {} is installed. Restart it from Updates in here",
+                release.version
             )),
             Offer::Newer(release) => Some(format!(
                 "Filepad {} is out. Updates is in here",
@@ -47,9 +48,9 @@ impl Filepad {
 
     pub(super) fn updates_text(&self) -> (String, String, String) {
         let status = match (self.offer(), self.update.checked()) {
-            (Offer::Installed(version), _) => {
+            (Offer::Installed(release), _) => {
                 return (
-                    format!("Filepad {version} is installed"),
+                    format!("Filepad {} is installed", release.version),
                     "A restarts Filepad to use it".to_owned(),
                     String::new(),
                 );
@@ -86,14 +87,7 @@ impl Filepad {
 
     pub(super) fn open_updates(&mut self) {
         let (release, skipped, phase) = match self.offer() {
-            Offer::Installed(version) => (
-                Release {
-                    version: version.to_owned(),
-                    ..Release::default()
-                },
-                false,
-                Phase::Installed,
-            ),
+            Offer::Installed(release) => (release.clone(), false, Phase::Installed),
             Offer::Newer(release) => (release.clone(), false, Phase::Offer),
             Offer::Skipped(release) => (release.clone(), true, Phase::Offer),
             Offer::Nothing => {
@@ -129,22 +123,22 @@ impl Filepad {
             return;
         };
         let outcome = updater.poll();
-        let version = updater.release.version.clone();
+        let release = updater.release.clone();
         session.control = session
             .control
             .min(updater.controls().len().saturating_sub(1));
         if let Some(Outcome::Installed) = outcome {
-            self.finish_update(version);
+            self.finish_update(release);
         }
     }
 
-    pub(super) fn finish_update(&mut self, version: String) {
+    pub(super) fn finish_update(&mut self, release: Release) {
         if self.settings.ignore_until.is_some()
             && let Err(why) = self.settings.set_ignore_until(None)
         {
             self.show_error(why);
         }
-        self.installed = Some(version);
+        self.installed = Some(release);
         if let Some(session) = self.session_mut() {
             session.control = 0;
         }

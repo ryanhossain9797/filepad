@@ -1303,7 +1303,12 @@ fn skip_this_version_hides_the_dot_until_a_newer_release() {
 #[test]
 fn an_installed_update_offers_a_restart_and_keeps_the_dot() {
     let mut pad = Pad::new(folders);
-    pad.harness.state_mut().update = newer("9.9.9");
+    pad.harness.state_mut().update =
+        crate::update::Update::with(crate::update::Checked::Newer(crate::update::Release {
+            version: "9.9.9".to_owned(),
+            highlights: vec!["Faster".to_owned()],
+            ..crate::update::Release::default()
+        }));
     pad.harness
         .state_mut()
         .settings
@@ -1338,6 +1343,12 @@ fn an_installed_update_offers_a_restart_and_keeps_the_dot() {
             .unwrap()
             .contains("9.9.9 is installed")
     );
+    pad.press(A);
+    let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
+        panic!("Updates didn't reopen the updater");
+    };
+    assert!(matches!(updater.phase, Phase::Installed));
+    assert_eq!(updater.release.highlights, ["Faster"]);
 }
 
 #[test]

@@ -38,7 +38,7 @@ use crate::ui::layout::Layout;
 use crate::ui::popup::{DrivePopup, FolderPopup, ItemPopup, StagePopup};
 use crate::ui::scale::Scale;
 use crate::ui::thumbnails::Thumbnails;
-use crate::update::Update;
+use crate::update::{Release, Update};
 
 pub const VERSION: &str = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
 const GAP: f32 = 12.0;
@@ -140,7 +140,7 @@ pub struct Filepad {
     lister: Lister,
     steam: Option<Steam>,
     update: Update,
-    installed: Option<String>,
+    installed: Option<Release>,
     listing: Option<Listing>,
     listings: u64,
     refresh_again: bool,
