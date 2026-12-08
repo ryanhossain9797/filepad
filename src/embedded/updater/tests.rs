@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::{Phase, Updater, progress};
+use super::{Phase, Updater, amount, progress};
 use crate::embedded::Control;
 use crate::update::Release;
 
@@ -63,6 +63,12 @@ fn it_says_what_update_replaces_or_where_to_download() {
 #[test]
 fn progress_reads_in_sizes_then_checking() {
     assert_eq!(progress((0, 0)), "Starting…");
-    assert!(progress((1 << 20, 28 << 20)).contains(" of "));
+    assert_eq!(progress((1 << 20, 28 << 20)), "Downloading…");
     assert_eq!(progress((28 << 20, 28 << 20)), "Checking the download…");
+}
+
+#[test]
+fn the_ring_shows_the_amount_once_the_size_is_known() {
+    assert_eq!(amount((0, 0)), None);
+    assert!(amount((1 << 20, 28 << 20)).is_some_and(|text| text.contains(" of ")));
 }

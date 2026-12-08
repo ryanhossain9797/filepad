@@ -1,5 +1,6 @@
 mod icons;
 mod marquee;
+mod ring;
 
 use egui::text::LayoutJob;
 use egui::{
@@ -16,6 +17,7 @@ use crate::files::file_type::FileType;
 
 pub use self::icons::{ActionIcon, Icon};
 pub use self::marquee::{Marquee, body, measure};
+pub use self::ring::{progress_ring, ring_accent};
 
 pub const TILE: Vec2 = vec2(150.0, 170.0);
 pub const OPTION_TILE: Vec2 = vec2(104.0, 92.0);

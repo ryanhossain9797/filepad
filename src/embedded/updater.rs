@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use egui::{Align, Label, Layout, ProgressBar, RichText, Ui, vec2};
+use egui::{Align, Label, Layout, RichText, Sense, Ui, vec2};
 
 use super::Control;
 use crate::files::entries::format_size;
@@ -9,6 +9,8 @@ use crate::ui::widgets;
 use crate::update::{OWN, RELEASES, Release};
 
 const COLUMN: f32 = 640.0;
+const RING: f32 = 200.0;
+const RING_SMALLEST: f32 = 120.0;
 
 pub enum Phase {
     Offer,
@@ -181,9 +183,12 @@ impl Updater {
                         ui.add_space(20.0);
                         let width = ui.available_width().min(COLUMN);
                         column(ui, width, Align::Center, |ui| {
-                            if let Phase::Updating { bytes, .. } = &self.phase {
-                                ui.add(ProgressBar::new(fraction(*bytes)).desired_width(width));
-                                ui.add_space(16.0);
+                            if let Phase::Updating {
+                                bytes, stopping, ..
+                            } = &self.phase
+                            {
+                                ring(ui, *bytes, *stopping);
+                                ui.add_space(20.0);
                             }
                             for (i, note) in notes.into_iter().enumerate() {
                                 let text = RichText::new(note);
@@ -229,13 +234,28 @@ fn fraction((done, total): (u64, u64)) -> f32 {
     }
 }
 
+fn ring(ui: &mut Ui, bytes: (u64, u64), stopping: bool) {
+    let size = (ui.ctx().content_rect().height() * 0.25).clamp(RING_SMALLEST, RING);
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let color = if stopping {
+        ui.visuals().weak_text_color()
+    } else {
+        widgets::ring_accent(ui.visuals())
+    };
+    widgets::progress_ring(ui, rect, fraction(bytes), color, amount(bytes).as_deref());
+}
+
+fn amount((done, total): (u64, u64)) -> Option<String> {
+    (total > 0).then(|| format!("{} of {}", format_size(done), format_size(total)))
+}
+
 fn progress((done, total): (u64, u64)) -> String {
     if total == 0 {
         "Starting…".to_owned()
     } else if done >= total {
         "Checking the download…".to_owned()
     } else {
-        format!("{} of {}", format_size(done), format_size(total))
+        "Downloading…".to_owned()
     }
 }
 
