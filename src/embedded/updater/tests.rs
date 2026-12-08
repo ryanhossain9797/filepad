@@ -76,3 +76,28 @@ fn the_ring_shows_the_amount_once_the_size_is_known() {
     assert_eq!(amount((0, 0)), None);
     assert!(amount((1 << 20, 28 << 20)).is_some_and(|text| text.contains(" of ")));
 }
+
+#[test]
+fn a_real_failure_reads_once() {
+    let ctx = egui::Context::default();
+    let mut updater = updater(APP, false, Phase::Offer);
+    updater.start(&ctx);
+    let started = std::time::Instant::now();
+    while updater.updating() {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "the update never finished"
+        );
+        updater.poll();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let Phase::Failed(why) = &updater.phase else {
+        panic!("a release without an AppImage didn't fail");
+    };
+    assert_eq!(why, "this release has no AppImage for this computer");
+    let (_, _, notes) = updater.lines();
+    assert_eq!(
+        notes[0],
+        "Couldn't update: this release has no AppImage for this computer"
+    );
+}

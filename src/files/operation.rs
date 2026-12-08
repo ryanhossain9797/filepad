@@ -304,7 +304,9 @@ impl Error {
             | Error::Copy { source, .. }
             | Error::Move { source, .. }
             | Error::Sync { source, .. } => source.to_string(),
-            Error::Restore { why, .. } | Error::Purge { why, .. } => why.clone(),
+            Error::Restore { why, .. } | Error::Purge { why, .. } | Error::Update(why) => {
+                why.clone()
+            }
             Error::Compress { source, .. } | Error::Extract { source, .. } => source.to_string(),
             other => other.to_string(),
         }
