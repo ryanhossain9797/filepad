@@ -6,6 +6,7 @@ const TOUCHED: &[&str] = &[
     "/bin",
     "/bin/bash",
     "/bin/sh",
+    "/dev/input",
     "/etc/passwd",
     "/gameoverlayrenderer.so",
     "/org/freedesktop/ScreenSaver",

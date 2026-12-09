@@ -46,7 +46,7 @@ impl Inhibitor {
                 worker(&receiver, || acquire(hold, connect));
             });
         if let Err(why) = thread {
-            eprintln!("Filepad couldn't start sleep inhibition: {why}");
+            log::warn!("couldn't start sleep inhibition: {why}");
             return None;
         }
         Some(Self {
@@ -104,8 +104,11 @@ fn connect() -> zbus::Result<Connection> {
 fn acquire(hold: Hold, connect: impl Fn() -> zbus::Result<Connection>) -> Option<Vec<Lease>> {
     let mut leases = Vec::new();
     let mut keep = |name: &str, lease: zbus::Result<Lease>| match lease {
-        Ok(lease) => leases.push(lease),
-        Err(why) => eprintln!("Filepad couldn't inhibit {name}: {why}"),
+        Ok(lease) => {
+            log::info!("inhibiting {name}");
+            leases.push(lease);
+        }
+        Err(why) => log::warn!("couldn't inhibit {name}: {why}"),
     };
     if hold == Hold::Playback {
         keep("screensaver", connect().and_then(Lease::screensaver));

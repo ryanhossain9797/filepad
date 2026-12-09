@@ -78,6 +78,7 @@ impl Client {
                     zbus::block_on(watch(&connection, &paths, &wake))
                 });
                 if let Err(why) = result {
+                    log::warn!("removable drives are unavailable: {why}");
                     wake.send(Event::Unavailable(format!(
                         "Removable drives are unavailable: {why}"
                     )));
@@ -106,6 +107,10 @@ impl super::Client for Client {
             .name("udisks-mount".into())
             .spawn(move || {
                 let result = zbus::block_on(mount(&connection, &path)).map_err(|why| explain(&why));
+                match &result {
+                    Ok(_) => log::info!("{} mounted", device(&path)),
+                    Err(why) => log::warn!("{} didn't mount: {why}", device(&path)),
+                }
                 wake.send(Event::Mounted(request, result));
             })
             .ok()
@@ -129,6 +134,10 @@ impl super::Client for Client {
             .name("udisks-release".into())
             .spawn(move || {
                 let result = zbus::block_on(release(&connection, &path));
+                match &result {
+                    Ok(()) => log::info!("{} can be removed now", device(&path)),
+                    Err(why) => log::warn!("{} wasn't removed safely: {why}", device(&path)),
+                }
                 wake.send(Event::Released(id, result));
             })
             .ok()
@@ -172,8 +181,13 @@ async fn release(connection: &Connection, block: &OwnedObjectPath) -> Result<(),
     for encrypted in &plan.lock {
         call(connection, encrypted, ENCRYPTED, "Lock").await?;
     }
-    if let Some((drive, method)) = &plan.stop {
-        let _ = call(connection, drive, DRIVE, method).await;
+    if let Some((drive, method)) = &plan.stop
+        && let Err(why) = call(connection, drive, DRIVE, method).await
+    {
+        log::info!(
+            "{method} of {} failed, which is harmless: {why}",
+            device(drive)
+        );
     }
     Ok(())
 }
@@ -267,6 +281,7 @@ fn publish(
     if shown.as_ref() == Some(&volumes) {
         return;
     }
+    log_changes(shown.as_deref().unwrap_or_default(), &volumes, &model.ids);
     *paths.lock().unwrap_or_else(PoisonError::into_inner) = model
         .ids
         .iter()
@@ -514,3 +529,39 @@ fn size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests;
+
+fn log_changes(before: &[Volume], after: &[Volume], ids: &HashMap<OwnedObjectPath, String>) {
+    let name = |id: &str| {
+        ids.iter()
+            .find(|(_, known)| known.as_str() == id)
+            .map_or_else(|| format!("volume {id}"), |(path, _)| device(path))
+    };
+    for volume in after {
+        match before.iter().find(|old| old.id == volume.id) {
+            None => log::info!(
+                "{} appeared, mounted: {}",
+                name(&volume.id),
+                volume.mount.is_some()
+            ),
+            Some(old) if old.mount.is_some() != volume.mount.is_some() => log::info!(
+                "{} is now mounted: {}",
+                name(&volume.id),
+                volume.mount.is_some()
+            ),
+            Some(_) => {}
+        }
+    }
+    for volume in before {
+        if !after.iter().any(|new| new.id == volume.id) {
+            log::info!("volume {} went away", volume.id);
+        }
+    }
+}
+
+fn device(path: &OwnedObjectPath) -> String {
+    path.as_str()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}

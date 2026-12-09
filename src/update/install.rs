@@ -83,9 +83,11 @@ pub fn install(
     let (Some(sums), Some(signature)) = (&release.sums, &release.signature) else {
         return Err(Error::Unsigned);
     };
+    log::info!("updating {} to {}", target.display(), release.version);
     let signature = small(fetch, &signature.url)?;
     let sums = small(fetch, &sums.url)?;
     let sums = verified(&sums, &signature, keys, &release.version)?;
+    log::info!("the checksums' signature is good");
     let name = appimage_name();
     let expected = checksum(sums, &name).ok_or(Error::NotListed(name))?;
     let mut failure = None;
@@ -109,6 +111,7 @@ pub fn install(
         return Err(failure.unwrap_or(Error::Io(io)));
     }
     ops::sync_folder_of(target);
+    log::info!("replaced the AppImage with {}", release.version);
     Ok(())
 }
 
@@ -175,14 +178,18 @@ fn prepare(
     report: &mut dyn Report,
 ) -> Result<(), Error> {
     let (body, length) = fetch.open(url)?;
+    log::info!("downloading {} bytes", length.unwrap_or(size));
     download(body, length.unwrap_or(size), part, expected, report)?;
+    log::info!("the download matches its signed checksum");
     if !is_appimage(part)? {
         return Err(Error::NotAnAppImage);
     }
     if let Some(mode) = platform::fs::with_mode(0o755) {
         let _ = fs::set_permissions(part, mode);
     }
-    self_check(part, version)
+    self_check(part, version)?;
+    log::info!("the new version passed its self-check");
+    Ok(())
 }
 
 fn download(
@@ -230,6 +237,7 @@ fn is_appimage(path: &Path) -> io::Result<bool> {
 }
 
 pub fn restart(target: &Path) -> io::Result<()> {
+    log::info!("restarting into {}", target.display());
     let mut command = Command::new(target);
     command
         .args(std::env::args_os().skip(1))

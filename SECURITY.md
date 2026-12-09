@@ -11,6 +11,7 @@ Only the latest release gets fixes. A fix ships within a week, and a critical on
 **Files**
 - The folders you browse. Filepad only changes files when you ask it to: copy, move, rename, delete, Trash, extract, compress, save in the editor, make executable.
 - Its settings: `~/.config/filepad/settings.toml`.
+- Its log: `~/.local/state/filepad/filepad.log`, with the previous run's as `filepad.old.log`, each at most 1 MiB. It records what Filepad did (controllers seen, displays and zoom, drives mounted and removed, the kind and outcome of file operations, the update check and updater steps, the player's decoder and commands, sleep inhibition, panics). It never holds the names or contents of the files and folders you work with; the only path in it is Filepad's own AppImage, with your home folder written as `~`. Nothing sends it anywhere: you attach it to a report yourself (Settings › Diagnostics › Log shows where it is).
 - Thumbnails: `~/.cache/thumbnails`, the cache Linux desktops share. Filepad's thumbnails are private to you (`0600`).
 - The Trash: `~/.local/share/Trash` and the `.Trash-<uid>` folders on drives.
 - `/tmp/addnonsteamgamefile`, an empty file Steam requires, only when you choose Add to Steam.

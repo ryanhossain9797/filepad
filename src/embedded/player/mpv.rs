@@ -1,5 +1,4 @@
 use std::ffi::{CStr, CString, c_void};
-use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -174,9 +173,9 @@ impl Mpv {
 impl Engine for Mpv {
     fn run(&mut self, command: Command) -> Result<(), String> {
         let result = run_command(self.render.core(), command);
-        if result.is_ok() {
-            let line = format!("Filepad player command: {command:?}\n");
-            let _ = std::io::stderr().write_all(line.as_bytes());
+        match &result {
+            Ok(()) => log::info!("player command: {command:?}"),
+            Err(why) => log::warn!("player command {command:?} failed: {why}"),
         }
         result
     }
@@ -226,15 +225,15 @@ impl Mpv {
             MpvEvent::FileLoaded => {
                 let video = core.get_property::<i64>("vid").is_ok_and(|id| id > 0);
                 let kind = if video { "video" } else { "audio-only" };
-                format!("Filepad media loaded: {kind}\n")
+                format!("media loaded: {kind}")
             }
             MpvEvent::VideoReconfig => {
                 let decoder = core.get_property::<String>("hwdec-current");
-                format!("Filepad hwdec-current: {}\n", decoder.unwrap_or_default())
+                format!("hwdec-current: {}", decoder.unwrap_or_default())
             }
             _ => return,
         };
-        let _ = std::io::stderr().write_all(line.as_bytes());
+        log::info!("{line}");
     }
 }
 

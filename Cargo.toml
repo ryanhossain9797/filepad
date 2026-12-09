@@ -1,6 +1,6 @@
 [package]
 name = "filepad"
-version = "0.1.56"
+version = "0.1.57"
 edition = "2024"
 rust-version = "1.98"
 license = "GPL-3.0-or-later"
@@ -27,7 +27,9 @@ flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] 
 futures-lite = "2.6"
 glow = "0.17.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
+jiff = { version = "1.0.3", default-features = false, features = ["std"] }
 lzma-rust2 = { version = "0.23.0", default-features = false, features = ["std", "xz", "lzip"] }
+log = "0.4.34"
 md-5 = "0.11.0"
 notify = { version = "8.2", default-features = false }
 png = "0.18.1"

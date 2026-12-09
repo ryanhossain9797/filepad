@@ -112,6 +112,7 @@ impl Scale {
             return Ok(());
         }
         self.zoom = zoom;
+        log::info!("zoom {}%", self.percent());
         match &self.active {
             Some(display) if self.pending.is_none() => settings.set_zoom(&display.key, zoom),
             _ => Ok(()),
@@ -162,7 +163,20 @@ impl Scale {
         );
         self.monitor = Some(monitor);
         let base = base_scale(self.fit, native, pixels);
+        let before = self.active.clone();
         self.update_display(display, now, settings);
+        if self.active != before
+            && let Some(active) = &self.active
+        {
+            log::info!(
+                "display: {}, {}x{} pixels, native scale {native}, layout fitted: {}, zoom {}%",
+                active.name,
+                pixels.x,
+                pixels.y,
+                self.fit,
+                self.percent()
+            );
+        }
 
         let target = base * f32::from(self.percent()) / 100.0;
         let zoom_factor = target / native;

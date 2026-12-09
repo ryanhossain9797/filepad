@@ -36,10 +36,11 @@ internet_sockets() {
 scenario() {
     local name=$1 script=$2 check=$3 setup=${4:-}
     local home=$work/$name shot=$work/$1.ppm trace=$work/$1.strace
+    local state=$work/state/$name applog=$work/state/$name/filepad/filepad.log
     mkdir -p "$home/a" "$home/b"
     printf 'hello\n' >"$home/a/note.txt"
     (cd "$home" && eval "$setup")
-    if ! HOME=$home XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$home/.config \
+    if ! HOME=$home XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$home/.config XDG_STATE_HOME=$state \
         BIN=$traced FILEPAD_TRACED=$bin FILEPAD_TRACE=$trace \
         timeout --kill-after=10 120 "$root/scripts/headless-shot.sh" "$work/$name.ppm" \
         -- --screenshot-delay "${DELAY_MS:-1000}" --script "$script" \
@@ -64,16 +65,18 @@ scenario() {
         return
     fi
     sed 's/^/    /' "$work/$name.log"
+    sed 's/^/    log: /' "$applog" 2>/dev/null || true
     if [[ -n ${E2E_ARTIFACTS:-} ]]; then
         mkdir -p "$E2E_ARTIFACTS"
         cp "$work/$name.log" "$E2E_ARTIFACTS/" 2>/dev/null || true
+        cp "$applog" "$E2E_ARTIFACTS/$name.filepad.log" 2>/dev/null || true
         cp "$work/$name.ppm" "$E2E_ARTIFACTS/" 2>/dev/null || true
         cp "$trace".* "$E2E_ARTIFACTS/" 2>/dev/null || true
     fi
 }
 
 W=$wait_steps
-scenario starts "$W" 'grep -q "Filepad screenshot maximized: true" "$work/$name.log" && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log" && cat "$work/$name.strace".* | grep -q "inet_addr(\"$github\")"'
+scenario starts "$W" 'grep -q "INFO  filepad: Filepad .* on linux" "$applog" && grep -q "update check" "$applog" && grep -q "Filepad screenshot maximized: true" "$work/$name.log" && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log" && cat "$work/$name.strace".* | grep -q "inet_addr(\"$github\")"'
 for dimensions in 1920x1080 3840x2160; do
     WIDTH=${dimensions%x*} HEIGHT=${dimensions#*x} scenario "maximized_$dimensions" "$W" \
         'grep -q "Filepad screenshot maximized: true" "$work/$name.log" && grep -q "Filepad screenshot fullscreen: false" "$work/$name.log" && read -r image_width image_height < <(head -n2 "$shot" | tail -n1) && [[ $image_width -eq $WIDTH && $image_height -le $HEIGHT && $image_height -ge $((HEIGHT - 100)) ]]'
@@ -112,25 +115,25 @@ scenario viewer "right right start $W a $W $W $W" 'video_shown 0.3' "cp '$bars' 
 clip=$root/tests/data/clip.mp4
 scenario player "right right start $W a $W $W $W" 'video_shown 0.15' "cp '$clip' ."
 scenario player_controls "right right start $W a $W a $W right $W" \
-    'video_shown 0.15 && grep -q "Filepad player command: TogglePause" "$work/$name.log"' \
+    'video_shown 0.15 && grep -qF "player command: TogglePause" "$applog"' \
     "cp '$clip' ."
 scenario player_again "right right start $W a $W b b $W start $W a $W $W" 'video_shown 0.15' \
     "cp '$clip' ."
 
 scenario player_volume \
     "right right a $W a $W right a down a a b b $W a $W a $W right a down b $W" \
-    'video_shown 0.15 && grep -q "Filepad player command: Volume(95.0)" "$work/$name.log" && grep -q "Filepad player command: Volume(90.0)" "$work/$name.log" && grep -q "Filepad player command: Mute(true)" "$work/$name.log" && grep -q "Filepad player command: Mute(false)" "$work/$name.log" && grep -q "player_volume = 90.0" .config/filepad/settings.toml' \
+    'video_shown 0.15 && grep -qF "player command: Volume(95.0)" "$applog" && grep -qF "player command: Volume(90.0)" "$applog" && grep -qF "player command: Mute(true)" "$applog" && grep -qF "player command: Mute(false)" "$applog" && grep -q "player_volume = 90.0" .config/filepad/settings.toml' \
     "cp '$clip' ."
 
 scenario player_saved_volume \
     "right right a $W a $W right a down b $W" \
-    'video_shown 0.15 && grep -q "Filepad player command: Volume(30.0)" "$work/$name.log" && grep -q "player_volume = 30.0" .config/filepad/settings.toml' \
+    'video_shown 0.15 && grep -qF "player command: Volume(30.0)" "$applog" && grep -q "player_volume = 30.0" .config/filepad/settings.toml' \
     "cp '$clip' .; mkdir -p .config/filepad; printf 'show_hidden = false\\nplayer_volume = 35.0\\n' > .config/filepad/settings.toml"
 
 tracks=$root/tests/data/tracks.mkv
 scenario player_tracks \
     "right right start $W a $W a right right a right a down right a left left a $W" \
-    'video_shown 0.15 && grep -q "Filepad player command: Audio(2)" "$work/$name.log" && grep -q "Filepad player command: Subtitle(Some(2))" "$work/$name.log" && grep -q "Filepad player command: Subtitle(None)" "$work/$name.log"' \
+    'video_shown 0.15 && grep -qF "player command: Audio(2)" "$applog" && grep -qF "player command: Subtitle(Some(2))" "$applog" && grep -qF "player command: Subtitle(None)" "$applog"' \
     "cp '$tracks' ."
 scenario player_fullscreen \
     "right right start $W a $W right right right a $W" \
@@ -147,7 +150,7 @@ scenario player_fullscreen_back \
 
 scenario subtitle_sync \
     "right right start $W a $W a right right a down right right right a $W left left $W" \
-    'grep -q "Filepad player command: SubtitleDelay(-0.2)" "$work/$name.log" && grep -q "Filepad player command: SubtitleDelay(-0.1)" "$work/$name.log"' \
+    'grep -qF "player command: SubtitleDelay(-0.2)" "$applog" && grep -qF "player command: SubtitleDelay(-0.1)" "$applog"' \
     "cp '$tracks' ."
 
 lures='printf "# mpv EDL v0\nhttp://192.0.2.1/a.mp4,0,1\n" >edl.mp4
@@ -158,7 +161,7 @@ scenario offline "right right start $W a $W $W" '[[ -f edl.mp4 ]]' "$lures"
 audio=$root/tests/data/tone.flac
 scenario player_audio \
     "right right start $W a $W a up right $W b b $W start $W a $W right a down a a b $W" \
-    'grep -q "Filepad media loaded: audio-only" "$work/$name.log" && grep -q "Filepad player command: TogglePause" "$work/$name.log" && grep -q "Filepad player command: Seek(10.0)" "$work/$name.log" && grep -q "Filepad player command: Volume(95.0)" "$work/$name.log" && [[ $(grep -c "Filepad media loaded: audio-only" "$work/$name.log") -eq 2 ]]' \
+    'grep -q "media loaded: audio-only" "$applog" && grep -qF "player command: TogglePause" "$applog" && grep -qF "player command: Seek(10.0)" "$applog" && grep -qF "player command: Volume(95.0)" "$applog" && [[ $(grep -c "media loaded: audio-only" "$applog") -eq 2 ]]' \
     "cp '$audio' ."
 
 exit "$failed"

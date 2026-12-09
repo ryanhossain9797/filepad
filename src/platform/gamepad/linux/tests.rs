@@ -3,7 +3,7 @@ use rstest::rstest;
 
 use std::sync::mpsc;
 
-use super::{Axis, has_pad_buttons, quantize_stick, release_all};
+use super::{Axis, Sightings, has_pad_buttons, quantize_stick, release_all};
 use crate::input::gamepad::PadButton;
 
 fn pad(keys: &[KeyCode]) -> bool {
@@ -87,4 +87,19 @@ fn a_pad_that_goes_away_releases_what_it_held() {
         [(PadButton::South, false), (PadButton::Right, false)]
     );
     assert_eq!(down, Vec::<PadButton>::new());
+}
+
+#[test]
+fn a_device_is_logged_again_once_it_can_be_read_and_after_it_returns() {
+    let node = std::path::Path::new("/dev/input/event17");
+    let present = std::collections::HashSet::from([node.to_owned()]);
+    let mut sightings = Sightings::default();
+    assert!(sightings.unreadable(node));
+    assert!(!sightings.unreadable(node));
+    assert!(sightings.readable(node));
+    assert!(!sightings.readable(node));
+    sightings.forget_missing(&present);
+    assert!(!sightings.readable(node));
+    sightings.forget_missing(&std::collections::HashSet::new());
+    assert!(sightings.readable(node));
 }

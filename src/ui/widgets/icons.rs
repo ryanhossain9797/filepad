@@ -26,6 +26,8 @@ pub enum ActionIcon {
     Zoom(ZoomAction),
     Hidden(bool),
     Updates,
+    Folder,
+    Log,
 }
 
 #[derive(Clone, Copy)]

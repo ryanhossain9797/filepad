@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use ::trash::TrashItem;
 use egui::{Ui, ViewportCommand};
 
-use self::actions::Tile;
+use self::actions::{Action, Tile};
 use self::staging::Staged;
 use crate::dev::Tools;
 use crate::embedded::EmbeddedApp;
@@ -83,7 +83,13 @@ struct Place {
 enum View {
     Folder,
     Trash(Vec<TrashItem>),
-    Settings,
+    Settings(Page),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Main,
+    Diagnostics,
 }
 
 enum Screen {
@@ -329,6 +335,10 @@ impl Filepad {
     }
 
     fn open_settings(&mut self) {
+        self.open_settings_page(Page::Main, None);
+    }
+
+    fn open_settings_page(&mut self, page: Page, select: Option<Action>) {
         self.volume_open = None;
         self.close_overlay();
         self.listing = None;
@@ -336,8 +346,15 @@ impl Filepad {
         self.leave_select_mode();
         self.landing = true;
         let home = self.home.clone();
-        self.show_view(View::Settings, home.clone(), home, Vec::new());
-        self.grid_sel = self.first_action();
+        let entries = match page {
+            Page::Main => Vec::new(),
+            Page::Diagnostics => vec![Entry::parent(PathBuf::from("Settings"))],
+        };
+        self.show_view(View::Settings(page), home.clone(), home, entries);
+        self.grid_sel = self.first_action()
+            + select
+                .and_then(|action| self.actions().iter().position(|a| *a == action))
+                .unwrap_or_default();
         self.focus = Focus::Grid;
     }
 
@@ -348,7 +365,7 @@ impl Filepad {
         self.view = view;
         self.drive_here = match self.view {
             View::Folder => self.current_volume().map(|volume| volume.id.clone()),
-            View::Trash(_) | View::Settings => None,
+            View::Trash(_) | View::Settings(_) => None,
         };
         self.shown = true;
         self.scroll_to_sel = true;
@@ -361,7 +378,7 @@ impl Filepad {
     fn trashed(&self) -> &[TrashItem] {
         match &self.view {
             View::Trash(items) => items,
-            View::Folder | View::Settings => &[],
+            View::Folder | View::Settings(_) => &[],
         }
     }
 
@@ -409,7 +426,7 @@ impl Filepad {
     }
 
     fn shows_settings(&self) -> bool {
-        self.loading_listing().is_none() && matches!(self.view, View::Settings)
+        self.loading_listing().is_none() && matches!(self.view, View::Settings(_))
     }
 
     fn poll_listing(&mut self, ctx: &egui::Context) {
@@ -469,7 +486,7 @@ impl Filepad {
         let same_view = match self.view {
             View::Folder => !trash,
             View::Trash(_) => trash,
-            View::Settings => false,
+            View::Settings(_) => false,
         };
         if dir == self.cwd && same_view {
             let listed: HashSet<&PathBuf> = entries.iter().map(|e| &e.path).collect();
@@ -503,6 +520,10 @@ impl Filepad {
     }
 
     fn go_up(&mut self) {
+        if self.shows_settings() && matches!(self.view, View::Settings(Page::Diagnostics)) {
+            self.open_settings_page(Page::Main, Some(Action::Diagnostics));
+            return;
+        }
         if self.shows_trash() || self.shows_settings() {
             return;
         }
@@ -644,7 +665,7 @@ impl Filepad {
     }
 
     fn reload(&mut self) {
-        if self.listing.is_none() && matches!(self.view, View::Settings) {
+        if self.listing.is_none() && matches!(self.view, View::Settings(_)) {
             return;
         }
         match &self.listing {
