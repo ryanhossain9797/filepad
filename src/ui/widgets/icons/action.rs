@@ -44,6 +44,8 @@ pub(in crate::ui::widgets) fn paint_action(
             paint_setting(painter, rect, glyph, PINK, &fade);
         }
         ActionIcon::Updates => paint_setting(painter, rect, Icon::Extract, LAVENDER, &fade),
+        ActionIcon::Folder => paint_folder(painter, rect, &fade),
+        ActionIcon::Log => paint_file(painter, rect, FileType::Text, &fade),
         ActionIcon::Eject => {
             paint_drive(painter, rect, &fade);
             paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {

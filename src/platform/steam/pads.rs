@@ -25,15 +25,20 @@ impl PadFilter {
         }
     }
 
-    pub fn skips(&self, vendor: u16, product: u16) -> bool {
+    pub fn skip_reason(&self, vendor: u16, product: u16) -> Option<&'static str> {
         let pad = (vendor, product);
         if pad == STEAM_VIRTUAL_GAMEPAD {
-            return !self.allow_steam_virtual;
+            return (!self.allow_steam_virtual).then_some(
+                "Steam's virtual gamepad, and SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD isn't on",
+            );
         }
         if !self.allowed.is_empty() {
-            return !self.allowed.contains(&pad);
+            return (!self.allowed.contains(&pad))
+                .then_some("not in SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
         }
-        self.ignored.contains(&pad)
+        self.ignored
+            .contains(&pad)
+            .then_some("in SDL_GAMECONTROLLER_IGNORE_DEVICES")
     }
 }
 

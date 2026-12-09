@@ -3,6 +3,7 @@ mod dev;
 mod embedded;
 mod files;
 mod input;
+mod logfile;
 mod platform;
 mod settings;
 mod ui;
@@ -19,7 +20,19 @@ fn main() -> eframe::Result {
         println!("{}", app::VERSION);
         return Ok(());
     }
+    logfile::start();
+    log::info!(
+        "{} on {} {}",
+        app::VERSION,
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    match update::running_appimage() {
+        Some(path) => log::info!("running {}", path.display()),
+        None => log::info!("not running from an AppImage"),
+    }
     let fit_to_output = platform::prepare();
+    platform::log_start(fit_to_output);
 
     let viewport = egui::ViewportBuilder::default()
         .with_title(app::VERSION)

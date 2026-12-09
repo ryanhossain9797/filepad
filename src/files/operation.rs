@@ -311,6 +311,41 @@ impl Error {
             other => other.to_string(),
         }
     }
+
+    pub fn nameless(&self) -> String {
+        match self {
+            Error::Trash { .. } => "the Trash refused it".to_owned(),
+            Error::Restore { .. } | Error::Purge { .. } => "the Trash refused it".to_owned(),
+            Error::Delete { source, .. }
+            | Error::Copy { source, .. }
+            | Error::Move { source, .. } => source.kind().to_string(),
+            Error::Sync { source, .. } => format!("finishing the writes: {}", source.kind()),
+            Error::Compress { source, .. } | Error::Extract { source, .. } => {
+                archive_nameless(source)
+            }
+            Error::Crashed { .. } => "crashed".to_owned(),
+            Error::Update(why) => why.clone(),
+            Error::Cancelled(_) => "cancelled".to_owned(),
+            Error::SomeExtracted {
+                done, total, first, ..
+            } => format!(
+                "{done} of {total} extracted, first failure: {}",
+                first.nameless()
+            ),
+        }
+    }
+}
+
+fn archive_nameless(error: &archive::Error) -> String {
+    match error {
+        archive::Error::Taken(_) => "the name is taken".to_owned(),
+        archive::Error::Entry { source, .. } | archive::Error::Io(source) => {
+            source.kind().to_string()
+        }
+        archive::Error::Unreadable(format, _) => format!("not a readable {format} archive"),
+        archive::Error::Zip(_) => "not a readable zip archive".to_owned(),
+        other => other.to_string(),
+    }
 }
 
 fn one_by_one<T>(

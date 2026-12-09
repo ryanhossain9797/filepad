@@ -15,7 +15,7 @@ use egui_kittest::kittest::Queryable;
 use rstest::rstest;
 
 use super::actions::{Action, Tile};
-use super::{Filepad, Focus, Overlay, Screen, View};
+use super::{Filepad, Focus, Overlay, Page, Screen, View};
 use crate::embedded::updater::Phase;
 use crate::embedded::{Control, EmbeddedApp};
 use crate::files::operation::{Operation, Task};
@@ -443,7 +443,7 @@ fn hidden_files_can_be_hidden_and_the_choice_is_saved() {
     pad.press(A);
     pad.go_to_action(Action::Hidden);
     pad.press(A);
-    assert!(matches!(pad.app().view, View::Settings));
+    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
     let saved = fs::read_to_string(pad.path(".config/filepad/settings.toml")).unwrap();
     assert!(saved.contains("show_hidden = false"));
     pad.harness.state_mut().open(home.clone(), None);
@@ -547,9 +547,9 @@ fn the_settings_folder_zooms_live_reflows_and_saves() {
     let cols = pad.app().cols;
     pad.go_to_sidebar_row(0);
     pad.press(A);
-    assert!(matches!(pad.app().view, View::Settings));
+    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
     assert_eq!(pad.app().focus, Focus::Grid);
-    assert_eq!(pad.app().tile_count(), 5);
+    assert_eq!(pad.app().tile_count(), 6);
     assert!(pad.harness.query_by_label("Settings").is_some());
     assert!(pad.harness.query_by_label("Zoom +").is_some());
     assert!(pad.harness.query_by_label("Zoom −").is_some());
@@ -568,7 +568,7 @@ fn the_settings_folder_zooms_live_reflows_and_saves() {
     pad.presses(&[Right, A]);
     assert_eq!(pad.app().scale.percent(), 100);
     pad.press(B);
-    assert!(matches!(pad.app().view, View::Settings));
+    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
     pad.presses(&[Left, Left, Left, Down, A]);
     pad.settle();
     assert!(matches!(pad.app().view, View::Folder));
@@ -1011,10 +1011,10 @@ fn settings_ignore_start_and_folder_changes() {
     fs::write(pad.path("new.txt"), "").unwrap();
     pad.harness.state_mut().reload();
     pad.settle();
-    assert!(matches!(pad.app().view, View::Settings));
+    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
     assert!(pad.app().entries.is_empty());
     assert!(pad.app().listing.is_none());
-    assert_eq!(pad.app().tile_count(), 5);
+    assert_eq!(pad.app().tile_count(), 6);
 }
 
 #[test]
@@ -1247,7 +1247,7 @@ fn settings_and_its_updates_file_carry_a_dot_when_a_release_is_out() {
     pad.go_to_sidebar_row(0);
     assert!(pad.app().highlighted().1.contains("9.9.9 is out"));
     pad.press(A);
-    assert!(matches!(pad.app().view, View::Settings));
+    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
     pad.go_to_action(Action::Updates);
     assert!(pad.harness.query_by_label("Updates").is_some());
     assert!(pad.app().action_dot(Action::Updates));
@@ -1378,4 +1378,39 @@ fn updates_says_whether_it_checked_when_nothing_newer_is_shown() {
             "{notice}"
         );
     }
+}
+
+#[test]
+fn diagnostics_is_a_folder_in_settings_with_the_log_and_back() {
+    let mut pad = Pad::new(folders);
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    pad.go_to_action(Action::Diagnostics);
+    assert_eq!(pad.app().highlighted().0, "Diagnostics");
+    pad.press(A);
+    assert!(matches!(pad.app().view, View::Settings(Page::Diagnostics)));
+    assert!(matches!(
+        pad.app().tile(pad.app().grid_sel),
+        Some(Tile::Action(Action::Log))
+    ));
+    assert!(pad.harness.query_by_label("back ../").is_some());
+    assert_eq!(
+        pad.app().highlighted().1,
+        "Filepad couldn't write its log this time"
+    );
+    pad.press(A);
+    assert!(matches!(pad.app().view, View::Settings(Page::Diagnostics)));
+    pad.press(B);
+    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
+    assert!(matches!(
+        pad.app().tile(pad.app().grid_sel),
+        Some(Tile::Action(Action::Diagnostics))
+    ));
+    pad.press(A);
+    pad.press(Left);
+    assert_eq!(pad.app().grid_sel, 0);
+    pad.press(A);
+    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
+    pad.press(B);
+    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
 }

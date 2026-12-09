@@ -82,5 +82,5 @@ fn pads_are_skipped_by_sdls_rules(
     #[case] pad: (u16, u16),
     #[case] skipped: bool,
 ) {
-    assert_eq!(pads.skips(pad.0, pad.1), skipped, "{name}");
+    assert_eq!(pads.skip_reason(pad.0, pad.1).is_some(), skipped, "{name}");
 }

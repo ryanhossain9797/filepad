@@ -1,7 +1,7 @@
 use egui::{Color32, FontId, Ui, Vec2, vec2};
 
 use super::actions::Tile;
-use super::{Filepad, Focus, GAP, Screen};
+use super::{Filepad, Focus, GAP, Page, Screen, View};
 use crate::files::entries::{self, Entry, Kind};
 use crate::files::trash;
 use crate::ui::widgets::{self, Highlight, Marquee, TILE};
@@ -19,6 +19,10 @@ impl Filepad {
                 ui.add_space(6.0);
                 let path = if self.shows_trash() {
                     "Trash".to_owned()
+                } else if self.shows_settings()
+                    && matches!(self.view, View::Settings(Page::Diagnostics))
+                {
+                    "Settings › Diagnostics".to_owned()
                 } else if self.shows_settings() {
                     "Settings".to_owned()
                 } else {

@@ -51,7 +51,30 @@ impl Update {
         let spawned = thread::Builder::new()
             .name("update-check".to_owned())
             .spawn(move || {
-                let _ = result.0.set(judge(OWN, latest().as_deref()));
+                let checked = match latest() {
+                    Ok(body) => {
+                        let checked = judge(OWN, Some(&body));
+                        if matches!(checked, Checked::Failed) {
+                            log::warn!("update check: no usable release in the reply");
+                        }
+                        checked
+                    }
+                    Err(why) => {
+                        log::warn!("update check failed: {why}");
+                        Checked::Failed
+                    }
+                };
+                match &checked {
+                    Checked::Newer(release) => log::info!(
+                        "update check: {} is out; AppImage for this computer: {}, signed: {}",
+                        release.version,
+                        release.appimage.is_some(),
+                        release.sums.is_some() && release.signature.is_some()
+                    ),
+                    Checked::Latest => log::info!("update check: this is the latest version"),
+                    Checked::Failed => {}
+                }
+                let _ = result.0.set(checked);
                 ctx.request_repaint();
             });
         if spawned.is_err() {
@@ -111,17 +134,15 @@ fn agent(body: Duration) -> ureq::Agent {
     config.build().into()
 }
 
-fn latest() -> Option<String> {
+fn latest() -> Result<String, ureq::Error> {
     agent(TIMEOUT)
         .get(LATEST)
         .header("Accept", "application/vnd.github+json")
-        .call()
-        .ok()?
+        .call()?
         .into_body()
         .with_config()
         .limit(LIMIT)
         .read_to_string()
-        .ok()
 }
 
 #[expect(

@@ -48,7 +48,11 @@ impl Video {
         ctx: &egui::Context,
         volume: f64,
     ) -> Result<Player, Error> {
-        Player::open(path, name, self.gl.as_ref(), ctx, volume)
+        let player = Player::open(path, name, self.gl.as_ref(), ctx, volume);
+        if let Err(why) = &player {
+            log::warn!("couldn't start playback: {why}");
+        }
+        player
     }
 
     pub fn show(&mut self, player: &mut Player, ui: &Ui, frame: &mut eframe::Frame) {
@@ -307,6 +311,9 @@ impl Player {
             .take()
             .map(Event::Failed)
             .or_else(|| self.engine.poll_event());
+        if let Some(Event::Failed(why)) = &event {
+            log::warn!("playback failed: {why}");
+        }
         if event.is_some() {
             if let Some(inhibit) = &mut self.inhibit {
                 inhibit.set_active(false);

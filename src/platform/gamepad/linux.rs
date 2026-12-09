@@ -1,5 +1,6 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -103,12 +104,27 @@ pub fn spawn(tx: Sender<PadEvent>, ctx: egui::Context) {
 fn scan_loop(tx: &Sender<PadEvent>, ctx: &egui::Context) {
     let connected: Arc<Mutex<HashSet<PathBuf>>> = Arc::default();
     let filter = PadFilter::from_env();
+    let mut known = HashSet::new();
     loop {
+        let mut present = HashSet::new();
         for (path, device) in evdev::enumerate() {
-            if !is_gamepad(&device)
-                || filter.skips(device.input_id().vendor(), device.input_id().product())
-                || !connected.lock().unwrap().insert(path.clone())
-            {
+            present.insert(path.clone());
+            let (vendor, product) = (device.input_id().vendor(), device.input_id().product());
+            let pad = is_gamepad(&device);
+            let skipped = filter.skip_reason(vendor, product);
+            if known.insert(path.clone()) {
+                let verdict = match (pad, skipped) {
+                    (false, _) => "not a controller".to_owned(),
+                    (true, Some(why)) => format!("a controller, skipped: {why}"),
+                    (true, None) => "a controller, read".to_owned(),
+                };
+                log::info!(
+                    "{} {vendor:04x}:{product:04x} {:?}: {verdict}",
+                    node(&path),
+                    device.name().unwrap_or_default()
+                );
+            }
+            if !pad || skipped.is_some() || !connected.lock().unwrap().insert(path.clone()) {
                 continue;
             }
             let (tx, connected, ctx) = (tx.clone(), connected.clone(), ctx.clone());
@@ -116,11 +132,42 @@ fn scan_loop(tx: &Sender<PadEvent>, ctx: &egui::Context) {
                 .name(format!("gamepad-{}", path.display()))
                 .spawn(move || {
                     read_loop(device, &tx, &ctx);
+                    log::info!("{} stopped sending input", node(&path));
                     connected.lock().unwrap().remove(&path);
                 });
         }
+        for path in unopened(&present) {
+            if known.insert(path.clone()) {
+                let why = File::open(&path).err().map_or_else(
+                    || "it opened only now".to_owned(),
+                    |why| why.kind().to_string(),
+                );
+                log::warn!("{} can't be read: {why}", node(&path));
+            }
+            present.insert(path);
+        }
+        known.retain(|path| present.contains(path));
         thread::sleep(SCAN_INTERVAL);
     }
+}
+
+fn unopened(opened: &HashSet<PathBuf>) -> Vec<PathBuf> {
+    fs::read_dir("/dev/input")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("event"))
+                && !opened.contains(path)
+        })
+        .collect()
+}
+
+fn node(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 fn is_gamepad(device: &Device) -> bool {

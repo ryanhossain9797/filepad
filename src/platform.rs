@@ -32,6 +32,41 @@ pub fn prepare() -> bool {
     false
 }
 
+pub fn log_start(fit_to_output: bool) {
+    let display = if var_os("WAYLAND_DISPLAY").is_some() {
+        "Wayland"
+    } else if var_os("DISPLAY").is_some() {
+        "X11"
+    } else {
+        "none named"
+    };
+    log::info!("display server: {display}; fitting to the monitor: {fit_to_output}");
+    let steam_input = [
+        (
+            "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
+            var("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD"),
+        ),
+        (
+            "SDL_GAMECONTROLLER_IGNORE_DEVICES",
+            var("SDL_GAMECONTROLLER_IGNORE_DEVICES"),
+        ),
+        (
+            "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT",
+            var("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT"),
+        ),
+    ];
+    for (name, value) in steam_input {
+        match value {
+            Some(value) => log::info!("Steam Input: {name}={value}"),
+            None => log::info!("Steam Input: {name} isn't set"),
+        }
+    }
+    log::info!(
+        "Steam overlay preloaded: {}",
+        steam::preload_without_overlay().is_some()
+    );
+}
+
 pub fn child_env() -> &'static [EnvChange] {
     CHILD_ENV.get().map_or(&[], Vec::as_slice)
 }

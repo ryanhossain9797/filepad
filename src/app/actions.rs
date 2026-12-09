@@ -1,10 +1,11 @@
 use egui::Context;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use super::{Filepad, Overlay, View};
+use super::{Filepad, Overlay, Page, View};
 use crate::embedded::{EmbeddedApp, NameApp};
 use crate::files::entries::{Entry, Kind};
+use crate::logfile;
 use crate::ui::popup::{ItemAction, ItemPopup};
 use crate::ui::scale::ZoomAction;
 use crate::ui::widgets::ActionIcon;
@@ -21,6 +22,8 @@ pub(super) enum Action {
     Zoom(ZoomAction),
     Hidden,
     Updates,
+    Diagnostics,
+    Log,
 }
 
 const FOLDER_ACTIONS: [Action; 5] = [
@@ -42,13 +45,16 @@ const DRIVE_ACTIONS: [Action; 6] = [
 
 const TRASH_ACTIONS: [Action; 2] = [Action::EmptyTrash, Action::Select];
 
-const SETTINGS_ACTIONS: [Action; 5] = [
+const SETTINGS_ACTIONS: [Action; 6] = [
     Action::Zoom(ZoomAction::In),
     Action::Zoom(ZoomAction::Out),
     Action::Zoom(ZoomAction::Reset),
     Action::Hidden,
     Action::Updates,
+    Action::Diagnostics,
 ];
+
+const DIAGNOSTICS_ACTIONS: [Action; 1] = [Action::Log];
 
 pub(super) enum Tile<'a> {
     Entry(&'a Entry),
@@ -60,10 +66,11 @@ impl Filepad {
         usize::from(self.entries.first().is_some_and(|e| e.kind == Kind::Parent))
     }
 
-    fn actions(&self) -> &'static [Action] {
+    pub(super) fn actions(&self) -> &'static [Action] {
         match self.view {
             View::Trash(_) => &TRASH_ACTIONS,
-            View::Settings => &SETTINGS_ACTIONS,
+            View::Settings(Page::Main) => &SETTINGS_ACTIONS,
+            View::Settings(Page::Diagnostics) => &DIAGNOSTICS_ACTIONS,
             View::Folder if self.drive_here.is_some() => &DRIVE_ACTIONS,
             View::Folder => &FOLDER_ACTIONS,
         }
@@ -145,6 +152,8 @@ impl Filepad {
                 true,
             ),
             Action::Updates => (ActionIcon::Updates, "Updates".to_owned(), true),
+            Action::Diagnostics => (ActionIcon::Folder, "Diagnostics".to_owned(), true),
+            Action::Log => (ActionIcon::Log, "Log".to_owned(), logfile::path().is_some()),
         }
     }
 
@@ -177,6 +186,22 @@ impl Filepad {
             Action::Updates => {
                 let (title, detail, _) = self.updates_text();
                 return (title, detail);
+            }
+            Action::Diagnostics => "Folder · Filepad's log, for reporting a problem",
+            Action::Log => {
+                return match logfile::path() {
+                    Some(path) => (
+                        logfile::FILE.to_owned(),
+                        format!(
+                            "{} · Attach it to a bug report. A shows it in its folder",
+                            logfile::private(&path.display().to_string())
+                        ),
+                    ),
+                    None => (
+                        "Log".to_owned(),
+                        "Filepad couldn't write its log this time".to_owned(),
+                    ),
+                };
             }
             Action::EmptyTrash if self.entries.is_empty() => "The Trash is empty",
             Action::EmptyTrash => "Delete everything in the Trash forever",
@@ -215,6 +240,14 @@ impl Filepad {
             Action::Zoom(zoom) => self.zoom(zoom),
             Action::Hidden => self.toggle_hidden(),
             Action::Updates => self.open_updates(),
+            Action::Diagnostics => self.open_settings_page(Page::Diagnostics, None),
+            Action::Log => match logfile::path() {
+                Some(path) => {
+                    let folder = path.parent().map(Path::to_owned).unwrap_or_default();
+                    self.open(folder, Some(path));
+                }
+                None => self.show_info("Filepad couldn't write its log this time"),
+            },
             Action::Clipboard if self.staged.is_some() => {
                 self.leave_select_mode();
                 self.open_stage_popup();

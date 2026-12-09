@@ -26,22 +26,25 @@ pub struct Entry {
     pub modified: Option<SystemTime>,
 }
 
+impl Entry {
+    pub fn parent(path: PathBuf) -> Self {
+        Self {
+            path,
+            name: "back ../".to_owned(),
+            hidden: false,
+            kind: Kind::Parent,
+            file_type: FileType::Other,
+            size: 0,
+            runnable: false,
+            modified: None,
+        }
+    }
+}
+
 pub fn load_dir(dir: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = read_entries(dir)?;
-    if dir.parent().is_some() {
-        entries.insert(
-            0,
-            Entry {
-                path: dir.parent().map_or_default(Path::to_owned),
-                name: "back ../".to_owned(),
-                hidden: false,
-                kind: Kind::Parent,
-                file_type: FileType::Other,
-                size: 0,
-                runnable: false,
-                modified: None,
-            },
-        );
+    if let Some(parent) = dir.parent() {
+        entries.insert(0, Entry::parent(parent.to_owned()));
     }
     Ok(entries)
 }
