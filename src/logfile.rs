@@ -83,7 +83,7 @@ pub fn path() -> Option<&'static Path> {
     PATH.get().map(PathBuf::as_path)
 }
 
-pub fn folder() -> Option<PathBuf> {
+fn folder() -> Option<PathBuf> {
     let dirs = ProjectDirs::from("io.github", "ryanhossain9797", "Filepad")?;
     Some(
         dirs.state_dir()

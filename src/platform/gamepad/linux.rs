@@ -104,7 +104,7 @@ pub fn spawn(tx: Sender<PadEvent>, ctx: egui::Context) {
 fn scan_loop(tx: &Sender<PadEvent>, ctx: &egui::Context) {
     let connected: Arc<Mutex<HashSet<PathBuf>>> = Arc::default();
     let filter = PadFilter::from_env();
-    let mut known = HashSet::new();
+    let mut sightings = Sightings::default();
     loop {
         let mut present = HashSet::new();
         for (path, device) in evdev::enumerate() {
@@ -112,7 +112,7 @@ fn scan_loop(tx: &Sender<PadEvent>, ctx: &egui::Context) {
             let (vendor, product) = (device.input_id().vendor(), device.input_id().product());
             let pad = is_gamepad(&device);
             let skipped = filter.skip_reason(vendor, product);
-            if known.insert(path.clone()) {
+            if sightings.readable(&path) {
                 let verdict = match (pad, skipped) {
                     (false, _) => "not a controller".to_owned(),
                     (true, Some(why)) => format!("a controller, skipped: {why}"),
@@ -137,7 +137,7 @@ fn scan_loop(tx: &Sender<PadEvent>, ctx: &egui::Context) {
                 });
         }
         for path in unopened(&present) {
-            if known.insert(path.clone()) {
+            if sightings.unreadable(&path) {
                 let why = File::open(&path).err().map_or_else(
                     || "it opened only now".to_owned(),
                     |why| why.kind().to_string(),
@@ -146,8 +146,31 @@ fn scan_loop(tx: &Sender<PadEvent>, ctx: &egui::Context) {
             }
             present.insert(path);
         }
-        known.retain(|path| present.contains(path));
+        sightings.forget_missing(&present);
         thread::sleep(SCAN_INTERVAL);
+    }
+}
+
+#[derive(Default)]
+struct Sightings {
+    readable: HashSet<PathBuf>,
+    unreadable: HashSet<PathBuf>,
+}
+
+impl Sightings {
+    fn readable(&mut self, path: &Path) -> bool {
+        self.unreadable.remove(path);
+        self.readable.insert(path.to_owned())
+    }
+
+    fn unreadable(&mut self, path: &Path) -> bool {
+        self.readable.remove(path);
+        self.unreadable.insert(path.to_owned())
+    }
+
+    fn forget_missing(&mut self, present: &HashSet<PathBuf>) {
+        self.readable.retain(|path| present.contains(path));
+        self.unreadable.retain(|path| present.contains(path));
     }
 }
 

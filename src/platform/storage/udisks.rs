@@ -108,7 +108,7 @@ impl super::Client for Client {
             .spawn(move || {
                 let result = zbus::block_on(mount(&connection, &path)).map_err(|why| explain(&why));
                 match &result {
-                    Ok(at) => log::info!("{} mounted at {}", device(&path), at.display()),
+                    Ok(_) => log::info!("{} mounted", device(&path)),
                     Err(why) => log::warn!("{} didn't mount: {why}", device(&path)),
                 }
                 wake.send(Event::Mounted(request, result));

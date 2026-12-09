@@ -40,7 +40,8 @@ impl Task {
             .name("file-operation".into())
             .spawn(move || {
                 let (verb, count) = (operation.verb(), operation.items().len());
-                log::info!("{verb} {count} items");
+                let items = if count == 1 { "item" } else { "items" };
+                log::info!("{verb} {count} {items}");
                 let result = guarded(&operation.subject(), || operation.run(&mut worker));
                 let result = match result {
                     Err(_) if worker.cancelled() => Err(operation.cancelled()),
