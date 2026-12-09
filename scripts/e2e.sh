@@ -36,11 +36,11 @@ internet_sockets() {
 scenario() {
     local name=$1 script=$2 check=$3 setup=${4:-}
     local home=$work/$name shot=$work/$1.ppm trace=$work/$1.strace
-    local applog=$home/.local/state/filepad/filepad.log
+    local state=$work/state/$name applog=$work/state/$name/filepad/filepad.log
     mkdir -p "$home/a" "$home/b"
     printf 'hello\n' >"$home/a/note.txt"
     (cd "$home" && eval "$setup")
-    if ! HOME=$home XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$home/.config XDG_STATE_HOME=$home/.local/state \
+    if ! HOME=$home XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$home/.config XDG_STATE_HOME=$state \
         BIN=$traced FILEPAD_TRACED=$bin FILEPAD_TRACE=$trace \
         timeout --kill-after=10 120 "$root/scripts/headless-shot.sh" "$work/$name.ppm" \
         -- --screenshot-delay "${DELAY_MS:-1000}" --script "$script" \
