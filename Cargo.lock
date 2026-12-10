@@ -1440,7 +1440,7 @@ checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
 
 [[package]]
 name = "filepad"
-version = "0.1.57"
+version = "0.1.58"
 dependencies = [
  "async-io",
  "bzip2",
