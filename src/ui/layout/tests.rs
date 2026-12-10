@@ -1,4 +1,4 @@
-use super::Layout;
+use super::{Layout, columns};
 
 #[test]
 fn actions_and_contents_never_share_a_row() {
@@ -38,4 +38,20 @@ fn vertical_navigation_crosses_sections_and_clamps_short_rows() {
     assert_eq!(narrow.vertical(2, true), 4);
     assert_eq!(narrow.vertical(4, true), 6);
     assert_eq!(narrow.vertical(5, false), 3);
+}
+
+#[test]
+fn tiles_stretch_to_fill_the_row_exactly() {
+    for width in [300.0, 640.0, 996.0, 1234.5, 1636.0] {
+        let (cols, tile) = columns(width, 128.0, 12.0);
+        assert!(tile >= 128.0, "{width}");
+        assert!(tile < 128.0 + 140.0 / cols as f32 + 0.01, "{width}");
+        let used = tile * cols as f32 + 12.0 * (cols - 1) as f32;
+        assert!((used - width).abs() < 0.01, "{width}: {used}");
+    }
+}
+
+#[test]
+fn a_space_narrower_than_one_tile_still_shows_one() {
+    assert_eq!(columns(90.0, 128.0, 12.0), (1, 128.0));
 }
