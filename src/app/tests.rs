@@ -1424,15 +1424,15 @@ fn the_decks_screen_fits_seven_tiles_a_row_with_nothing_left_over() {
         }
     });
     assert_eq!(pad.app().cols, 7);
-    let tile = pad.app().tile_width;
-    assert!(tile >= widgets::TILE_MIN_WIDTH);
     let mut rows: Vec<egui::Rect> = Vec::new();
+    let mut tile = 0.0;
     for rect in pad
         .harness
         .query_all_by_role(egui::accesskit::Role::Button)
         .map(|node| node.rect())
         .filter(|rect| (rect.height() - widgets::TILE.y).abs() < 0.5)
     {
+        tile = rect.width();
         match rows
             .iter_mut()
             .find(|row| (row.top() - rect.top()).abs() < 0.5)
@@ -1441,6 +1441,7 @@ fn the_decks_screen_fits_seven_tiles_a_row_with_nothing_left_over() {
             None => rows.push(rect),
         }
     }
+    assert!(tile >= widgets::TILE_MIN_WIDTH);
     let widest = rows.iter().map(egui::Rect::width).fold(0.0, f32::max);
     assert!(
         (widest - (tile * 7.0 + 12.0 * 6.0)).abs() < 0.5,

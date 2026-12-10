@@ -117,7 +117,6 @@ impl Filepad {
                 ui.spacing_mut().item_spacing = vec2(GAP, GAP);
                 let width = ui.available_width() - ui.spacing().scroll.bar_width;
                 let (cols, tile_width) = layout::columns(width, widgets::TILE_MIN_WIDTH, GAP);
-                self.tile_width = tile_width;
                 if cols != self.cols {
                     self.cols = cols;
                     self.scroll_to_sel = true;
@@ -151,7 +150,7 @@ impl Filepad {
                                 * (TILE.y + GAP);
                         let rect = egui::Rect::from_min_size(
                             egui::pos2(ui.max_rect().left(), top),
-                            vec2(self.tile_width, TILE.y),
+                            vec2(tile_width, TILE.y),
                         );
                         ui.scroll_to_rect_animation(
                             rect,
@@ -162,7 +161,7 @@ impl Filepad {
                     for row in row_range {
                         ui.horizontal(|ui| {
                             for i in layout.items(row) {
-                                let Some(response) = self.grid_tile(ui, i) else {
+                                let Some(response) = self.grid_tile(ui, i, tile_width) else {
                                     continue;
                                 };
                                 if response.double_clicked() {
@@ -189,7 +188,7 @@ impl Filepad {
 }
 
 impl Filepad {
-    fn grid_tile(&self, ui: &mut Ui, i: usize) -> Option<egui::Response> {
+    fn grid_tile(&self, ui: &mut Ui, i: usize, width: f32) -> Option<egui::Response> {
         let highlight = match (i == self.grid_sel, self.focus) {
             (true, Focus::Grid) => Highlight::Focused,
             (true, _) => Highlight::Remembered,
@@ -204,7 +203,7 @@ impl Filepad {
                     .flatten();
                 widgets::tile(
                     ui,
-                    self.tile_width,
+                    width,
                     entry,
                     highlight,
                     check,
@@ -215,7 +214,7 @@ impl Filepad {
             Tile::Action(action) => {
                 let (icon, label, enabled) = self.action_option(action);
                 let dot = self.action_dot(action);
-                widgets::action_tile(ui, self.tile_width, (icon, &label), highlight, enabled, dot)
+                widgets::action_tile(ui, width, (icon, &label), highlight, enabled, dot)
             }
         })
     }
