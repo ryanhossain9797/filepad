@@ -1,8 +1,9 @@
 use x11rb::protocol::xproto::ConnectionExt;
 
 pub fn without_dpi() -> bool {
-    let set = |value: Option<std::ffi::OsString>| value.is_some_and(|value| !value.is_empty());
-    if set(super::var_os("WAYLAND_DISPLAY")) || !set(super::var_os("DISPLAY")) {
+    if super::is_set(super::var_os("WAYLAND_DISPLAY").as_ref())
+        || !super::is_set(super::var_os("DISPLAY").as_ref())
+    {
         return false;
     }
     dpi_published() == Some(false)
