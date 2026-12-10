@@ -1,12 +1,14 @@
+use winit::platform::x11::EventLoopBuilderExtX11;
 use x11rb::protocol::xproto::ConnectionExt;
 
 pub fn without_dpi() -> bool {
-    if super::is_set(super::var_os("WAYLAND_DISPLAY").as_ref())
-        || !super::is_set(super::var_os("DISPLAY").as_ref())
-    {
-        return false;
-    }
     dpi_published() == Some(false)
+}
+
+pub fn event_loop() -> eframe::EventLoopBuilderHook {
+    Box::new(|builder| {
+        builder.with_x11();
+    })
 }
 
 fn dpi_published() -> Option<bool> {

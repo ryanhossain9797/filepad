@@ -31,8 +31,9 @@ fn main() -> eframe::Result {
         Some(path) => log::info!("running {}", path.display()),
         None => log::info!("not running from an AppImage"),
     }
-    let fit_to_output = platform::prepare();
-    platform::log_start(fit_to_output);
+    let startup = platform::prepare();
+    platform::log_start(&startup);
+    let fit_to_output = startup.fit_to_output;
 
     let viewport = egui::ViewportBuilder::default()
         .with_title(app::VERSION)
@@ -45,6 +46,7 @@ fn main() -> eframe::Result {
         "Filepad",
         eframe::NativeOptions {
             viewport,
+            event_loop_builder: platform::event_loop(startup.display),
             ..Default::default()
         },
         Box::new(move |cc| Ok(Box::new(app::Filepad::new(cc, fit_to_output)))),

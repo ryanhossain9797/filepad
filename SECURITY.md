@@ -35,7 +35,7 @@ Only the latest release gets fixes. A fix ships within a week, and a critical on
 - `steam`, or `flatpak run com.valvesoftware.Steam`, only when you choose Add to Steam.
 - A downloaded Filepad update, only when you choose Update: once with `--self-check` to make sure it starts, and again when you choose Restart.
 
-**Environment variables it reads:** none that configure Filepad; its settings are all in Settings. It only reads what the system or Steam uses to tell it something: `LD_PRELOAD` (to keep Steam's overlay out of the shell), Steam's `SDL_GAMECONTROLLER_*` controller lists, `APPIMAGE` (the file to replace when updating), and `WAYLAND_DISPLAY` and `DISPLAY` (whether the X11 scale check applies).
+**Environment variables it reads:** none that configure Filepad; its settings are all in Settings. It only reads what the system or Steam uses to tell it something: `LD_PRELOAD` (to keep Steam's overlay out of the shell), Steam's `SDL_GAMECONTROLLER_*` controller lists, `APPIMAGE` (the file to replace when updating), and `WAYLAND_DISPLAY`, `DISPLAY` and `GAMESCOPE_WAYLAND_DISPLAY` (which display server to use, and whether the X11 scale check applies: launched by Steam with Steam Input on a desktop, it uses X11, since Steam can't see a Wayland window's focus there).
 
 **Clipboard:** only when you press Copy, Cut or Paste on the on-screen keyboard, or use the keyboard shortcuts in a text field.
 

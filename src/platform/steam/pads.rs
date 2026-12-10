@@ -11,10 +11,7 @@ pub struct PadFilter {
 impl PadFilter {
     pub fn from_env() -> Self {
         Self {
-            allow_steam_virtual: enabled(
-                &crate::platform::var("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD")
-                    .unwrap_or_default(),
-            ),
+            allow_steam_virtual: super::input_on(),
             allowed: vid_pid_list(
                 &crate::platform::var("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT")
                     .unwrap_or_default(),
@@ -40,10 +37,6 @@ impl PadFilter {
             .contains(&pad)
             .then_some("in SDL_GAMECONTROLLER_IGNORE_DEVICES")
     }
-}
-
-fn enabled(value: &str) -> bool {
-    !(value.is_empty() || value.starts_with('0') || value.eq_ignore_ascii_case("false"))
 }
 
 fn vid_pid_list(value: &str) -> Vec<(u16, u16)> {

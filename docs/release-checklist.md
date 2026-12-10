@@ -105,6 +105,7 @@ Use the release AppImage without installing mpv. After playing each file, read `
 ## Desktop Mode
 
 - [ ] Filepad opens as a normal window with KDE's title bar; maximizing the explorer keeps the desktop decorations.
+- [ ] Started from Steam: the Deck's controls and an external pad both work, and the log reads `display server: X11, because Steam Input …`. Started from the application menu: the log reads `display server: Wayland`.
 - [ ] Choose Fullscreen in the player controls, then Leave fullscreen; the player switches between true fullscreen and its previous window state.
 - [ ] Close a fullscreen video with B, and repeat with a playback error: the explorer returns without true fullscreen and the window manager restores its previous windowed or maximized state.
 - [ ] A single click opens a folder; right-click opens the item popup.

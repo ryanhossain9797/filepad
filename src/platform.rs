@@ -27,21 +27,68 @@ pub type EnvChange = (&'static str, String);
 
 static CHILD_ENV: OnceLock<Vec<EnvChange>> = OnceLock::new();
 
-pub fn prepare() -> bool {
-    let child: Vec<EnvChange> = steam::preload_without_overlay().into_iter().collect();
-    let _ = CHILD_ENV.set(child);
-    #[cfg(target_os = "linux")]
-    return x11::without_dpi();
-    #[cfg(not(target_os = "linux"))]
-    false
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Display {
+    Wayland,
+    X11,
+    X11ForSteamInput,
+    Unnamed,
 }
 
-pub fn log_start(fit_to_output: bool) {
+impl Display {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Wayland => "Wayland",
+            Self::X11 => "X11",
+            Self::X11ForSteamInput => {
+                "X11, because Steam Input can't see a Wayland window's focus on a desktop"
+            }
+            Self::Unnamed => "none named",
+        }
+    }
+}
+
+pub struct Startup {
+    pub display: Display,
+    pub fit_to_output: bool,
+}
+
+pub fn prepare() -> Startup {
+    let child: Vec<EnvChange> = steam::preload_without_overlay().into_iter().collect();
+    let _ = CHILD_ENV.set(child);
     let display = display_server(
         var_os("WAYLAND_DISPLAY").as_ref(),
         var_os("DISPLAY").as_ref(),
+        steam::input_on(),
+        var_os("GAMESCOPE_WAYLAND_DISPLAY").as_ref(),
     );
-    log::info!("display server: {display}; fitting to the monitor: {fit_to_output}");
+    #[cfg(target_os = "linux")]
+    let fit_to_output =
+        matches!(display, Display::X11 | Display::X11ForSteamInput) && x11::without_dpi();
+    #[cfg(not(target_os = "linux"))]
+    let fit_to_output = false;
+    Startup {
+        display,
+        fit_to_output,
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn event_loop(display: Display) -> Option<eframe::EventLoopBuilderHook> {
+    (display == Display::X11ForSteamInput).then(x11::event_loop)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn event_loop(_display: Display) -> Option<eframe::EventLoopBuilderHook> {
+    None
+}
+
+pub fn log_start(startup: &Startup) {
+    log::info!(
+        "display server: {}; fitting to the monitor: {}",
+        startup.display.label(),
+        startup.fit_to_output
+    );
     let steam_input = [
         (
             "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
@@ -68,13 +115,17 @@ pub fn log_start(fit_to_output: bool) {
     );
 }
 
-fn display_server(wayland: Option<&OsString>, x11: Option<&OsString>) -> &'static str {
-    if is_set(wayland) {
-        "Wayland"
-    } else if is_set(x11) {
-        "X11"
-    } else {
-        "none named"
+fn display_server(
+    wayland: Option<&OsString>,
+    x11: Option<&OsString>,
+    steam_input: bool,
+    gamescope: Option<&OsString>,
+) -> Display {
+    match (is_set(wayland), is_set(x11)) {
+        (true, true) if steam_input && !is_set(gamescope) => Display::X11ForSteamInput,
+        (true, _) => Display::Wayland,
+        (false, true) => Display::X11,
+        (false, false) => Display::Unnamed,
     }
 }
 
