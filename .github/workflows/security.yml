@@ -19,3 +19,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SECURITY_ISSUES: "1"
+          SECURITY_ASSIGNEE: ${{ github.repository_owner }}
