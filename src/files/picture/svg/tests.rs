@@ -83,7 +83,8 @@ fn the_first_installed_family_wanted_is_used_or_else_any_installed_one(
 fn the_png_icon_is_the_svg_icon_drawn_at_256_pixels() {
     let packaging = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging");
     let svg = std::fs::read(packaging.join("filepad.svg")).unwrap();
-    let tree = usvg::Tree::from_data(&svg, &usvg::Options::default()).unwrap();
+    let tree = usvg::Tree::from_data(&svg, &usvg::Options::default(), &usvg::Resolvers::default())
+        .unwrap();
     let mut pixmap = resvg::tiny_skia::Pixmap::new(256, 256).unwrap();
     let scale = 256.0 / tree.size().width();
     resvg::render(
