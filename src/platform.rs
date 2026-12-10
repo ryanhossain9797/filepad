@@ -17,6 +17,9 @@ mod x11;
 use std::ffi::OsString;
 use std::sync::OnceLock;
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(target_os = "linux")]
 pub use steam::PadFilter;
 
@@ -34,13 +37,10 @@ pub fn prepare() -> bool {
 }
 
 pub fn log_start(fit_to_output: bool) {
-    let display = if var_os("WAYLAND_DISPLAY").is_some() {
-        "Wayland"
-    } else if var_os("DISPLAY").is_some() {
-        "X11"
-    } else {
-        "none named"
-    };
+    let display = display_server(
+        var_os("WAYLAND_DISPLAY").as_ref(),
+        var_os("DISPLAY").as_ref(),
+    );
     log::info!("display server: {display}; fitting to the monitor: {fit_to_output}");
     let steam_input = [
         (
@@ -66,6 +66,20 @@ pub fn log_start(fit_to_output: bool) {
         "Steam overlay preloaded: {}",
         steam::preload_without_overlay().is_some()
     );
+}
+
+fn display_server(wayland: Option<&OsString>, x11: Option<&OsString>) -> &'static str {
+    if is_set(wayland) {
+        "Wayland"
+    } else if is_set(x11) {
+        "X11"
+    } else {
+        "none named"
+    }
+}
+
+fn is_set(value: Option<&OsString>) -> bool {
+    value.is_some_and(|value| !value.is_empty())
 }
 
 pub fn child_env() -> &'static [EnvChange] {
