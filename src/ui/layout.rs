@@ -58,5 +58,11 @@ impl Layout {
     }
 }
 
+pub(crate) fn columns(width: f32, min_tile: f32, gap: f32) -> (usize, f32) {
+    let cols = (((width + gap) / (min_tile + gap)).floor() as usize).max(1);
+    let tile = ((width - gap * (cols - 1) as f32) / cols as f32).max(min_tile);
+    (cols, tile)
+}
+
 #[cfg(test)]
 mod tests;

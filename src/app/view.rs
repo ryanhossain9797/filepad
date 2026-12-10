@@ -4,6 +4,7 @@ use super::actions::Tile;
 use super::{Filepad, Focus, GAP, Page, Screen, View};
 use crate::files::entries::{self, Entry, Kind};
 use crate::files::trash;
+use crate::ui::layout;
 use crate::ui::widgets::{self, Highlight, Marquee, TILE};
 
 impl Filepad {
@@ -115,7 +116,8 @@ impl Filepad {
                 self.thumbnails.begin(&self.cwd);
                 ui.spacing_mut().item_spacing = vec2(GAP, GAP);
                 let width = ui.available_width() - ui.spacing().scroll.bar_width;
-                let cols = (((width + GAP) / (TILE.x + GAP)).floor() as usize).max(1);
+                let (cols, tile_width) = layout::columns(width, widgets::TILE_MIN_WIDTH, GAP);
+                self.tile_width = tile_width;
                 if cols != self.cols {
                     self.cols = cols;
                     self.scroll_to_sel = true;
@@ -147,8 +149,10 @@ impl Filepad {
                         let top = ui.max_rect().top()
                             + (layout.row(self.grid_sel) as f32 - row_range.start as f32)
                                 * (TILE.y + GAP);
-                        let rect =
-                            egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), top), TILE);
+                        let rect = egui::Rect::from_min_size(
+                            egui::pos2(ui.max_rect().left(), top),
+                            vec2(self.tile_width, TILE.y),
+                        );
                         ui.scroll_to_rect_animation(
                             rect,
                             None,
@@ -198,12 +202,20 @@ impl Filepad {
                 let thumbnail = (!self.in_trash())
                     .then(|| self.thumbnails.get(entry))
                     .flatten();
-                widgets::tile(ui, entry, highlight, check, thumbnail.as_ref(), false)
+                widgets::tile(
+                    ui,
+                    self.tile_width,
+                    entry,
+                    highlight,
+                    check,
+                    thumbnail.as_ref(),
+                    false,
+                )
             }
             Tile::Action(action) => {
                 let (icon, label, enabled) = self.action_option(action);
                 let dot = self.action_dot(action);
-                widgets::action_tile(ui, (icon, &label), highlight, enabled, dot)
+                widgets::action_tile(ui, self.tile_width, (icon, &label), highlight, enabled, dot)
             }
         })
     }

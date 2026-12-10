@@ -22,6 +22,7 @@ use crate::files::operation::{Operation, Task};
 use crate::input::gamepad::{Gamepads, PadButton, PadEvent};
 use crate::settings::Settings;
 use crate::ui::popup::ItemPopup;
+use crate::ui::widgets;
 
 struct Pad {
     harness: Harness<'static, Filepad>,
@@ -1413,4 +1414,36 @@ fn diagnostics_is_a_folder_in_settings_with_the_log_and_back() {
     assert!(matches!(pad.app().view, View::Settings(Page::Main)));
     pad.press(B);
     assert!(matches!(pad.app().view, View::Settings(Page::Main)));
+}
+
+#[test]
+fn the_decks_screen_fits_seven_tiles_a_row_with_nothing_left_over() {
+    let pad = Pad::new(|home| {
+        for i in 0..9 {
+            fs::create_dir(home.join(format!("folder {i}"))).unwrap();
+        }
+    });
+    assert_eq!(pad.app().cols, 7);
+    let tile = pad.app().tile_width;
+    assert!(tile >= widgets::TILE_MIN_WIDTH);
+    let mut rows: Vec<egui::Rect> = Vec::new();
+    for rect in pad
+        .harness
+        .query_all_by_role(egui::accesskit::Role::Button)
+        .map(|node| node.rect())
+        .filter(|rect| (rect.height() - widgets::TILE.y).abs() < 0.5)
+    {
+        match rows
+            .iter_mut()
+            .find(|row| (row.top() - rect.top()).abs() < 0.5)
+        {
+            Some(row) => *row = row.union(rect),
+            None => rows.push(rect),
+        }
+    }
+    let widest = rows.iter().map(egui::Rect::width).fold(0.0, f32::max);
+    assert!(
+        (widest - (tile * 7.0 + 12.0 * 6.0)).abs() < 0.5,
+        "rows: {rows:?}"
+    );
 }

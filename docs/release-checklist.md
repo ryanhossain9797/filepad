@@ -5,6 +5,7 @@ Run on a Steam Deck with the AppImage from the release build, before tagging. Au
 ## Gaming Mode, undocked
 
 - [ ] Filepad fills the screen at the right size: no huge UI, nothing cut off.
+- [ ] At 100% zoom the grid shows 7 tiles a row, and full rows end flush with the scrollbar.
 - [ ] The built-in controls work, and each press acts once.
 - [ ] An external pad (e.g. the 8BitDo) also acts once per press, not twice.
 - [ ] A Joy-Con pair also acts once per press (Steam merges it; the physical halves must be ignored).

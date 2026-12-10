@@ -9,7 +9,7 @@ use crate::embedded::{EmbeddedApp, NameApp};
 use crate::input::Input;
 use crate::settings::SidebarFolder;
 use crate::ui::popup::{FolderAction, FolderPopup, Outcome};
-use crate::ui::widgets::{self, Mark, TILE};
+use crate::ui::widgets::{self, Mark};
 
 const SEPARATOR: f32 = 6.0;
 
@@ -440,7 +440,10 @@ impl Filepad {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         let mut clicks = Clicks::default();
         egui::Panel::left("sidebar")
-            .exact_size(SIDEBAR_WIDTH.min((ui.available_width() - TILE.x - GAP * 3.0).max(96.0)))
+            .exact_size(
+                SIDEBAR_WIDTH
+                    .min((ui.available_width() - widgets::TILE_MIN_WIDTH - GAP * 3.0).max(96.0)),
+            )
             .resizable(false)
             .frame(widgets::card(ui))
             .show_separator_line(false)

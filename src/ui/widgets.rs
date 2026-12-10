@@ -20,6 +20,7 @@ pub use self::marquee::{Marquee, body, measure};
 pub use self::ring::{progress_ring, ring_accent};
 
 pub const TILE: Vec2 = vec2(150.0, 170.0);
+pub const TILE_MIN_WIDTH: f32 = 128.0;
 pub const OPTION_TILE: Vec2 = vec2(104.0, 92.0);
 
 const OPTION_ICON: f32 = 34.0;
@@ -49,13 +50,14 @@ pub fn audio_art(ui: &Ui, rect: Rect) {
 
 pub fn tile(
     ui: &mut Ui,
+    width: f32,
     entry: &Entry,
     highlight: Highlight,
     check: Option<bool>,
     thumbnail: Option<&egui::TextureHandle>,
     dot: bool,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(TILE, Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, TILE.y), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &entry.name)
     });
@@ -78,7 +80,7 @@ pub fn tile(
         (Kind::File, Some(texture)) => {
             let bounds = Rect::from_center_size(
                 pos2(rect.center().x, rect.top() + 8.0 + ICON_HEIGHT / 2.0),
-                THUMBNAIL,
+                vec2(THUMBNAIL.x.min(rect.width() - 16.0), THUMBNAIL.y),
             );
             let size = texture.size_vec2();
             let scale = (bounds.width() / size.x).min(bounds.height() / size.y);
@@ -226,12 +228,13 @@ pub fn picker_tile(
 
 pub fn action_tile(
     ui: &mut Ui,
+    width: f32,
     (icon, label): (ActionIcon, &str),
     highlight: Highlight,
     enabled: bool,
     dot: bool,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(TILE, Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, TILE.y), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     paint_highlight(ui, rect, highlight);
     let visuals = ui.visuals();
@@ -310,7 +313,7 @@ fn paint_tile_label(ui: &Ui, rect: Rect, label: &str, color: Color32) {
         label.to_owned(),
         FontId::proportional(15.0),
         color,
-        TILE.x - 12.0,
+        rect.width() - 12.0,
     );
     job.wrap.max_rows = 2;
     job.wrap.break_anywhere = true;
