@@ -91,7 +91,18 @@ fi
     fi
 } >>"$summary"
 
-[[ -n ${SECURITY_ISSUES:-} ]] || exit 0
+report() {
+    if ((count > 0)); then
+        echo "::error::The security check found $count problem(s); see the security-check issues"
+        exit 1
+    fi
+}
+
+[[ -n ${SECURITY_ISSUES:-} ]] || {
+    report
+    exit 0
+}
+: "${SECURITY_ASSIGNEE:?SECURITY_ISSUES needs SECURITY_ASSIGNEE, the account to assign the issues to}"
 gh label create security-check --color B60205 --description "Opened by the weekly security check" --force >/dev/null
 open=$(gh issue list --label security-check --state open --limit 200 --json number,title --jq '.[] | "\(.number)\t\(.title)"')
 reported=()
@@ -101,9 +112,9 @@ for file in "$findings"/*; do
     reported+=("$title")
     number=$(awk -F'\t' -v title="$title" '$2 == title { print $1 }' <<<"$open")
     if [[ -n $number ]]; then
-        gh issue edit "$number" --body-file <(tail -n +2 "$file") >/dev/null
+        gh issue edit "$number" --add-assignee "$SECURITY_ASSIGNEE" --body-file <(tail -n +2 "$file") >/dev/null
     else
-        gh issue create --title "$title" --label security-check --body-file <(tail -n +2 "$file")
+        gh issue create --title "$title" --label security-check --assignee "$SECURITY_ASSIGNEE" --body-file <(tail -n +2 "$file")
     fi
 done
 while IFS=$'\t' read -r number title; do
@@ -112,3 +123,4 @@ while IFS=$'\t' read -r number title; do
         gh issue close "$number" --comment "The weekly security check no longer reports this: it was fixed, or a newer finding replaced it."
     fi
 done <<<"$open"
+report

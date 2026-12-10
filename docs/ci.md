@@ -104,11 +104,12 @@ ranges are mostly noise (about 200 for a current 7.1 point release):
   today's advisory database? PRs run it too, but advisories also appear
   between PRs.
 
-Each finding opens a `security-check` issue, updated while it's still reported
-and closed once a run no longer reports it, so the repository owner is notified.
-The run's summary also lists the newest release of FFmpeg, mpv, libplacebo and
-libdisplay-info beside the shipped versions, for review. A run fails only when
-a check itself can't run.
+Each finding opens a `security-check` issue assigned to the repository owner,
+updated while it's still reported and closed once a run no longer reports it.
+A run with any finding fails after updating the issues, so GitHub also emails
+about the failed run (a run that can't check fails too). The run's summary
+also lists the newest release of FFmpeg, mpv, libplacebo and libdisplay-info
+beside the shipped versions, for review.
 
 When an issue opens, the fix is released within a week: for Debian, move
 `DEBIAN_SNAPSHOT` and update the lock file; for FFmpeg, update its version in
