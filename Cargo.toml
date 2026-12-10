@@ -31,7 +31,6 @@ jiff = { version = "1.0.3", default-features = false, features = ["std"] }
 lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "xz", "lzip"] }
 log = "0.4.34"
 md-5 = "0.11.0"
-notify = { version = "9.0", default-features = false }
 png = "0.18.1"
 raw-window-handle = "0.6.2"
 rars = { version = "0.13.1", default-features = false, features = ["encryption"] }
@@ -56,7 +55,7 @@ sha2 = "0.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13.2"
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1", features = ["event", "fs"] }
 x11rb = { version = "0.14.0", default-features = false, features = ["resource_manager"] }
 
 [target.'cfg(windows)'.dependencies]

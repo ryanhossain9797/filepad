@@ -48,3 +48,16 @@ fn only_the_followed_folder_is_watched() {
     fs::write(new.join("b.txt"), "x").unwrap();
     assert!(changed_within(&watch, Duration::from_secs(5)));
 }
+
+#[test]
+fn a_dropped_watch_lets_go_of_its_inotify_instance() {
+    let tmp = tempfile::tempdir().unwrap();
+    for _ in 0..300 {
+        let mut watch = Watch::new(egui::Context::default());
+        watch.follow(tmp.path());
+    }
+    let mut watch = Watch::new(egui::Context::default());
+    watch.follow(tmp.path());
+    fs::write(tmp.path().join("a.txt"), "x").unwrap();
+    assert!(changed_within(&watch, Duration::from_secs(5)));
+}

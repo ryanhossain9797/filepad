@@ -5,13 +5,12 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use notify::event::{EventKind, MetadataKind, ModifyKind};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use crate::platform::watch::Watcher;
 
 const SETTLE: Duration = Duration::from_millis(250);
 
 pub struct Watch {
-    watcher: Option<RecommendedWatcher>,
+    watcher: Option<Watcher>,
     folder: Option<PathBuf>,
     changed: Arc<AtomicBool>,
 }
@@ -19,12 +18,9 @@ pub struct Watch {
 impl Watch {
     pub fn new(ctx: egui::Context) -> Self {
         let (tx, rx) = mpsc::channel();
-        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            if event.is_ok_and(|event| counts(event.kind)) {
-                let _ = tx.send(());
-            }
-        })
-        .ok();
+        let watcher = Watcher::new(move || {
+            let _ = tx.send(());
+        });
         let changed = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&changed);
         thread::Builder::new()
@@ -49,28 +45,16 @@ impl Watch {
         if self.folder.as_deref() == Some(folder) {
             return;
         }
-        let Some(watcher) = &mut self.watcher else {
+        let Some(watcher) = &self.watcher else {
             return;
         };
-        if let Some(old) = self.folder.take() {
-            let _ = watcher.unwatch(&old);
-        }
-        if watcher.watch(folder, RecursiveMode::NonRecursive).is_ok() {
-            self.folder = Some(folder.to_path_buf());
-        }
+        self.folder = watcher.watch(folder).is_ok().then(|| folder.to_path_buf());
         self.changed.store(false, Ordering::Relaxed);
     }
 
     pub fn take_changed(&self) -> bool {
         self.changed.swap(false, Ordering::Relaxed)
     }
-}
-
-fn counts(kind: EventKind) -> bool {
-    !matches!(
-        kind,
-        EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime))
-    )
 }
 
 #[cfg(test)]
