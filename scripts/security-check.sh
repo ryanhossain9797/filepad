@@ -98,7 +98,11 @@ report() {
     fi
 }
 
-[[ -n ${SECURITY_ISSUES:-} ]] || report
+[[ -n ${SECURITY_ISSUES:-} ]] || {
+    report
+    exit 0
+}
+: "${SECURITY_ASSIGNEE:?SECURITY_ISSUES needs SECURITY_ASSIGNEE, the account to assign the issues to}"
 gh label create security-check --color B60205 --description "Opened by the weekly security check" --force >/dev/null
 open=$(gh issue list --label security-check --state open --limit 200 --json number,title --jq '.[] | "\(.number)\t\(.title)"')
 reported=()
