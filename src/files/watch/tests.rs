@@ -48,3 +48,26 @@ fn only_the_followed_folder_is_watched() {
     fs::write(new.join("b.txt"), "x").unwrap();
     assert!(changed_within(&watch, Duration::from_secs(5)));
 }
+
+fn inotify_instances() -> usize {
+    fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
+        .filter(|target| target.as_os_str() == "anon_inode:inotify")
+        .count()
+}
+
+#[test]
+fn a_dropped_watch_lets_go_of_its_inotify_instance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let before = inotify_instances();
+    for _ in 0..300 {
+        let mut watch = Watch::new(egui::Context::default());
+        watch.follow(tmp.path());
+    }
+    assert!(inotify_instances() < before + 100);
+    let mut watch = Watch::new(egui::Context::default());
+    watch.follow(tmp.path());
+    fs::write(tmp.path().join("a.txt"), "x").unwrap();
+    assert!(changed_within(&watch, Duration::from_secs(5)));
+}

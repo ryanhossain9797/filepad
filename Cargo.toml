@@ -1,6 +1,6 @@
 [package]
 name = "filepad"
-version = "0.1.57"
+version = "0.1.58"
 edition = "2024"
 rust-version = "1.98"
 license = "GPL-3.0-or-later"
@@ -28,10 +28,9 @@ futures-lite = "2.6"
 glow = "0.17.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
 jiff = { version = "1.0.3", default-features = false, features = ["std"] }
-lzma-rust2 = { version = "0.23.0", default-features = false, features = ["std", "xz", "lzip"] }
+lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "xz", "lzip"] }
 log = "0.4.34"
 md-5 = "0.11.0"
-notify = { version = "8.2", default-features = false }
 png = "0.18.1"
 raw-window-handle = "0.6.2"
 rars = { version = "0.13.1", default-features = false, features = ["encryption"] }
@@ -40,7 +39,7 @@ rustls = { version = "0.23.48", default-features = false, features = ["ring", "s
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 rstest = { version = "0.29", default-features = false }
 serde_json = "1.0.157"
-sevenz-rust2 = { version = "0.24.2", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd"] }
+sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd"] }
 tar = { version = "0.4.46", default-features = false }
 thiserror = "2.0.21"
 toml = "1.1.8"
@@ -49,18 +48,18 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-pro
 winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
 zbus = { version = "6.0.0", default-features = false, features = ["comms", "default-rt"] }
 zip = { version = "9.1.0", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "ppmd"] }
-resvg = { version = "0.50.0", default-features = false, features = ["svgz", "text", "system-fonts", "raster-images"] }
+resvg = { version = "0.51.0", default-features = false, features = ["svgz", "text", "system-fonts", "raster-images"] }
 jxl-oxide = { version = "0.12.6", default-features = false, features = ["image", "rayon"] }
 minisign-verify = "0.3"
 sha2 = "0.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13.2"
-rustix = { version = "1.1", features = ["fs"] }
-x11rb = { version = "0.13.2", default-features = false, features = ["resource_manager"] }
+rustix = { version = "1.1", features = ["event", "fs"] }
+x11rb = { version = "0.14.0", default-features = false, features = ["resource_manager"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -82,8 +81,8 @@ strip = true
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["eframe"] }
-lzma-rust2 = { version = "0.23.0", default-features = false, features = ["std", "xz", "encoder"] }
-sevenz-rust2 = { version = "0.24.2", default-features = false, features = ["aes256", "compress"] }
+lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "xz", "encoder"] }
+sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "compress"] }
 serde = { version = "1.0.229", features = ["derive"] }
 tempfile = "3.27.0"
 zbus = { version = "6.0.0", default-features = false, features = ["service"] }

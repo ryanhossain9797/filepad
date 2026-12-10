@@ -53,24 +53,26 @@ fn installed(fonts: &fontdb::Database, wanted: &[&str]) -> Option<String> {
         })
 }
 
-fn fonts() -> Arc<fontdb::Database> {
-    static FONTS: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
-    Arc::clone(FONTS.get_or_init(|| {
-        let mut fonts = fontdb::Database::new();
-        fonts.load_system_fonts();
-        if let Some(serif) = installed(&fonts, &SERIF) {
-            fonts.set_serif_family(serif);
-        }
-        if let Some(sans) = installed(&fonts, &SANS) {
-            fonts.set_sans_serif_family(sans.clone());
-            fonts.set_cursive_family(sans.clone());
-            fonts.set_fantasy_family(sans);
-        }
-        if let Some(mono) = installed(&fonts, &MONO) {
-            fonts.set_monospace_family(mono);
-        }
-        Arc::new(fonts)
-    }))
+fn fonts() -> &'static usvg::FontdbResolver {
+    static FONTS: OnceLock<usvg::FontdbResolver> = OnceLock::new();
+    FONTS.get_or_init(|| usvg::FontdbResolver::new(database))
+}
+
+fn database() -> fontdb::Database {
+    let mut fonts = fontdb::Database::new();
+    fonts.load_system_fonts();
+    if let Some(serif) = installed(&fonts, &SERIF) {
+        fonts.set_serif_family(serif);
+    }
+    if let Some(sans) = installed(&fonts, &SANS) {
+        fonts.set_sans_serif_family(sans.clone());
+        fonts.set_cursive_family(sans.clone());
+        fonts.set_fantasy_family(sans);
+    }
+    if let Some(mono) = installed(&fonts, &MONO) {
+        fonts.set_monospace_family(mono);
+    }
+    fonts
 }
 
 fn allowed(width: u32, height: u32) -> bool {
@@ -87,8 +89,8 @@ fn fits(data: &[u8]) -> bool {
 
 fn embedded() -> usvg::ImageHrefDataResolverFn<'static> {
     let default = usvg::ImageHrefResolver::default_data_resolver();
-    Box::new(move |mime, data, options| {
-        let image = default(mime, Arc::clone(&data), options)?;
+    Box::new(move |mime, data, options, resolvers| {
+        let image = default(mime, Arc::clone(&data), options, resolvers)?;
         (matches!(image, usvg::ImageKind::SVG(_)) || fits(&data)).then_some(image)
     })
 }
@@ -118,14 +120,15 @@ fn read(path: &Path) -> Result<Vec<u8>, Error> {
 
 pub(super) fn render(path: &Path, max_side: u32) -> Result<Picture, Error> {
     let data = read(path)?;
-    let mut options = usvg::Options {
-        fontdb: fonts(),
-        ..usvg::Options::default()
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: embedded(),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+        font: fonts(),
     };
-    options.image_href_resolver.resolve_data = embedded();
-    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    let tree =
-        usvg::Tree::from_data(&data, &options).map_err(|err| Error::Unreadable(err.to_string()))?;
+    let tree = usvg::Tree::from_data(&data, &usvg::Options::default(), &resolvers)
+        .map_err(|err| Error::Unreadable(err.to_string()))?;
     let size = tree.size();
     let long = size.width().max(size.height());
     let side = long

@@ -10,6 +10,7 @@ pub mod shell;
 mod steam;
 pub mod steam_client;
 pub mod storage;
+pub mod watch;
 #[cfg(target_os = "linux")]
 mod x11;
 
