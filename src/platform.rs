@@ -3,6 +3,7 @@ compile_error!("Filepad's platform layer has backends for Linux and Windows only
 
 pub mod clipboard;
 pub mod display;
+mod display_server;
 pub mod fs;
 pub mod gamepad;
 pub mod inhibit;
@@ -17,9 +18,7 @@ mod x11;
 use std::ffi::OsString;
 use std::sync::OnceLock;
 
-#[cfg(test)]
-mod tests;
-
+pub use display_server::DisplayServer;
 #[cfg(target_os = "linux")]
 pub use steam::PadFilter;
 
@@ -27,21 +26,44 @@ pub type EnvChange = (&'static str, String);
 
 static CHILD_ENV: OnceLock<Vec<EnvChange>> = OnceLock::new();
 
-pub fn prepare() -> bool {
-    let child: Vec<EnvChange> = steam::preload_without_overlay().into_iter().collect();
-    let _ = CHILD_ENV.set(child);
-    #[cfg(target_os = "linux")]
-    return x11::without_dpi();
-    #[cfg(not(target_os = "linux"))]
-    false
+pub struct Startup {
+    pub display: DisplayServer,
+    pub fit_to_output: bool,
 }
 
-pub fn log_start(fit_to_output: bool) {
-    let display = display_server(
-        var_os("WAYLAND_DISPLAY").as_ref(),
-        var_os("DISPLAY").as_ref(),
+pub fn prepare() -> Startup {
+    let child: Vec<EnvChange> = steam::preload_without_overlay().into_iter().collect();
+    let _ = CHILD_ENV.set(child);
+    let display = DisplayServer::from_env();
+    #[cfg(target_os = "linux")]
+    let fit_to_output = matches!(
+        display,
+        DisplayServer::X11 | DisplayServer::X11ForSteamInput
+    ) && x11::without_dpi();
+    #[cfg(not(target_os = "linux"))]
+    let fit_to_output = false;
+    Startup {
+        display,
+        fit_to_output,
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn event_loop(display: DisplayServer) -> Option<eframe::EventLoopBuilderHook> {
+    (display == DisplayServer::X11ForSteamInput).then(x11::event_loop)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn event_loop(_display: DisplayServer) -> Option<eframe::EventLoopBuilderHook> {
+    None
+}
+
+pub fn log_start(startup: &Startup) {
+    log::info!(
+        "display server: {}; fitting to the monitor: {}",
+        startup.display.label(),
+        startup.fit_to_output
     );
-    log::info!("display server: {display}; fitting to the monitor: {fit_to_output}");
     let steam_input = [
         (
             "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
@@ -66,20 +88,6 @@ pub fn log_start(fit_to_output: bool) {
         "Steam overlay preloaded: {}",
         steam::preload_without_overlay().is_some()
     );
-}
-
-fn display_server(wayland: Option<&OsString>, x11: Option<&OsString>) -> &'static str {
-    if is_set(wayland) {
-        "Wayland"
-    } else if is_set(x11) {
-        "X11"
-    } else {
-        "none named"
-    }
-}
-
-fn is_set(value: Option<&OsString>) -> bool {
-    value.is_some_and(|value| !value.is_empty())
 }
 
 pub fn child_env() -> &'static [EnvChange] {

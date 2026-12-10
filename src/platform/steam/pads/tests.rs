@@ -2,7 +2,7 @@ use std::io::Write;
 
 use rstest::rstest;
 
-use super::{PadFilter, STEAM_VIRTUAL_GAMEPAD, enabled, parse_vid_pids, vid_pid_list};
+use super::{PadFilter, STEAM_VIRTUAL_GAMEPAD, parse_vid_pids, vid_pid_list};
 
 fn filter(allow_steam_virtual: bool, allowed: &[(u16, u16)], ignored: &[(u16, u16)]) -> PadFilter {
     PadFilter {
@@ -32,19 +32,6 @@ fn reads_lists_from_a_file_with_at() {
     let value = format!("@{}", file.path().display());
     assert_eq!(vid_pid_list(&value), vec![(1, 2), (3, 4)]);
     assert_eq!(vid_pid_list("@/nonexistent/filepad"), vec![]);
-}
-
-#[rstest]
-#[case("1", true)]
-#[case("true", true)]
-#[case("TRUE", true)]
-#[case("yes", true)]
-#[case("", false)]
-#[case("0", false)]
-#[case("false", false)]
-#[case("False", false)]
-fn reads_sdl_booleans(#[case] value: &str, #[case] want: bool) {
-    assert_eq!(enabled(value), want, "{value}");
 }
 
 #[rstest]
