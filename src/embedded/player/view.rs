@@ -5,6 +5,7 @@ use super::{
 };
 use crate::files::file_type::FileType;
 use crate::ui::layout::Layout;
+use crate::ui::popup;
 use crate::ui::widgets::{self, Icon, Marquee};
 use egui::{Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use std::time::Duration;
@@ -242,7 +243,7 @@ impl Player {
 
     fn menu(&mut self, ctx: &egui::Context, menu: Menu) {
         let mut close = false;
-        let response = egui::Modal::new(egui::Id::unique("player-menu")).show(ctx, |ui| {
+        let response = popup::dimmed(egui::Id::unique("player-menu")).show(ctx, |ui| {
             ui.set_width(Self::menu_width(ctx, menu));
             match menu {
                 Menu::Volume => self.volume_menu(ui),

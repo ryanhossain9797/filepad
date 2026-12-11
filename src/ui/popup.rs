@@ -17,6 +17,12 @@ const WIDTH: f32 = 360.0;
 const COLS: usize = 3;
 const OPTION_GAP: f32 = 10.0;
 const FADE_SECONDS: f32 = 0.12;
+const BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(190);
+
+#[expect(clippy::disallowed_methods)]
+pub fn dimmed(id: egui::Id) -> egui::Modal {
+    egui::Modal::new(id).backdrop_color(BACKDROP)
+}
 
 pub enum Header<'a> {
     One(&'a Entry, String, Option<egui::TextureHandle>),
@@ -33,7 +39,7 @@ pub enum Outcome<A> {
 fn modal(ctx: &egui::Context, id: egui::Id, help: &str, contents: impl FnOnce(&mut Ui)) -> bool {
     let frame = egui::Frame::popup(&ctx.global_style());
     let available = ctx.content_rect().size() - frame.total_margin().sum() - vec2(16.0, 16.0);
-    let response = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
+    let response = dimmed(id).frame(frame).show(ctx, |ui| {
         ui.set_width(WIDTH.min(available.x).max(1.0));
         let footer = ui.text_style_height(&egui::TextStyle::Small)
             + 12.0

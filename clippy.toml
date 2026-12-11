@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "egui::Modal::new", reason = "use ui::popup::dimmed, so every popup dims the screen the same way" },
+]
