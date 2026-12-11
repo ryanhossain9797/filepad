@@ -132,7 +132,7 @@ scenario player_saved_volume \
 
 tracks=$root/tests/data/tracks.mkv
 scenario player_tracks \
-    "right right start $W a $W a right right a right a down right a left left a $W" \
+    "right right start $W a $W a right right a right a down right a left left a $W b $W" \
     'video_shown 0.15 && grep -qF "player command: Audio(2)" "$applog" && grep -qF "player command: Subtitle(Some(2))" "$applog" && grep -qF "player command: Subtitle(None)" "$applog"' \
     "cp '$tracks' ."
 scenario player_fullscreen \
