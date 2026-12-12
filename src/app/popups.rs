@@ -13,11 +13,10 @@ use crate::files::entries::{self, Entry, Kind};
 use crate::files::file_type::FileType;
 use crate::files::operation::Operation;
 use crate::files::ops::{self, Conflict};
-use crate::files::picture;
 use crate::files::trash;
 use crate::platform::steam_client;
 use crate::ui::popup::{
-    Applies, FileActions, Header, ItemAction, ItemPopup, Outcome, StageAction, StagePopup,
+    FileFacts, Header, ItemAction, ItemPopup, Outcome, StageAction, StagePopup, Subject,
 };
 
 impl Filepad {
@@ -45,25 +44,24 @@ impl Filepad {
             return;
         }
         let entries = entries_at(&self.entries, &targets);
-        let applies = match entries.as_slice() {
-            _ if self.in_trash() => Applies::Trashed,
-            [one] if one.kind == Kind::File => Applies::File(FileActions {
-                archive: archive::is_archive(&one.path),
-                playable: matches!(one.file_type, FileType::Video | FileType::Audio),
-                viewable: one.file_type == FileType::Image && picture::viewable(&one.path),
-                add_to_steam: self.steam.is_some() && steam_client::can_add(&one.path),
-                make_executable: ops::can_make_executable(&one.path),
-            }),
-            [one] => Applies::Folder {
-                add_to_sidebar: self.folder_index(&one.path).is_none(),
-            },
-            many => Applies::Many {
-                archives: many
-                    .iter()
-                    .all(|e| e.kind == Kind::File && archive::is_archive(&e.path)),
-            },
-        };
-        self.show_overlay(Overlay::Item(ItemPopup::new(targets, applies)));
+        let in_trash = self.in_trash();
+        let subjects: Vec<Subject> = entries
+            .iter()
+            .map(|entry| match entry.kind {
+                _ if in_trash => Subject::Trashed,
+                Kind::File => Subject::File(FileFacts {
+                    archive: archive::is_archive(&entry.path),
+                    playable: matches!(entry.file_type, FileType::Video | FileType::Audio),
+                    viewable: entry.viewable(),
+                    add_to_steam: self.steam.is_some() && steam_client::can_add(&entry.path),
+                    make_executable: ops::can_make_executable(&entry.path),
+                }),
+                Kind::Folder | Kind::Parent => Subject::Folder {
+                    in_sidebar: self.folder_index(&entry.path).is_some(),
+                },
+            })
+            .collect();
+        self.show_overlay(Overlay::Item(ItemPopup::new(targets, &subjects)));
     }
 
     pub(super) fn unstage(&mut self) {
@@ -135,9 +133,7 @@ impl Filepad {
         let images: Vec<viewer::Image> = self
             .entries
             .iter()
-            .filter(|e| {
-                e.kind == Kind::File && e.file_type == FileType::Image && picture::viewable(&e.path)
-            })
+            .filter(|e| e.viewable())
             .map(|e| viewer::Image {
                 path: e.path.clone(),
                 name: e.name.clone(),

@@ -5,6 +5,7 @@ use std::time::SystemTime;
 
 use crate::files::file_type::FileType;
 use crate::files::ops;
+use crate::files::picture;
 use crate::platform::fs as native;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,6 +28,10 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub fn viewable(&self) -> bool {
+        self.kind == Kind::File && picture::viewable(&self.path)
+    }
+
     pub fn parent(path: PathBuf) -> Self {
         Self {
             path,

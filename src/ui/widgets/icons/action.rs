@@ -1,88 +1,69 @@
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, pos2, vec2};
 
-use super::{ActionIcon, Icon, paint_checkbox, paint_file, paint_folder, paint_icon, paint_page};
+use super::{Icon, paint_checkbox, paint_file, paint_folder, paint_icon, paint_page};
 use crate::files::file_type::FileType;
-use crate::ui::scale::ZoomAction;
 
-pub(in crate::ui::widgets) fn paint_action(
+pub(super) fn paint_new_file(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32) {
+    paint_file(painter, rect, FileType::Other, fade);
+    paint_plus_badge(painter, rect, fade);
+}
+
+pub(super) fn paint_new_folder(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32) {
+    paint_folder(painter, rect, fade);
+    paint_plus_badge(painter, rect, fade);
+}
+
+pub(super) fn paint_empty_trash(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32) {
+    paint_can(painter, rect, fade);
+    paint_badge(painter, rect, RED, fade, |painter, c, r, white| {
+        let stroke = Stroke::new(2.5, white);
+        let arm = r * 0.4;
+        painter.line_segment([c - vec2(arm, arm), c + vec2(arm, arm)], stroke);
+        painter.line_segment([c + vec2(-arm, arm), c + vec2(arm, -arm)], stroke);
+    });
+}
+
+pub(super) fn paint_eject(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32) {
+    paint_drive(painter, rect, fade);
+    paint_badge(painter, rect, GREEN, fade, |painter, c, r, white| {
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                pos2(c.x, c.y - r * 0.55),
+                pos2(c.x + r * 0.5, c.y + r * 0.05),
+                pos2(c.x - r * 0.5, c.y + r * 0.05),
+            ],
+            white,
+            Stroke::NONE,
+        ));
+        painter.line_segment(
+            [
+                pos2(c.x - r * 0.5, c.y + r * 0.4),
+                pos2(c.x + r * 0.5, c.y + r * 0.4),
+            ],
+            Stroke::new(2.5, white),
+        );
+    });
+}
+
+pub(super) fn paint_extract(
     painter: &Painter,
     rect: Rect,
-    icon: ActionIcon,
-    fade: impl Fn(Color32) -> Color32,
+    badge: Color32,
+    fade: &impl Fn(Color32) -> Color32,
 ) {
-    match icon {
-        ActionIcon::NewFile => {
-            paint_file(painter, rect, FileType::Other, &fade);
-            paint_plus_badge(painter, rect, &fade);
-        }
-        ActionIcon::NewFolder => {
-            paint_folder(painter, rect, &fade);
-            paint_plus_badge(painter, rect, &fade);
-        }
-        ActionIcon::Terminal => paint_terminal_window(painter, rect, &fade),
-        ActionIcon::EmptyTrash => {
-            paint_can(painter, rect, &fade);
-            paint_badge(painter, rect, RED, &fade, |painter, c, r, white| {
-                let stroke = Stroke::new(2.5, white);
-                let arm = r * 0.4;
-                painter.line_segment([c - vec2(arm, arm), c + vec2(arm, arm)], stroke);
-                painter.line_segment([c + vec2(-arm, arm), c + vec2(arm, -arm)], stroke);
-            });
-        }
-        ActionIcon::Paste => paint_clipboard_board(painter, rect, &fade),
-        ActionIcon::Select(on) => paint_checklist(painter, rect, on, &fade),
-        ActionIcon::Zoom(zoom) => {
-            let (glyph, colors) = match zoom {
-                ZoomAction::In => (Icon::ZoomIn, MINT),
-                ZoomAction::Out => (Icon::ZoomOut, AMBER),
-                ZoomAction::Reset => (Icon::ZoomReset, SKY),
-            };
-            paint_setting(painter, rect, glyph, colors, &fade);
-        }
-        ActionIcon::Hidden(shown) => {
-            let glyph = if shown { Icon::Reveal } else { Icon::Conceal };
-            paint_setting(painter, rect, glyph, PINK, &fade);
-        }
-        ActionIcon::Updates => paint_setting(painter, rect, Icon::Extract, LAVENDER, &fade),
-        ActionIcon::Folder => paint_folder(painter, rect, &fade),
-        ActionIcon::Log => paint_file(painter, rect, FileType::Text, &fade),
-        ActionIcon::Eject => {
-            paint_drive(painter, rect, &fade);
-            paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {
-                painter.add(egui::Shape::convex_polygon(
-                    vec![
-                        pos2(c.x, c.y - r * 0.55),
-                        pos2(c.x + r * 0.5, c.y + r * 0.05),
-                        pos2(c.x - r * 0.5, c.y + r * 0.05),
-                    ],
-                    white,
-                    Stroke::NONE,
-                ));
-                painter.line_segment(
-                    [
-                        pos2(c.x - r * 0.5, c.y + r * 0.4),
-                        pos2(c.x + r * 0.5, c.y + r * 0.4),
-                    ],
-                    Stroke::new(2.5, white),
-                );
-            });
-        }
-        ActionIcon::Extract => {
-            paint_file(painter, rect, FileType::Archive, &fade);
-            paint_badge(painter, rect, GREEN, &fade, |painter, c, r, white| {
-                let stroke = Stroke::new(2.5, white);
-                painter.line_segment([pos2(c.x, c.y + r * 0.5), pos2(c.x, c.y - r * 0.5)], stroke);
-                painter.line(
-                    vec![
-                        pos2(c.x - r * 0.45, c.y - r * 0.05),
-                        pos2(c.x, c.y - r * 0.5),
-                        pos2(c.x + r * 0.45, c.y - r * 0.05),
-                    ],
-                    stroke,
-                );
-            });
-        }
-    }
+    paint_file(painter, rect, FileType::Archive, fade);
+    paint_badge(painter, rect, badge, fade, |painter, c, r, white| {
+        let stroke = Stroke::new(2.5, white);
+        painter.line_segment([pos2(c.x, c.y + r * 0.5), pos2(c.x, c.y - r * 0.5)], stroke);
+        painter.line(
+            vec![
+                pos2(c.x - r * 0.45, c.y - r * 0.05),
+                pos2(c.x, c.y - r * 0.5),
+                pos2(c.x + r * 0.45, c.y - r * 0.05),
+            ],
+            stroke,
+        );
+    });
 }
 
 fn paint_drive(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32) {
@@ -163,7 +144,11 @@ fn paint_plus_badge(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Co
     });
 }
 
-fn paint_terminal_window(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32) {
+pub(super) fn paint_terminal_window(
+    painter: &Painter,
+    rect: Rect,
+    fade: &impl Fn(Color32) -> Color32,
+) {
     let window = Rect::from_center_size(rect.center(), vec2(rect.width(), rect.height() * 0.84));
     painter.rect_filled(
         window,
@@ -210,7 +195,11 @@ fn paint_terminal_window(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) 
     );
 }
 
-fn paint_clipboard_board(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) -> Color32) {
+pub(super) fn paint_clipboard_board(
+    painter: &Painter,
+    rect: Rect,
+    fade: &impl Fn(Color32) -> Color32,
+) {
     let board = Rect::from_center_size(
         rect.center() + vec2(0.0, 2.0),
         vec2(rect.height() * 0.78, rect.height() - 4.0),
@@ -238,28 +227,28 @@ fn paint_clipboard_board(painter: &Painter, rect: Rect, fade: &impl Fn(Color32) 
     painter.rect_filled(clip, CornerRadius::same(3), fade(Color32::from_gray(0x9A)));
 }
 
-const MINT: (Color32, Color32) = (
+pub(super) const MINT: (Color32, Color32) = (
     Color32::from_rgb(0x6F, 0xD3, 0xA8),
     Color32::from_rgb(0x17, 0x4A, 0x36),
 );
-const AMBER: (Color32, Color32) = (
+pub(super) const AMBER: (Color32, Color32) = (
     Color32::from_rgb(0xF2, 0xC3, 0x5B),
     Color32::from_rgb(0x5C, 0x45, 0x12),
 );
-const SKY: (Color32, Color32) = (
+pub(super) const SKY: (Color32, Color32) = (
     Color32::from_rgb(0x8E, 0xC8, 0xF5),
     Color32::from_rgb(0x1F, 0x3F, 0x5C),
 );
-const PINK: (Color32, Color32) = (
+pub(super) const PINK: (Color32, Color32) = (
     Color32::from_rgb(0xE8, 0x8F, 0xC7),
     Color32::from_rgb(0x5C, 0x1E, 0x45),
 );
-const LAVENDER: (Color32, Color32) = (
+pub(super) const LAVENDER: (Color32, Color32) = (
     Color32::from_rgb(0xB4, 0x9C, 0xF0),
     Color32::from_rgb(0x34, 0x24, 0x5C),
 );
 
-fn paint_setting(
+pub(super) fn paint_setting(
     painter: &Painter,
     rect: Rect,
     icon: Icon,
@@ -274,7 +263,12 @@ fn paint_setting(
     paint_icon(painter, glyph, icon, fade(ink), fade(paper));
 }
 
-fn paint_checklist(painter: &Painter, rect: Rect, on: bool, fade: &impl Fn(Color32) -> Color32) {
+pub(super) fn paint_checklist(
+    painter: &Painter,
+    rect: Rect,
+    on: bool,
+    fade: &impl Fn(Color32) -> Color32,
+) {
     let shift = rect.height() * 0.05;
     let sheet = Rect::from_center_size(rect.center(), rect.size() * 0.94);
     paint_page(

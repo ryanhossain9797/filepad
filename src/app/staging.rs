@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::files::entries::{self, Entry};
 use crate::files::ops::Conflict;
 use crate::ui::popup::{Header, StageAction};
-use crate::ui::widgets::ActionIcon;
+use crate::ui::widgets::Icon;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StageOp {
@@ -13,10 +13,10 @@ pub enum StageOp {
 }
 
 impl StageOp {
-    pub fn tile_icon(self) -> ActionIcon {
+    pub fn tile_icon(self) -> Icon {
         match self {
-            StageOp::Cut | StageOp::Copy => ActionIcon::Paste,
-            StageOp::Extract => ActionIcon::Extract,
+            StageOp::Cut | StageOp::Copy => Icon::Paste,
+            StageOp::Extract => Icon::Extract,
         }
     }
 

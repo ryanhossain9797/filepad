@@ -1,7 +1,13 @@
-use super::{ActionIcon, Icon, paint_action, paint_file, paint_folder, paint_icon};
+use egui::{Color32, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
+
+use super::action::{
+    AMBER, LAVENDER, MINT, PINK, SKY, paint_checklist, paint_clipboard_board, paint_eject,
+    paint_empty_trash, paint_extract, paint_new_file, paint_new_folder, paint_setting,
+    paint_terminal_window,
+};
+use super::{Icon, paint_file, paint_folder, paint_icon};
 use crate::files::file_type::FileType;
 use crate::ui::widgets::CORAL;
-use egui::{Color32, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 
 const BLUE: Color32 = Color32::from_rgb(0x7F, 0xB2, 0xF0);
 const INK: Color32 = Color32::from_rgb(0x1F, 0x3A, 0x5C);
@@ -13,54 +19,88 @@ pub(in crate::ui::widgets) fn paint_menu_icon(
     p: &Painter,
     r: Rect,
     icon: Icon,
-    color: Color32,
-    background: Color32,
+    (color, background): (Color32, Color32),
+    fade: impl Fn(Color32) -> Color32,
 ) {
+    let glyph = |color: Color32| paint_icon(p, r, icon, fade(color), fade(background));
     match icon {
-        Icon::Cut => paint_scissors(p, r),
+        Icon::NewFile => paint_new_file(p, r, &fade),
+        Icon::NewFolder => paint_new_folder(p, r, &fade),
+        Icon::Terminal => paint_terminal_window(p, r, &fade),
+        Icon::EmptyTrash => paint_empty_trash(p, r, &fade),
+        Icon::Select(on) => paint_checklist(p, r, on, &fade),
+        Icon::Folder => paint_folder(p, r, &fade),
+        Icon::Log => paint_file(p, r, FileType::Text, &fade),
+        Icon::Eject => paint_eject(p, r, &fade),
+        Icon::ZoomIn => paint_setting(p, r, icon, MINT, &fade),
+        Icon::ZoomOut => paint_setting(p, r, icon, AMBER, &fade),
+        Icon::ZoomReset => paint_setting(p, r, icon, SKY, &fade),
+        Icon::Reveal | Icon::Conceal => paint_setting(p, r, icon, PINK, &fade),
+        Icon::Updates => paint_setting(p, r, Icon::Extract, LAVENDER, &fade),
+        Icon::Cut => paint_scissors(p, r, &fade),
         Icon::Copy => {
             let size = r.size() * vec2(0.69, 0.78);
-            paint_page(p, Rect::from_min_size(r.min, size), BLUE);
-            paint_page(p, Rect::from_min_size(r.max - size, size), PAPER);
+            paint_note(p, Rect::from_min_size(r.min, size), fade(BLUE), &fade);
+            paint_note(
+                p,
+                Rect::from_min_size(r.max - size, size),
+                fade(PAPER),
+                &fade,
+            );
         }
-        Icon::Rename => paint_pencil(p, r),
+        Icon::Rename => paint_pencil(p, r, &fade),
         Icon::Edit => {
-            paint_page(p, r.shrink2(vec2(r.width() * 0.1, 0.0)), BLUE);
-            paint_pencil(p, Rect::from_min_max(r.lerp_inside(vec2(0.35, 0.3)), r.max));
+            paint_note(p, r.shrink2(vec2(r.width() * 0.1, 0.0)), fade(BLUE), &fade);
+            paint_pencil(
+                p,
+                Rect::from_min_max(r.lerp_inside(vec2(0.35, 0.3)), r.max),
+                &fade,
+            );
         }
-        Icon::Compress => paint_file(p, r, FileType::Archive, |c| c),
-        Icon::MakeExecutable => paint_file(p, r, FileType::Executable, |c| c),
-        Icon::Extract | Icon::ExtractOver => paint_extract(p, r, matches!(icon, Icon::ExtractOver)),
-        Icon::Trash | Icon::Delete => paint_bin(p, r, matches!(icon, Icon::Delete)),
-        Icon::Paste | Icon::PasteOver => {
-            paint_action(p, r, ActionIcon::Paste, |c| c);
-            if matches!(icon, Icon::PasteOver) {
-                let center = r.lerp_inside(vec2(0.84, 0.8));
-                let radius = r.width() * 0.18;
-                p.circle_filled(center, radius, CORAL);
-                paint_icon(
-                    p,
-                    Rect::from_center_size(center, vec2(radius, radius)),
-                    Icon::Clear,
-                    Color32::from_rgb(0x5A, 0x1E, 0x1E),
-                    CORAL,
-                );
-            }
+        Icon::Compress => paint_file(p, r, FileType::Archive, &fade),
+        Icon::MakeExecutable => paint_file(p, r, FileType::Executable, &fade),
+        Icon::Extract => paint_extract(p, r, GREEN, &fade),
+        Icon::ExtractOver => paint_extract(p, r, CORAL, &fade),
+        Icon::Trash | Icon::Delete => paint_bin(p, r, icon == Icon::Delete, &fade),
+        Icon::Paste => paint_clipboard_board(p, r, &fade),
+        Icon::PasteOver => {
+            paint_clipboard_board(p, r, &fade);
+            let center = r.lerp_inside(vec2(0.84, 0.8));
+            let radius = r.width() * 0.18;
+            p.circle_filled(center, radius, fade(CORAL));
+            paint_icon(
+                p,
+                Rect::from_center_size(center, vec2(radius, radius)),
+                Icon::Clear,
+                fade(Color32::from_rgb(0x5A, 0x1E, 0x1E)),
+                fade(CORAL),
+            );
         }
-        Icon::Play => paint_icon(p, r, icon, GREEN, background),
-        Icon::View => paint_file(p, r, FileType::Image, |c| c),
-        Icon::Library | Icon::Move => paint_icon(p, r, icon, BLUE, background),
-        Icon::Bookmark => paint_icon(p, r, icon, GOLD, background),
-        Icon::Back => paint_icon(p, r, icon, BLUE, background),
-        Icon::Clear => paint_icon(p, r, icon, CORAL, background),
-        Icon::Check => paint_icon(p, r, icon, GREEN, background),
-        _ => paint_icon(p, r, icon, color, background),
+        Icon::View => paint_file(p, r, FileType::Image, &fade),
+        Icon::Play | Icon::Check => glyph(GREEN),
+        Icon::Library | Icon::Move | Icon::Back => glyph(BLUE),
+        Icon::Bookmark => glyph(GOLD),
+        Icon::Clear => glyph(CORAL),
+        Icon::Restore
+        | Icon::Save
+        | Icon::Pause
+        | Icon::Volume
+        | Icon::Audio
+        | Icon::Tracks
+        | Icon::Sync
+        | Icon::Fullscreen
+        | Icon::Hide
+        | Icon::Keyboard
+        | Icon::Previous
+        | Icon::Next
+        | Icon::Rotate => glyph(color),
     }
 }
 
-fn paint_page(p: &Painter, r: Rect, fill: Color32) {
+fn paint_note(p: &Painter, r: Rect, fill: Color32, fade: &impl Fn(Color32) -> Color32) {
+    let ink = fade(INK);
     p.rect_filled(r, 3.0, fill);
-    p.rect_stroke(r, 3.0, Stroke::new(1.0, INK), StrokeKind::Inside);
+    p.rect_stroke(r, 3.0, Stroke::new(1.0, ink), StrokeKind::Inside);
     let fold = r.width() * 0.28;
     p.add(egui::Shape::convex_polygon(
         vec![
@@ -68,18 +108,18 @@ fn paint_page(p: &Painter, r: Rect, fill: Color32) {
             pos2(r.right(), r.top() + fold),
             pos2(r.right() - fold, r.top() + fold),
         ],
-        INK.gamma_multiply(0.45),
+        ink.gamma_multiply(0.45),
         Stroke::NONE,
     ));
     for (y, end) in [(0.46, 0.78), (0.63, 0.78), (0.8, 0.6)] {
         p.line_segment(
             [r.lerp_inside(vec2(0.2, y)), r.lerp_inside(vec2(end, y))],
-            Stroke::new(1.5, INK),
+            Stroke::new(1.5, ink),
         );
     }
 }
 
-fn paint_pencil(p: &Painter, r: Rect) {
+fn paint_pencil(p: &Painter, r: Rect, fade: &impl Fn(Color32) -> Color32) {
     let point = |x, y| r.lerp_inside(vec2(x, y));
     let neck = point(0.24, 0.76);
     let end = point(0.8, 0.2);
@@ -87,23 +127,23 @@ fn paint_pencil(p: &Painter, r: Rect) {
     let side = (end - neck).normalized().rot90() * width * 0.5;
     p.add(egui::Shape::convex_polygon(
         vec![point(0.05, 0.95), neck + side, neck - side],
-        Color32::from_rgb(0xF0, 0xD0, 0xA0),
+        fade(Color32::from_rgb(0xF0, 0xD0, 0xA0)),
         Stroke::NONE,
     ));
     p.line_segment(
         [neck, end],
-        Stroke::new(width, Color32::from_rgb(0xE8, 0xB3, 0x4B)),
+        Stroke::new(width, fade(Color32::from_rgb(0xE8, 0xB3, 0x4B))),
     );
-    p.line_segment([end, point(0.9, 0.1)], Stroke::new(width, CORAL));
+    p.line_segment([end, point(0.9, 0.1)], Stroke::new(width, fade(CORAL)));
     p.line_segment(
         [point(0.05, 0.95), point(0.13, 0.87)],
-        Stroke::new(2.0, INK),
+        Stroke::new(2.0, fade(INK)),
     );
 }
 
-fn paint_scissors(p: &Painter, r: Rect) {
+fn paint_scissors(p: &Painter, r: Rect, fade: &impl Fn(Color32) -> Color32) {
     let point = |x, y| r.lerp_inside(vec2(x, y));
-    let steel = Color32::from_rgb(0xC8, 0xD8, 0xE8);
+    let steel = fade(Color32::from_rgb(0xC8, 0xD8, 0xE8));
     for (a, b) in [
         (point(0.24, 0.74), point(0.7, 0.04)),
         (point(0.76, 0.74), point(0.3, 0.04)),
@@ -114,20 +154,20 @@ fn paint_scissors(p: &Painter, r: Rect) {
         p.circle_filled(
             point(x, 0.79),
             r.width() * 0.2,
-            Color32::from_rgb(0xB4, 0x8E, 0xE0),
+            fade(Color32::from_rgb(0xB4, 0x8E, 0xE0)),
         );
-        p.circle_filled(point(x, 0.79), r.width() * 0.1, INK);
+        p.circle_filled(point(x, 0.79), r.width() * 0.1, fade(INK));
     }
-    p.circle_filled(point(0.5, 0.35), r.width() * 0.055, INK);
+    p.circle_filled(point(0.5, 0.35), r.width() * 0.055, fade(INK));
 }
 
-fn paint_bin(p: &Painter, r: Rect, permanent: bool) {
+fn paint_bin(p: &Painter, r: Rect, permanent: bool, fade: &impl Fn(Color32) -> Color32) {
     let point = |x, y| r.lerp_inside(vec2(x, y));
-    let fill = if permanent {
+    let fill = fade(if permanent {
         CORAL
     } else {
         Color32::from_rgb(0x4F, 0xC1, 0xD1)
-    };
+    });
     p.rect_filled(
         Rect::from_min_max(point(0.18, 0.27), point(0.82, 0.97)),
         3.0,
@@ -149,32 +189,12 @@ fn paint_bin(p: &Painter, r: Rect, permanent: bool) {
             p,
             inside,
             Icon::Clear,
-            Color32::from_rgb(0x5A, 0x1E, 0x1E),
+            fade(Color32::from_rgb(0x5A, 0x1E, 0x1E)),
             fill,
         );
     } else {
         for x in [0.36, 0.5, 0.64] {
-            p.line_segment([point(x, 0.43), point(x, 0.8)], Stroke::new(1.7, INK));
+            p.line_segment([point(x, 0.43), point(x, 0.8)], Stroke::new(1.7, fade(INK)));
         }
     }
-}
-
-fn paint_extract(p: &Painter, r: Rect, overwrite: bool) {
-    let point = |x, y| r.lerp_inside(vec2(x, y));
-    paint_folder(
-        p,
-        Rect::from_min_max(point(0.02, 0.35), point(0.98, 0.98)),
-        |c| c,
-    );
-    let fill = if overwrite { CORAL } else { GREEN };
-    p.rect_filled(
-        Rect::from_min_max(point(0.4, 0.02), point(0.6, 0.55)),
-        1.0,
-        fill,
-    );
-    p.add(egui::Shape::convex_polygon(
-        vec![point(0.8, 0.49), point(0.5, 0.79), point(0.2, 0.49)],
-        fill,
-        Stroke::NONE,
-    ));
 }

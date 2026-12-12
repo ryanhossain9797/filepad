@@ -1,17 +1,18 @@
-mod choice;
 mod drive;
 mod folder;
 mod item;
+mod stage;
 
 use egui::{FontId, RichText, Sense, Ui, pos2, vec2};
 
 use crate::files::entries::{self, Entry};
+use crate::input::Input;
 use crate::ui::widgets::{self, Highlight, Icon, Marquee, OPTION_TILE};
 
-pub use self::choice::{StageAction, StagePopup};
 pub use self::drive::DrivePopup;
 pub use self::folder::{FolderAction, FolderPopup};
-pub use self::item::{Applies, FileActions, ItemAction, ItemPopup};
+pub use self::item::{FileFacts, ItemAction, ItemPopup, Subject};
+pub use self::stage::{StageAction, StagePopup};
 
 const WIDTH: f32 = 360.0;
 const COLS: usize = 3;
@@ -34,6 +35,63 @@ pub enum Outcome<A> {
     Stay,
     Close,
     Run(A),
+}
+
+trait Choice: Copy {
+    fn option(self) -> (Icon, &'static str);
+
+    fn danger(self) -> bool {
+        false
+    }
+}
+
+struct Menu<A> {
+    actions: Vec<A>,
+    selected: usize,
+    follow: bool,
+}
+
+impl<A: Choice> Menu<A> {
+    fn new(actions: Vec<A>) -> Self {
+        Self {
+            actions,
+            selected: 0,
+            follow: true,
+        }
+    }
+
+    fn selected(&self) -> A {
+        self.actions[self.selected]
+    }
+
+    fn handle(&mut self, input: Input) -> Option<A> {
+        self.follow = true;
+        let last = self.actions.len() - 1;
+        match input {
+            Input::Left => self.selected = self.selected.saturating_sub(1),
+            Input::Right => self.selected = (self.selected + 1).min(last),
+            Input::Up if self.selected >= COLS => self.selected -= COLS,
+            Input::Down if self.selected / COLS < last / COLS => {
+                self.selected = (self.selected + COLS).min(last);
+            }
+            Input::Confirm => return Some(self.selected()),
+            _ => {}
+        }
+        None
+    }
+
+    fn show(&mut self, ui: &mut Ui, prompt: Option<egui::Rect>) -> Option<A> {
+        let follow = std::mem::take(&mut self.follow);
+        let options: Vec<_> = self
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(i, &action)| (action.option(), i == self.selected, action.danger()))
+            .collect();
+        let clicked = option_grid(ui, &options, follow, prompt)?;
+        self.selected = clicked;
+        Some(self.selected())
+    }
 }
 
 fn modal(ctx: &egui::Context, id: egui::Id, help: &str, contents: impl FnOnce(&mut Ui)) -> bool {

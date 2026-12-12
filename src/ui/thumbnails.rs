@@ -7,7 +7,6 @@ use egui::{ColorImage, TextureHandle, TextureOptions};
 
 use crate::files::entries::{Entry, Kind};
 use crate::files::file_type::FileType;
-use crate::files::picture;
 use crate::files::render::Renderer;
 use crate::files::thumbnail::{self, Source};
 
@@ -64,7 +63,7 @@ impl Thumbnails {
 
     pub fn get(&self, entry: &Entry) -> Option<TextureHandle> {
         let source = match (entry.kind, entry.file_type) {
-            (Kind::File, FileType::Image) if picture::viewable(&entry.path) => Source::Picture,
+            _ if entry.viewable() => Source::Picture,
             (Kind::File, FileType::Video) => Source::Video,
             _ => return None,
         };

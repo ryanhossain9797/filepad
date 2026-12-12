@@ -9,13 +9,13 @@ use egui::{
 };
 
 use self::icons::{
-    paint_action, paint_back_arrow, paint_checkbox, paint_file, paint_folder, paint_icon,
-    paint_menu_icon, paint_play_badge,
+    paint_back_arrow, paint_checkbox, paint_file, paint_folder, paint_icon, paint_menu_icon,
+    paint_play_badge,
 };
 use crate::files::entries::{Entry, Kind};
 use crate::files::file_type::FileType;
 
-pub use self::icons::{ActionIcon, Icon};
+pub use self::icons::Icon;
 pub use self::marquee::{Marquee, body, measure};
 pub use self::ring::{progress_ring, ring_accent};
 
@@ -229,7 +229,7 @@ pub fn picker_tile(
 pub fn action_tile(
     ui: &mut Ui,
     width: f32,
-    (icon, label): (ActionIcon, &str),
+    (icon, label): (Icon, &str),
     highlight: Highlight,
     enabled: bool,
     dot: bool,
@@ -245,13 +245,19 @@ pub fn action_tile(
             color.lerp_to_gamma(card_fill(visuals), 1.0 - HIDDEN_OPACITY)
         }
     };
-    let icon_rect = tile_icon_rect(rect);
-    paint_action(ui.painter(), icon_rect, icon, fade);
-    let text_color = fade(if highlight == Highlight::Focused {
+    let text = if highlight == Highlight::Focused {
         visuals.selection.stroke.color
     } else {
         visuals.text_color()
-    });
+    };
+    paint_menu_icon(
+        ui.painter(),
+        tile_icon_rect(rect),
+        icon,
+        (text, card_fill(visuals)),
+        fade,
+    );
+    let text_color = fade(text);
     paint_tile_label(ui, rect, label, text_color);
     if dot {
         paint_tile_dot(ui, rect);
@@ -521,7 +527,7 @@ pub fn option_tile(
         pos2(rect.center().x, rect.top() + 12.0 + OPTION_ICON / 2.0),
         Vec2::splat(OPTION_ICON),
     );
-    paint_menu_icon(painter, icon_rect, icon, color, background);
+    paint_menu_icon(painter, icon_rect, icon, (color, background), |c| c);
 
     let mut job = LayoutJob::simple(
         label.to_owned(),

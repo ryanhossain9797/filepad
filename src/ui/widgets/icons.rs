@@ -1,37 +1,25 @@
 use egui::{Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 
-use crate::ui::scale::ZoomAction;
-
 mod action;
 mod file;
 mod glyph;
 mod menu;
 mod player;
 
-pub(super) use self::action::paint_action;
 pub(super) use self::file::{paint_file, paint_page};
 pub(super) use self::glyph::paint_icon;
 pub(super) use self::menu::paint_menu_icon;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ActionIcon {
+pub enum Icon {
     NewFile,
     NewFolder,
     Terminal,
-    Paste,
-    Extract,
-    Eject,
     EmptyTrash,
     Select(bool),
-    Zoom(ZoomAction),
-    Hidden(bool),
     Updates,
     Folder,
     Log,
-}
-
-#[derive(Clone, Copy)]
-pub enum Icon {
     Cut,
     Copy,
     Extract,
