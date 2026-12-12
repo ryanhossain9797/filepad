@@ -6,7 +6,8 @@ use egui::Ui;
 use super::sidebar::SidebarRow;
 use super::{Filepad, Overlay, Screen};
 use crate::platform::storage::Volume;
-use crate::ui::popup::{DrivePopup, Outcome};
+use crate::ui::popup::{Choice, Header, Outcome, Popup};
+use crate::ui::widgets::Icon;
 
 impl Filepad {
     pub(super) fn open_volume(&mut self, index: usize) {
@@ -53,24 +54,28 @@ impl Filepad {
     pub(super) fn open_drive_popup(&mut self, row: usize) {
         if let SidebarRow::Volume(index) = self.sidebar_row(row) {
             let id = self.storage.volumes()[index].id.clone();
-            self.show_overlay(Overlay::Drive(DrivePopup::new(id)));
+            let popup = Popup::new(
+                "drive-popup",
+                vec![Choice::new((), (Icon::Eject, "Remove safely"))],
+            );
+            self.show_overlay(Overlay::Drive { id, popup });
         }
     }
 
     pub(super) fn drive_popup(&mut self, ui: &Ui) {
-        let Screen::Browser(Overlay::Drive(popup)) = &self.screen else {
+        let Screen::Browser(Overlay::Drive { id, .. }) = &self.screen else {
             return;
         };
-        let Some(volume) = self.storage.volumes().iter().find(|v| v.id == popup.id) else {
+        let Some(volume) = self.storage.volumes().iter().find(|v| v.id == *id) else {
             self.close_overlay();
             return;
         };
         let label = volume.label.clone();
         let detail = self.drive_detail(volume);
-        let Screen::Browser(Overlay::Drive(popup)) = &mut self.screen else {
+        let Screen::Browser(Overlay::Drive { popup, .. }) = &mut self.screen else {
             return;
         };
-        let outcome = popup.show(ui.ctx(), &label, &detail);
+        let outcome = popup.show(ui.ctx(), &Header::Text(&label, &detail));
         self.on_drive_popup(outcome);
     }
 
@@ -98,8 +103,8 @@ impl Filepad {
             Outcome::Stay => {}
             Outcome::Close => self.close_overlay(),
             Outcome::Run(()) => {
-                if let Overlay::Drive(popup) = self.take_overlay() {
-                    self.remove_safely(&popup.id);
+                if let Overlay::Drive { id, .. } = self.take_overlay() {
+                    self.remove_safely(&id);
                 }
             }
         }

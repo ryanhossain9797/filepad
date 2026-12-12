@@ -3,21 +3,18 @@ use std::path::{Path, PathBuf};
 
 use egui::Ui;
 
-use super::staging::{StageOp, Staged};
+use super::item_menu::{Context, ItemAction, ItemMenu, Subject};
+use super::staging::{StageAction, StageOp, Staged};
 use super::{Filepad, Focus, Overlay, Screen, display_name, entries_at};
 use crate::embedded::editor::Editor;
 use crate::embedded::viewer::{self, Viewer};
 use crate::embedded::{EmbeddedApp, NameApp};
-use crate::files::archive;
 use crate::files::entries::{self, Entry, Kind};
-use crate::files::file_type::FileType;
+use crate::files::facts::Facts;
 use crate::files::operation::Operation;
 use crate::files::ops::{self, Conflict};
 use crate::files::trash;
-use crate::platform::steam_client;
-use crate::ui::popup::{
-    FileFacts, Header, ItemAction, ItemPopup, Outcome, StageAction, StagePopup, Subject,
-};
+use crate::ui::popup::{Header, Outcome, Popup};
 
 impl Filepad {
     pub(super) fn popup_targets(&self) -> Vec<PathBuf> {
@@ -44,24 +41,23 @@ impl Filepad {
             return;
         }
         let entries = entries_at(&self.entries, &targets);
-        let in_trash = self.in_trash();
+        if self.in_trash() {
+            self.show_overlay(Overlay::Item(ItemMenu::trashed(targets)));
+            return;
+        }
         let subjects: Vec<Subject> = entries
             .iter()
             .map(|entry| match entry.kind {
-                _ if in_trash => Subject::Trashed,
-                Kind::File => Subject::File(FileFacts {
-                    archive: archive::is_archive(&entry.path),
-                    playable: matches!(entry.file_type, FileType::Video | FileType::Audio),
-                    viewable: entry.viewable(),
-                    add_to_steam: self.steam.is_some() && steam_client::can_add(&entry.path),
-                    make_executable: ops::can_make_executable(&entry.path),
-                }),
+                Kind::File => Subject::File(Facts::of(entry)),
                 Kind::Folder | Kind::Parent => Subject::Folder {
                     in_sidebar: self.folder_index(&entry.path).is_some(),
                 },
             })
             .collect();
-        self.show_overlay(Overlay::Item(ItemPopup::new(targets, &subjects)));
+        let context = Context {
+            steam: self.steam.is_some(),
+        };
+        self.show_overlay(Overlay::Item(ItemMenu::new(targets, &subjects, context)));
     }
 
     pub(super) fn unstage(&mut self) {
@@ -73,17 +69,17 @@ impl Filepad {
 
     pub(super) fn open_stage_popup(&mut self) {
         if let Some(staged) = &self.staged {
-            let popup = StagePopup::new(staged.op.actions());
+            let popup = Popup::new("stage-popup", staged.op.choices());
             self.show_overlay(Overlay::Stage(popup));
         }
     }
 
     pub(super) fn item_popup(&mut self, ui: &Ui) {
-        let Screen::Browser(Overlay::Item(popup)) = &self.screen else {
+        let Screen::Browser(Overlay::Item(menu)) = &self.screen else {
             return;
         };
-        let targets = entries_at(&self.entries, &popup.targets);
-        if targets.len() != popup.targets.len() {
+        let targets = entries_at(&self.entries, &menu.targets);
+        if targets.len() != menu.targets.len() {
             self.close_overlay();
             return;
         }
@@ -91,15 +87,15 @@ impl Filepad {
             [one] => self.detail(one),
             many => entries::summary(many.iter().copied()),
         };
-        let Screen::Browser(Overlay::Item(popup)) = &mut self.screen else {
+        let Screen::Browser(Overlay::Item(menu)) = &mut self.screen else {
             return;
         };
-        let targets = entries_at(&self.entries, &popup.targets);
+        let targets = entries_at(&self.entries, &menu.targets);
         let header = match targets.as_slice() {
             [one] => Header::One(one, detail, self.thumbnails.get(one)),
             many => Header::Many(many.len(), detail),
         };
-        let outcome = popup.show(ui.ctx(), &header);
+        let outcome = menu.popup.show(ui.ctx(), &header);
         self.on_popup(outcome);
     }
 
@@ -108,8 +104,8 @@ impl Filepad {
             Outcome::Stay => {}
             Outcome::Close => self.close_overlay(),
             Outcome::Run(action) => {
-                if let Overlay::Item(popup) = self.take_overlay() {
-                    self.run(action, popup.targets);
+                if let Overlay::Item(menu) = self.take_overlay() {
+                    self.run(action, menu.targets);
                 }
             }
         }
@@ -189,9 +185,6 @@ impl Filepad {
 
     fn run_on_one(&mut self, action: ItemAction, one: &Entry) {
         match action {
-            ItemAction::AddToSidebar if one.kind != Kind::Folder => {
-                self.show_error(format!("{} isn't a folder", one.name));
-            }
             ItemAction::AddToSidebar => {
                 self.leave_select_mode();
                 self.add_folder(one.path.clone());

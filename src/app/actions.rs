@@ -2,11 +2,11 @@ use egui::Context;
 
 use std::path::{Path, PathBuf};
 
+use super::item_menu::ItemMenu;
 use super::{Filepad, Overlay, Page, View};
 use crate::embedded::{EmbeddedApp, NameApp};
 use crate::files::entries::{Entry, Kind};
 use crate::logfile;
-use crate::ui::popup::{ItemAction, ItemPopup};
 use crate::ui::scale::ZoomAction;
 use crate::ui::widgets::Icon;
 
@@ -266,8 +266,7 @@ impl Filepad {
                     self.show_info("The Trash is already empty");
                 } else {
                     self.leave_select_mode();
-                    let popup = ItemPopup::confirm(everything, ItemAction::Delete);
-                    self.show_overlay(Overlay::Item(popup));
+                    self.show_overlay(Overlay::Item(ItemMenu::empty_trash(everything)));
                 }
             }
             Action::RemoveDrive => match self.here_volume().map(|volume| volume.id.clone()) {

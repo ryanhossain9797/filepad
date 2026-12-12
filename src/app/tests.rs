@@ -15,13 +15,14 @@ use egui_kittest::kittest::Queryable;
 use rstest::rstest;
 
 use super::actions::{Action, Tile};
+use super::item_menu::{ItemAction, ItemMenu};
 use super::{Filepad, Focus, Overlay, Page, Screen, View};
 use crate::embedded::updater::Phase;
 use crate::embedded::{Control, EmbeddedApp};
 use crate::files::operation::{Operation, Task};
 use crate::input::gamepad::{Gamepads, PadButton, PadEvent};
 use crate::settings::Settings;
-use crate::ui::popup::ItemPopup;
+use crate::ui::popup::Popup;
 use crate::ui::widgets;
 
 struct Pad {
@@ -78,11 +79,15 @@ impl Pad {
         self.harness.state()
     }
 
-    fn item_popup(&self) -> Option<&ItemPopup> {
+    fn item_menu(&self) -> Option<&ItemMenu> {
         match &self.app().screen {
-            Screen::Browser(Overlay::Item(popup)) => Some(popup),
+            Screen::Browser(Overlay::Item(menu)) => Some(menu),
             _ => None,
         }
+    }
+
+    fn item_popup(&self) -> Option<&Popup<ItemAction>> {
+        self.item_menu().map(|menu| &menu.popup)
     }
 
     fn pick(&mut self, label: &str) {
@@ -885,12 +890,12 @@ fn the_player_controls_enter_fullscreen_and_b_leaves_it_back_to_the_video_in_the
 fn a_on_a_file_opens_the_same_menu_as_start() {
     let mut pad = Pad::new(one_file("notes.txt"));
     pad.press(A);
-    let targets = pad.item_popup().unwrap().targets.clone();
+    let targets = pad.item_menu().unwrap().targets.clone();
     assert_eq!(targets, [pad.path("notes.txt")]);
     assert!(pad.app().app().is_none());
     pad.press(B);
     pad.press(Start);
-    assert_eq!(pad.item_popup().unwrap().targets, targets);
+    assert_eq!(pad.item_menu().unwrap().targets, targets);
     pad.press(B);
     pad.harness.get_by_label("notes.txt").click();
     pad.harness.run_steps(3);

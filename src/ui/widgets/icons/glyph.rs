@@ -1,6 +1,6 @@
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 
-use super::{Icon, paint_menu_icon};
+use super::{Icon, paint_art};
 
 pub(in crate::ui::widgets) fn paint_icon(
     painter: &Painter,
@@ -17,7 +17,7 @@ pub(in crate::ui::widgets) fn paint_icon(
         | Icon::Select(_)
         | Icon::Updates
         | Icon::Folder
-        | Icon::Log => paint_menu_icon(painter, rect, icon, (color, background), |c| c),
+        | Icon::Log => paint_art(painter, rect, icon, (color, background), |c| c),
         Icon::Cut => paint_scissors(painter, rect, color),
         Icon::Copy => paint_copy(painter, rect, color, background),
         Icon::Extract => paint_extract(painter, rect, color, false),

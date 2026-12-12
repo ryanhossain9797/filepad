@@ -2,8 +2,29 @@ use std::path::PathBuf;
 
 use crate::files::entries::{self, Entry};
 use crate::files::ops::Conflict;
-use crate::ui::popup::{Header, StageAction};
+use crate::ui::popup::{Choice, Header};
 use crate::ui::widgets::Icon;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum StageAction {
+    Paste(Conflict),
+    Extract(Conflict),
+    Clear,
+}
+
+impl StageAction {
+    fn option(self) -> (Icon, &'static str) {
+        match self {
+            StageAction::Paste(Conflict::Overwrite) => (Icon::PasteOver, "Paste (overwrite)"),
+            StageAction::Paste(Conflict::Fail) => (Icon::Paste, "Paste"),
+            StageAction::Paste(Conflict::Rename) => (Icon::Rename, "Paste (rename)"),
+            StageAction::Extract(Conflict::Overwrite) => (Icon::ExtractOver, "Extract (overwrite)"),
+            StageAction::Extract(Conflict::Fail) => (Icon::Extract, "Extract"),
+            StageAction::Extract(Conflict::Rename) => (Icon::Rename, "Extract (rename)"),
+            StageAction::Clear => (Icon::Clear, "Clear"),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StageOp {
@@ -27,8 +48,8 @@ impl StageOp {
         }
     }
 
-    pub fn actions(self) -> &'static [StageAction] {
-        match self {
+    pub fn choices(self) -> Vec<Choice<StageAction>> {
+        let actions: &[StageAction] = match self {
             StageOp::Cut | StageOp::Copy => &[
                 StageAction::Paste(Conflict::Overwrite),
                 StageAction::Paste(Conflict::Fail),
@@ -41,7 +62,11 @@ impl StageOp {
                 StageAction::Extract(Conflict::Rename),
                 StageAction::Clear,
             ],
-        }
+        };
+        actions
+            .iter()
+            .map(|&action| Choice::new(action, action.option()))
+            .collect()
     }
 }
 

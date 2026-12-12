@@ -15,7 +15,7 @@ const GREEN: Color32 = Color32::from_rgb(0x5B, 0xBF, 0x6A);
 const GOLD: Color32 = Color32::from_rgb(0xF2, 0xC1, 0x4E);
 const PAPER: Color32 = Color32::from_rgb(0xE5, 0xEF, 0xFA);
 
-pub(in crate::ui::widgets) fn paint_menu_icon(
+pub(in crate::ui::widgets) fn paint_art(
     p: &Painter,
     r: Rect,
     icon: Icon,

@@ -5,9 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rstest::rstest;
-
-use super::{AddError, Steam, can_add, detect, url};
+use super::{AddError, Steam, detect, url};
 
 fn executable(path: &Path, contents: &[u8]) {
     fs::write(path, contents).unwrap();
@@ -47,31 +45,6 @@ fn the_native_client_in_a_program_folder_wins_then_the_flatpak_then_nothing() {
         detect(path, &[apps]),
         Some(Steam::Native(bin.join("steam")))
     );
-}
-
-#[rstest]
-#[case("game.desktop", true)]
-#[case("Setup.EXE", true)]
-#[case("Game.AppImage", true)]
-#[case("run.sh", true)]
-#[case("movie.mp4", false)]
-#[case("plain.AppImage", false)]
-#[case("folder.exe", false)]
-#[case("missing", false)]
-fn only_launchable_files_can_be_added_judged_by_their_contents(
-    #[case] name: &str,
-    #[case] addable: bool,
-) {
-    let tmp = tempfile::tempdir().unwrap();
-    let file = |name: &str| tmp.path().join(name);
-    fs::write(file("game.desktop"), "[Desktop Entry]\n").unwrap();
-    fs::write(file("Setup.EXE"), "MZ").unwrap();
-    executable(&file("Game.AppImage"), b"\x7fELF\x02\x01");
-    executable(&file("run.sh"), b"#!/bin/sh\necho hi\n");
-    executable(&file("movie.mp4"), b"\0\0\0\x18ftypmp42");
-    fs::write(file("plain.AppImage"), b"\x7fELF\x02\x01").unwrap();
-    fs::create_dir(file("folder.exe")).unwrap();
-    assert_eq!(can_add(&file(name)), addable, "{name}");
 }
 
 #[test]

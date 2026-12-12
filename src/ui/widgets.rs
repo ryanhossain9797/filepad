@@ -9,7 +9,7 @@ use egui::{
 };
 
 use self::icons::{
-    paint_back_arrow, paint_checkbox, paint_file, paint_folder, paint_icon, paint_menu_icon,
+    paint_art, paint_back_arrow, paint_checkbox, paint_file, paint_folder, paint_icon,
     paint_play_badge,
 };
 use crate::files::entries::{Entry, Kind};
@@ -250,7 +250,7 @@ pub fn action_tile(
     } else {
         visuals.text_color()
     };
-    paint_menu_icon(
+    paint_art(
         ui.painter(),
         tile_icon_rect(rect),
         icon,
@@ -536,7 +536,7 @@ pub fn option_tile(
         pos2(rect.center().x, rect.top() + 12.0 + OPTION_ICON / 2.0),
         Vec2::splat(OPTION_ICON),
     );
-    paint_menu_icon(painter, icon_rect, icon, (ink, background), fade);
+    paint_art(painter, icon_rect, icon, (ink, background), fade);
 
     let mut job = LayoutJob::simple(
         label.to_owned(),

@@ -35,8 +35,8 @@ impl Filepad {
         }
         self.notice = None;
         match &mut self.screen {
-            Screen::Browser(Overlay::Item(popup)) => {
-                let outcome = popup.handle(input);
+            Screen::Browser(Overlay::Item(menu)) => {
+                let outcome = menu.popup.handle(input);
                 self.on_popup(outcome);
                 return;
             }
@@ -45,12 +45,12 @@ impl Filepad {
                 self.on_stage_popup(outcome);
                 return;
             }
-            Screen::Browser(Overlay::Drive(popup)) => {
+            Screen::Browser(Overlay::Drive { popup, .. }) => {
                 let outcome = popup.handle(input);
                 self.on_drive_popup(outcome);
                 return;
             }
-            Screen::Browser(Overlay::Folder(popup)) => {
+            Screen::Browser(Overlay::Folder { popup, .. }) => {
                 let outcome = popup.handle(input);
                 self.on_folder_popup(outcome);
                 return;

@@ -1,7 +1,6 @@
 use super::*;
 use crate::app::sidebar::SidebarRow;
 use crate::files::uri;
-use crate::ui::popup::FolderPopup;
 
 fn with_sidebar(names: &'static [&'static str]) -> impl FnOnce(&Path) {
     move |home: &Path| {
@@ -38,9 +37,9 @@ fn row(pad: &Pad) -> SidebarRow {
     pad.app().sidebar_row(pad.app().sidebar_sel)
 }
 
-fn folder_popup(pad: &Pad) -> Option<&FolderPopup> {
+fn folder_popup(pad: &Pad) -> Option<usize> {
     match &pad.app().screen {
-        Screen::Browser(Overlay::Folder(popup)) => Some(popup),
+        Screen::Browser(Overlay::Folder { index, .. }) => Some(*index),
         _ => None,
     }
 }
@@ -99,7 +98,7 @@ fn a_sidebar_folder_opens_with_a_and_start_removes_it() {
     to_sidebar(&mut pad);
     assert_eq!(row(&pad), SidebarRow::Folder(0));
     pad.press(Start);
-    assert_eq!(folder_popup(&pad).unwrap().index, 0);
+    assert_eq!(folder_popup(&pad), Some(0));
     pad.presses(&[Right, Right, A]);
     assert!(folder_popup(&pad).is_none());
     assert_eq!(

@@ -1,6 +1,7 @@
 mod actions;
 mod apps;
 mod input;
+mod item_menu;
 mod keyboard;
 mod popups;
 mod sidebar;
@@ -17,6 +18,9 @@ use ::trash::TrashItem;
 use egui::{Ui, ViewportCommand};
 
 use self::actions::{Action, Tile};
+use self::item_menu::ItemMenu;
+use self::sidebar::FolderAction;
+use self::staging::StageAction;
 use self::staging::Staged;
 use crate::dev::Tools;
 use crate::embedded::EmbeddedApp;
@@ -35,7 +39,7 @@ use crate::platform::storage::{MountRequest, Storage};
 use crate::settings::{Settings, SidebarFolder};
 use crate::ui::keyboard::{Keyboard, Press};
 use crate::ui::layout::Layout;
-use crate::ui::popup::{DrivePopup, FolderPopup, ItemPopup, StagePopup};
+use crate::ui::popup::Popup;
 use crate::ui::scale::Scale;
 use crate::ui::thumbnails::Thumbnails;
 use crate::update::{Release, Update};
@@ -99,10 +103,16 @@ enum Screen {
 
 enum Overlay {
     None,
-    Item(ItemPopup),
-    Stage(StagePopup),
-    Drive(DrivePopup),
-    Folder(FolderPopup),
+    Item(ItemMenu),
+    Stage(Popup<StageAction>),
+    Drive {
+        id: String,
+        popup: Popup<()>,
+    },
+    Folder {
+        index: usize,
+        popup: Popup<FolderAction>,
+    },
 }
 
 struct Session {
@@ -732,8 +742,8 @@ impl eframe::App for Filepad {
                 match &self.screen {
                     Screen::Browser(Overlay::Item(_)) => self.item_popup(ui),
                     Screen::Browser(Overlay::Stage(_)) => self.stage_popup(ui),
-                    Screen::Browser(Overlay::Drive(_)) => self.drive_popup(ui),
-                    Screen::Browser(Overlay::Folder(_)) => self.folder_popup(ui),
+                    Screen::Browser(Overlay::Drive { .. }) => self.drive_popup(ui),
+                    Screen::Browser(Overlay::Folder { .. }) => self.folder_popup(ui),
                     _ => {}
                 }
             }

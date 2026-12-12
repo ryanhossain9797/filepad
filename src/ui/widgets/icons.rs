@@ -1,14 +1,14 @@
 use egui::{Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 
 mod action;
+mod art;
 mod file;
 mod glyph;
-mod menu;
 mod player;
 
+pub(super) use self::art::paint_art;
 pub(super) use self::file::{paint_file, paint_page};
 pub(super) use self::glyph::paint_icon;
-pub(super) use self::menu::paint_menu_icon;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Icon {

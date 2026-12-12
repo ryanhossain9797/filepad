@@ -572,7 +572,7 @@ fn start_on_a_drive_removes_it_safely_after_leaving_it() {
     pad.presses(&[Left, Start]);
     assert!(matches!(
         pad.app().screen,
-        Screen::Browser(Overlay::Drive(_))
+        Screen::Browser(Overlay::Drive { .. })
     ));
     pad.press(A);
     assert_eq!(releases.try_recv().unwrap(), "usb");

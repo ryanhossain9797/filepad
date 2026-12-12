@@ -8,8 +8,8 @@ use super::{
 use crate::embedded::{EmbeddedApp, NameApp};
 use crate::input::Input;
 use crate::settings::SidebarFolder;
-use crate::ui::popup::{FolderAction, FolderPopup, Outcome};
-use crate::ui::widgets::{self, Mark};
+use crate::ui::popup::{Choice, Header, Outcome, Popup};
+use crate::ui::widgets::{self, Icon, Mark};
 
 const SEPARATOR: f32 = 6.0;
 
@@ -268,13 +268,20 @@ impl Filepad {
     fn open_sidebar_popup(&mut self, row: usize) {
         match self.sidebar_row(row) {
             SidebarRow::Volume(_) => self.open_drive_popup(row),
-            SidebarRow::Folder(i) => self.show_overlay(Overlay::Folder(FolderPopup::new(i))),
+            SidebarRow::Folder(i) => self.show_overlay(Overlay::Folder {
+                index: i,
+                popup: folder_popup(),
+            }),
             _ => {}
         }
     }
 
     pub(super) fn add_folder(&mut self, path: PathBuf) {
         let name = own_name(&path);
+        if !path.is_dir() {
+            self.show_error(format!("{name} isn't a folder"));
+            return;
+        }
         if self.folder_index(&path).is_some() {
             self.show_info(format!("{name} is already in the sidebar"));
             return;
@@ -380,18 +387,18 @@ impl Filepad {
     }
 
     pub(super) fn folder_popup(&mut self, ui: &Ui) {
-        let Screen::Browser(Overlay::Folder(popup)) = &self.screen else {
+        let Screen::Browser(Overlay::Folder { index, .. }) = &self.screen else {
             return;
         };
-        let Some(folder) = self.folders().get(popup.index) else {
+        let Some(folder) = self.folders().get(*index) else {
             self.close_overlay();
             return;
         };
         let (name, detail) = (shown_name(folder), folder.path.display().to_string());
-        let Screen::Browser(Overlay::Folder(popup)) = &mut self.screen else {
+        let Screen::Browser(Overlay::Folder { popup, .. }) = &mut self.screen else {
             return;
         };
-        let outcome = popup.show(ui.ctx(), &name, &detail);
+        let outcome = popup.show(ui.ctx(), &Header::Text(&name, &detail));
         self.on_folder_popup(outcome);
     }
 
@@ -400,16 +407,16 @@ impl Filepad {
             Outcome::Stay => {}
             Outcome::Close => self.close_overlay(),
             Outcome::Run(action) => {
-                if let Overlay::Folder(popup) = self.take_overlay() {
+                if let Overlay::Folder { index, .. } = self.take_overlay() {
                     match action {
-                        FolderAction::Move => self.start_move(popup.index),
+                        FolderAction::Move => self.start_move(index),
                         FolderAction::Rename => {
-                            if let Some(folder) = self.folders().get(popup.index) {
+                            if let Some(folder) = self.folders().get(index) {
                                 let app = NameApp::label(folder.path.clone(), shown_name(folder));
                                 self.open_app(EmbeddedApp::Name(app));
                             }
                         }
-                        FolderAction::Remove => self.remove_folder(popup.index),
+                        FolderAction::Remove => self.remove_folder(index),
                     }
                 }
             }
@@ -594,4 +601,22 @@ fn footer_height(ui: &Ui) -> f32 {
     (widgets::SIDEBAR_ROW_HEIGHT + ui.spacing().item_spacing.y)
         + ui.text_style_height(&egui::TextStyle::Body)
         + 16.0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FolderAction {
+    Move,
+    Rename,
+    Remove,
+}
+
+fn folder_popup() -> Popup<FolderAction> {
+    Popup::new(
+        "folder-popup",
+        vec![
+            Choice::new(FolderAction::Move, (Icon::Move, "Move")),
+            Choice::new(FolderAction::Rename, (Icon::Rename, "Rename")),
+            Choice::new(FolderAction::Remove, (Icon::Clear, "Remove from sidebar")),
+        ],
+    )
 }
