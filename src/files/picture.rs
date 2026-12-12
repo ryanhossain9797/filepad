@@ -6,6 +6,8 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 use jxl_oxide::integration::JxlDecoder;
 
+use crate::files::file_type;
+
 mod svg;
 
 const RASTER: [&str; 10] = [
@@ -16,6 +18,16 @@ const JXL_CODESTREAM: &[u8] = &[0xFF, 0x0A];
 const JXL_CONTAINER: &[u8] = &[
     0, 0, 0, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A,
 ];
+const DECODED: [ImageFormat; 7] = [
+    ImageFormat::Png,
+    ImageFormat::Jpeg,
+    ImageFormat::Gif,
+    ImageFormat::WebP,
+    ImageFormat::Bmp,
+    ImageFormat::Tiff,
+    ImageFormat::Ico,
+];
+const GZIP: &[u8] = &[0x1F, 0x8B];
 const MAX_SIDE: u32 = 16_384;
 const MAX_ALLOC: u64 = 512 << 20;
 const JXL_MAX_ALLOC: u64 = 2 << 30;
@@ -59,6 +71,27 @@ pub fn viewable(path: &Path) -> bool {
     has_extension(path, &RASTER) || has_extension(path, &VECTOR)
 }
 
+fn raster(start: &[u8]) -> bool {
+    start.starts_with(JXL_CODESTREAM)
+        || start.starts_with(JXL_CONTAINER)
+        || image::guess_format(start).is_ok_and(|format| DECODED.contains(&format))
+}
+
+fn svg(path: &Path, start: &[u8]) -> bool {
+    if start.starts_with(GZIP) {
+        return has_extension(path, &["svgz"]);
+    }
+    let Some(text) = file_type::text(start) else {
+        return false;
+    };
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    (text.starts_with('<') && text.contains("<svg")) || has_extension(path, &VECTOR)
+}
+
+pub fn viewable_contents(path: &Path, start: &[u8]) -> bool {
+    raster(start) || svg(path, start)
+}
+
 fn limits(max_alloc: u64) -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
@@ -71,11 +104,11 @@ pub fn decode(path: &Path, max_side: u32) -> Result<Picture, Error> {
     if !std::fs::metadata(path)?.is_file() {
         return Err(Error::NotAFile);
     }
-    if has_extension(path, &VECTOR) {
-        return svg::render(path, max_side.min(MAX_SIDE));
-    }
     let mut file = BufReader::new(File::open(path)?);
     let start = file.fill_buf()?;
+    if !raster(start) && svg(path, start) {
+        return svg::render(path, max_side.min(MAX_SIDE));
+    }
     let (decoder, orientation): (Box<dyn ImageDecoder>, _) =
         if start.starts_with(JXL_CODESTREAM) || start.starts_with(JXL_CONTAINER) {
             let mut decoder = JxlDecoder::new(file)?;

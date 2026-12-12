@@ -1072,3 +1072,61 @@ fn a_single_rar_named_like_a_part_keeps_its_name() {
     let extracted = quietly(&archive, tmp.path(), None).unwrap();
     assert_eq!(extracted.output, tmp.path().join("notes.part2"));
 }
+
+#[rstest]
+#[case::gzipped_tar_without_a_name("bundle", gzip(&tar_bytes(&[("photos/a.txt", "alpha")])), "photos")]
+#[case::gzipped_tar_named_gz("photos.gz", gzip(&tar_bytes(&[("a.txt", "alpha"), ("b.txt", "beta")])), "photos")]
+#[case::xz_tar_named_zip("wrong.zip", xz(&tar_bytes(&[("photos/a.txt", "alpha")])), "photos")]
+fn the_contents_decide_the_format_whatever_the_name(
+    #[case] name: &str,
+    #[case] bytes: Vec<u8>,
+    #[case] output: &str,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join(name);
+    fs::write(&archive, bytes).unwrap();
+    let dest = tmp.path().join("out");
+    fs::create_dir(&dest).unwrap();
+    let extracted = quietly(&archive, &dest, None).unwrap();
+    assert_eq!(extracted.output, dest.join(output));
+    assert_eq!(read(&dest.join(output).join("a.txt")), "alpha");
+}
+
+#[test]
+fn a_zip_named_without_an_extension_extracts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("backup");
+    zip_of(&archive, &[("notes/a.txt", "alpha")]);
+    let dest = tmp.path().join("out");
+    fs::create_dir(&dest).unwrap();
+    assert!(is_archive(&archive));
+    assert_eq!(
+        quietly(&archive, &dest, None).unwrap().output,
+        dest.join("notes")
+    );
+}
+
+#[test]
+fn a_file_named_like_an_archive_that_isnt_one_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("photos.zip");
+    write(&archive, "just text");
+    assert!(!is_archive(&archive));
+    assert!(matches!(
+        quietly(&archive, tmp.path(), None),
+        Err(Error::NotArchive)
+    ));
+}
+
+#[test]
+fn a_gzipped_single_file_still_comes_out_as_that_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("log.txt.gz");
+    fs::write(&archive, gzip(b"line\n")).unwrap();
+    let dest = tmp.path().join("out");
+    fs::create_dir(&dest).unwrap();
+    assert_eq!(
+        quietly(&archive, &dest, None).unwrap().output,
+        dest.join("log.txt")
+    );
+}
