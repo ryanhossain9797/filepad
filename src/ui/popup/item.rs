@@ -181,6 +181,7 @@ pub struct ItemPopup {
     menu: Menu<Pick>,
     confirming: Option<Confirming>,
     only_confirm: bool,
+    fresh: bool,
 }
 
 impl ItemPopup {
@@ -234,6 +235,7 @@ impl ItemPopup {
             menu,
             confirming: None,
             only_confirm: false,
+            fresh: true,
         }
     }
 
@@ -292,6 +294,12 @@ impl ItemPopup {
         let id = egui::Id::unique("item-popup");
         let fade =
             ctx.animate_bool_with_time(id.with("confirm"), self.confirming.is_some(), FADE_SECONDS);
+        let remembered = id.with(("cols", matches!(header, Header::Many(..))));
+        if std::mem::take(&mut self.fresh)
+            && let Some(cols) = ctx.data(|data| data.get_temp::<usize>(remembered))
+        {
+            self.menu.cols = cols;
+        }
         let help = self.help();
         let count = self.targets.len();
         let cols = match &self.confirming {
@@ -324,6 +332,7 @@ impl ItemPopup {
                 }
             }
         });
+        ctx.data_mut(|data| data.insert_temp(remembered, self.menu.cols));
         if backdrop_clicked {
             outcome = Outcome::Close;
         }

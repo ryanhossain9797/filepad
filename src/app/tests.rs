@@ -926,13 +926,22 @@ fn incomplete_menu_rows_align_left_and_navigation_follows_the_visible_columns() 
     assert_eq!(pad.item_popup().unwrap().selected_label(), "Copy");
 }
 
-#[test]
-fn the_item_popup_fits_without_scrolling_at_1280_by_800() {
-    let mut pad = Pad::new(one_file("notes.txt"));
-    assert_eq!(
-        pad.harness.ctx.content_rect().size(),
-        egui::vec2(1280.0, 800.0)
-    );
+#[rstest]
+#[case::at_100_percent(100, 4)]
+#[case::at_120_percent(120, 5)]
+fn the_item_popup_adds_columns_instead_of_scrolling(#[case] zoom: u16, #[case] cols: usize) {
+    let mut pad = Pad::new(move |home| {
+        fs::write(home.join("notes.txt"), "hello").unwrap();
+        let config = home.join(".config/filepad");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("settings.toml"),
+            format!("show_hidden = false\n[displays]\n'Unknown display-1280x800' = {zoom}\n"),
+        )
+        .unwrap();
+    });
+    assert_eq!(pad.app().scale.percent(), zoom);
+    assert_eq!(pad.selected_name(), "notes.txt");
     pad.press(A);
     pad.harness.run_steps(5);
     pad.settle();
@@ -940,7 +949,9 @@ fn the_item_popup_fits_without_scrolling_at_1280_by_800() {
     let hint = pad.harness.get_by_label("A  Select    B  Close").rect();
     assert!(screen.contains_rect(hint));
     for label in pad.item_popup().unwrap().labels() {
-        for node in pad.harness.query_all_by_label(label) {
+        let nodes: Vec<_> = pad.harness.query_all_by_label(label).collect();
+        assert!(!nodes.is_empty(), "{label} isn't drawn");
+        for node in nodes {
             let tile = node.rect();
             assert!(
                 screen.contains_rect(tile),
@@ -952,6 +963,19 @@ fn the_item_popup_fits_without_scrolling_at_1280_by_800() {
             );
         }
     }
+    let labels = pad.item_popup().unwrap().labels();
+    let top = |label: &str| {
+        pad.harness
+            .query_all_by_label(label)
+            .last()
+            .unwrap()
+            .rect()
+            .top()
+    };
+    let first_row = labels
+        .iter()
+        .take_while(|l| (top(l) - top(labels[0])).abs() < 1.0);
+    assert_eq!(first_row.count(), cols);
 }
 
 fn name_text(pad: &Pad) -> String {

@@ -94,7 +94,7 @@ impl<A: Choice> Menu<A> {
     }
 
     fn show(&mut self, ui: &mut Ui, prompt: Option<egui::Rect>, room: egui::Vec2) -> Option<A> {
-        let cols = columns(self.actions.len(), room);
+        let cols = columns(self.actions.len(), room, ui.spacing().item_spacing.y);
         if cols != self.cols {
             self.cols = cols;
             self.follow = true;
@@ -119,12 +119,10 @@ impl<A: Choice> Menu<A> {
     }
 }
 
-fn columns(count: usize, room: egui::Vec2) -> usize {
-    let fit = |space: f32, tile: f32| {
-        (((space + OPTION_GAP) / (tile + OPTION_GAP)).floor() as usize).max(1)
-    };
-    let rows = fit(room.y, OPTION_TILE.y);
-    let widest = fit(room.x, OPTION_TILE.x).max(COLS);
+fn columns(count: usize, room: egui::Vec2, spacing: f32) -> usize {
+    let fit = |space: f32, pitch: f32| (((space + OPTION_GAP) / pitch).floor() as usize).max(1);
+    let rows = fit(room.y, OPTION_TILE.y + OPTION_GAP + spacing);
+    let widest = fit(room.x, OPTION_TILE.x + OPTION_GAP).max(COLS);
     count.div_ceil(rows).clamp(COLS, widest)
 }
 
