@@ -72,6 +72,20 @@ fn text_is_utf8_without_nul_bytes(#[case] name: &str, #[case] contents: &[u8], #
     assert_eq!(facts(tmp.path(), name).text, text, "{name}");
 }
 
+#[rstest]
+#[case("TODO", true, false)]
+#[case("empty.mp4", true, true)]
+fn an_empty_file_is_text_and_keeps_its_name_for_the_rest(
+    #[case] name: &str,
+    #[case] text: bool,
+    #[case] media: bool,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), name, b"", 0o644);
+    let facts = facts(tmp.path(), name);
+    assert_eq!((facts.text, facts.media), (text, media), "{name}");
+}
+
 #[test]
 fn a_multibyte_character_cut_by_the_read_still_counts_as_text() {
     let tmp = tempfile::tempdir().unwrap();
@@ -107,6 +121,17 @@ fn media_is_told_by_contents_and_by_name_only_when_they_are_unknown(
     b"<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
     true
 )]
+#[case(
+    "illustrator",
+    b"<?xml version=\"1.0\"?>\n<!-- Generator: Adobe Illustrator -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"x.dtd\" [\n<!ENTITY ns \"&#38;\">\n]>\n<svg version=\"1.1\">",
+    true
+)]
+#[case(
+    "page.html",
+    b"<!DOCTYPE html>\n<html><body><svg viewBox=\"0 0 1 1\"></svg></body></html>",
+    false
+)]
+#[case("notes", b"<svgfont is not an svg>", false)]
 #[case("d.heic", b"\0\0\0\x18ftypheic", false)]
 fn images_are_told_by_their_contents(
     #[case] name: &str,

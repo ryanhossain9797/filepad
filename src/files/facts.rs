@@ -31,9 +31,12 @@ impl Facts {
             .map(|mode| mode & 0o100 != 0);
         let start = meta
             .filter(fs::Metadata::is_file)
-            .and_then(|_| read_start(&entry.path))
-            .filter(|start| !start.is_empty());
+            .and_then(|_| read_start(&entry.path));
         match start {
+            Some(start) if start.is_empty() => Self {
+                text: true,
+                ..Self::from_name(entry, executable)
+            },
             Some(start) => Self::from_contents(entry, &start, executable),
             None => Self::from_name(entry, executable),
         }
@@ -45,7 +48,7 @@ impl Facts {
         let program = start.starts_with(b"\x7fELF") || start.starts_with(b"#!");
         let windows = start.starts_with(b"MZ")
             || (start.starts_with(COMPOUND) && has_extension(path, &["msi"]));
-        let archive = archive::is_archive(path);
+        let archive = archive::holds_archive(path, start);
         let viewable = picture::viewable_contents(path, start);
         let known = text.is_some() || program || windows || archive || viewable;
         let media = match file_type::media(start) {

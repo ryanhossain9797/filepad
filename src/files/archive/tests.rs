@@ -13,7 +13,7 @@ use super::Format;
 use super::Format::{Rar, SevenZ, Single, Tar, Zip};
 use super::compression::Compression::{Bzip2, Gzip, Lzip, Lzma, None as Plain, Xz, Zstd};
 use super::zip::zip_time;
-use super::{Error, Extracted, compress, extract, is_archive};
+use super::{Error, Extracted, compress, extract};
 use crate::files::ops::Conflict;
 
 fn at(secs: u64) -> SystemTime {
@@ -129,7 +129,11 @@ fn archives_are_recognised_by_their_longest_suffix_in_any_case(
     let got = super::format_of(Path::new(name));
     let got = got.as_ref().map(|(f, stem)| (*f, stem.to_str().unwrap()));
     assert_eq!(got, want, "{name}");
-    assert_eq!(is_archive(Path::new(name)), want.is_some(), "{name}");
+    assert_eq!(
+        super::detect(Path::new(name)).is_some(),
+        want.is_some(),
+        "{name}"
+    );
 }
 
 #[test]
@@ -1052,12 +1056,17 @@ fn a_later_part_is_found_by_name_and_only_for_rars() {
     assert_eq!(first("dl/game.part2.rar"), Some("dl/game.part1.rar".into()));
     assert_eq!(first("Game.PART03.RAR"), Some("Game.PART01.RAR".into()));
     assert_eq!(first("game.part10.cbr"), Some("game.part01.cbr".into()));
+    assert_eq!(first("dl/game.r00"), Some("dl/game.rar".into()));
+    assert_eq!(first("GAME.R12"), Some("GAME.RAR".into()));
     for name in [
         "game.part1.rar",
         "game.part01.rar",
         "game.part0.rar",
         "game.rar",
         "x.part2.zip",
+        "game.r",
+        "game.rx1",
+        ".r00",
     ] {
         assert_eq!(first(name), None, "{name}");
     }
@@ -1099,7 +1108,7 @@ fn a_zip_named_without_an_extension_extracts() {
     zip_of(&archive, &[("notes/a.txt", "alpha")]);
     let dest = tmp.path().join("out");
     fs::create_dir(&dest).unwrap();
-    assert!(is_archive(&archive));
+    assert!(super::detect(&archive).is_some());
     assert_eq!(
         quietly(&archive, &dest, None).unwrap().output,
         dest.join("notes")
@@ -1111,7 +1120,7 @@ fn a_file_named_like_an_archive_that_isnt_one_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let archive = tmp.path().join("photos.zip");
     write(&archive, "just text");
-    assert!(!is_archive(&archive));
+    assert!(super::detect(&archive).is_none());
     assert!(matches!(
         quietly(&archive, tmp.path(), None),
         Err(Error::NotArchive)
@@ -1129,4 +1138,27 @@ fn a_gzipped_single_file_still_comes_out_as_that_file() {
         quietly(&archive, &dest, None).unwrap().output,
         dest.join("log.txt")
     );
+}
+
+#[test]
+fn an_old_tar_without_ustar_named_tar_gz_still_extracts_as_a_folder() {
+    let mut builder = tar::Builder::new(Vec::new());
+    for name in ["a.txt", "b.txt"] {
+        let mut header = tar::Header::new_old();
+        header.set_size(5);
+        header.set_mode(0o644);
+        builder
+            .append_data(&mut header, name, &b"alpha"[..])
+            .unwrap();
+    }
+    let bytes = builder.into_inner().unwrap();
+    assert_ne!(bytes.get(257..262), Some(&b"ustar"[..]));
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("photos.tar.gz");
+    fs::write(&archive, gzip(&bytes)).unwrap();
+    let dest = tmp.path().join("out");
+    fs::create_dir(&dest).unwrap();
+    let extracted = quietly(&archive, &dest, None).unwrap();
+    assert_eq!(extracted.output, dest.join("photos"));
+    assert_eq!(read(&dest.join("photos").join("b.txt")), "alpha");
 }

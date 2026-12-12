@@ -145,18 +145,25 @@ fn same_kind(by_name: Format, by_content: Format) -> bool {
 }
 
 fn detect(path: &Path) -> Option<(Format, OsString)> {
-    let by_name = format_of(path);
     if !fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
-        return by_name;
+        return format_of(path);
     }
     let mut start = Vec::with_capacity(SNIFF);
-    let read =
-        fs::File::open(path).and_then(|file| file.take(SNIFF as u64).read_to_end(&mut start));
-    if read.is_err() {
-        return by_name;
+    match fs::File::open(path).and_then(|file| file.take(SNIFF as u64).read_to_end(&mut start)) {
+        Ok(_) => detect_in(path, &start),
+        Err(_) => format_of(path),
     }
-    let by_content = match magic(&start) {
-        Some(Format::Single(compression)) if holds_tar(path, compression) => {
+}
+
+fn detect_in(path: &Path, start: &[u8]) -> Option<(Format, OsString)> {
+    let by_name = format_of(path);
+    let by_content = match magic(start) {
+        Some(Format::Single(compression))
+            if by_name
+                .as_ref()
+                .is_some_and(|(format, _)| *format == Format::Tar(compression))
+                || holds_tar(path, compression) =>
+        {
             Format::Tar(compression)
         }
         Some(format) => format,
@@ -170,6 +177,9 @@ fn detect(path: &Path) -> Option<(Format, OsString)> {
 }
 
 pub fn first_part_of(path: &Path) -> Option<PathBuf> {
+    if let Some(first) = rar::numbered_volume_first(path.file_name()?) {
+        return Some(path.with_file_name(first));
+    }
     let (format, stem) = format_of(path)?;
     if format != Format::Rar {
         return None;
@@ -180,8 +190,8 @@ pub fn first_part_of(path: &Path) -> Option<PathBuf> {
     Some(path.with_file_name(first))
 }
 
-pub fn is_archive(path: &Path) -> bool {
-    detect(path).is_some()
+pub fn holds_archive(path: &Path, start: &[u8]) -> bool {
+    detect_in(path, start).is_some()
 }
 
 pub fn named_like_archive(path: &Path) -> bool {

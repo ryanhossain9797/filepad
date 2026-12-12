@@ -432,3 +432,28 @@ fn every_part_of_a_rar_set_ticked_together_extracts_once() {
     );
     assert!(tmp.path().join("multivol").is_dir());
 }
+
+#[test]
+fn every_volume_of_an_old_style_rar_set_ticked_together_extracts_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/rar");
+    let volumes: Vec<PathBuf> = ["rar", "r00", "r01", "r02"]
+        .iter()
+        .map(|extension| {
+            let name = format!("stored_multivol_rar300.{extension}");
+            fs::copy(data.join(&name), tmp.path().join(&name)).unwrap();
+            tmp.path().join(name)
+        })
+        .collect();
+    let ran = run(
+        Operation::Extract {
+            archives: volumes,
+            into: tmp.path().to_path_buf(),
+            conflict: Conflict::Fail,
+        },
+        vec![],
+    );
+    assert!(ran.result.is_ok(), "{:?}", ran.result);
+    let skipped = State::Skipped("Part of stored_multivol_rar300.rar".to_owned());
+    assert_eq!(ran.states[1..], [skipped.clone(), skipped.clone(), skipped]);
+}

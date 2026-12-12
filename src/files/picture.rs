@@ -84,8 +84,33 @@ fn svg(path: &Path, start: &[u8]) -> bool {
     let Some(text) = file_type::text(start) else {
         return false;
     };
-    let text = text.trim_start_matches('\u{feff}').trim_start();
-    (text.starts_with('<') && text.contains("<svg")) || has_extension(path, &VECTOR)
+    svg_root(text.trim_start_matches('\u{feff}')) || has_extension(path, &VECTOR)
+}
+
+fn svg_root(mut text: &str) -> bool {
+    loop {
+        text = text.trim_start();
+        let end = if text.starts_with("<?") {
+            text.find("?>").map(|at| at + 2)
+        } else if text.starts_with("<!--") {
+            text.find("-->").map(|at| at + 3)
+        } else if text.starts_with("<!") {
+            let close = text.find('>');
+            match text.find('[') {
+                Some(open) if close.is_none_or(|close| open < close) => {
+                    text.find("]>").map(|at| at + 2)
+                }
+                _ => close.map(|at| at + 1),
+            }
+        } else {
+            let rest = text.strip_prefix("<svg").unwrap_or_default();
+            return rest.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/');
+        };
+        match end {
+            Some(end) => text = &text[end..],
+            None => return false,
+        }
+    }
 }
 
 pub fn viewable_contents(path: &Path, start: &[u8]) -> bool {
