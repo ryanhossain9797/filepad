@@ -327,3 +327,15 @@ fn an_image_embedded_in_an_svg_beyond_the_size_limit_is_left_out() {
     let picture = decode(&svg_with_embedded_png(tmp.path(), 16_385, 1), 128).unwrap();
     assert_eq!(ink(&picture), 0);
 }
+
+#[test]
+fn images_are_decoded_by_their_contents_whatever_the_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drawing = tmp.path().join("drawing");
+    fs::write(&drawing, HALVES_SVG).unwrap();
+    assert_eq!(decode(&drawing, 128).unwrap().image.dimensions(), (128, 64));
+    let photo = tmp.path().join("photo.svg");
+    png(&tmp.path().join("photo.png"), 30, 10);
+    fs::rename(tmp.path().join("photo.png"), &photo).unwrap();
+    assert_eq!(decode(&photo, 128).unwrap().width, 30);
+}

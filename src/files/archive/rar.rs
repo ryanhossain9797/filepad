@@ -101,6 +101,25 @@ pub(super) fn first_part_stem(stem: &OsStr) -> OsString {
     unsafe { OsStr::from_encoded_bytes_unchecked(&stem.as_encoded_bytes()[..dot]) }.to_owned()
 }
 
+pub(super) fn numbered_volume_first(name: &OsStr) -> Option<OsString> {
+    let bytes = name.as_encoded_bytes();
+    let dot = bytes
+        .iter()
+        .rposition(|&b| b == b'.')
+        .filter(|&dot| dot > 0)?;
+    let extension = &bytes[dot + 1..];
+    let numbered = extension.len() >= 3
+        && extension[0].eq_ignore_ascii_case(&b'r')
+        && extension[1..].iter().all(u8::is_ascii_digit);
+    if !numbered {
+        return None;
+    }
+    let mut first = bytes[..=dot].to_vec();
+    first.extend_from_slice(if extension[0] == b'R' { b"RAR" } else { b"rar" });
+    // SAFETY: the name is its own bytes up to and including an ASCII '.', then ASCII letters. ~keep
+    Some(unsafe { OsString::from_encoded_bytes_unchecked(first) })
+}
+
 pub(super) fn first_part_name(stem: &OsStr, suffix: &[u8]) -> Option<OsString> {
     let (_, digits) = part_digits(stem)?;
     let bytes = stem.as_encoded_bytes();

@@ -156,7 +156,8 @@ scenario subtitle_sync \
 lures='printf "# mpv EDL v0\nhttp://192.0.2.1/a.mp4,0,1\n" >edl.mp4
 printf "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhttp://example.com/a.ts\n#EXT-X-ENDLIST\n" >hls.mp4
 printf "#EXTM3U\nhttp://example.com/b.mp4\n" >playlist.mp4'
-scenario offline "right right start $W a $W $W" '[[ -f edl.mp4 ]]' "$lures"
+scenario offline "right right start $W right right right right right right right right right a $W left left left left left left left left left left left left left a $W $W" \
+    '[[ -f edl.mp4 ]] && grep -qE "playback failed|media loaded" "$applog"' "$lures"
 
 audio=$root/tests/data/tone.flac
 scenario player_audio \

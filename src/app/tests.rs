@@ -1536,3 +1536,25 @@ fn the_decks_screen_fits_seven_tiles_a_row_with_nothing_left_over() {
         "rows: {rows:?}"
     );
 }
+
+#[test]
+fn the_menu_follows_what_a_file_contains_not_its_name() {
+    let mut pad = Pad::new(|home| {
+        let mut zip = zip::ZipWriter::new(fs::File::create(home.join("backup")).unwrap());
+        zip.start_file("notes/a.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zip, b"hello").unwrap();
+        zip.finish().unwrap();
+        fs::write(home.join("photo.png"), "not a picture").unwrap();
+    });
+    assert_eq!(pad.selected_name(), "backup");
+    pad.press(Start);
+    let enabled = pad.item_popup().unwrap().enabled_labels();
+    assert!(enabled.contains(&"Extract"), "{enabled:?}");
+    assert!(!enabled.contains(&"Edit"), "{enabled:?}");
+    pad.presses(&[B, Right, Start]);
+    assert_eq!(pad.selected_name(), "photo.png");
+    let enabled = pad.item_popup().unwrap().enabled_labels();
+    assert!(!enabled.contains(&"View"), "{enabled:?}");
+    assert!(enabled.contains(&"Edit"), "{enabled:?}");
+}

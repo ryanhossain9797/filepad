@@ -1,7 +1,8 @@
 use super::*;
 
 const PLAIN: Facts = Facts {
-    file_type: FileType::Text,
+    text: true,
+    media: false,
     archive: false,
     viewable: false,
     program: false,
@@ -61,16 +62,17 @@ fn a_plain_file_offers_rename_and_edit() {
 #[test]
 fn media_and_images_offer_play_and_view() {
     let video = Facts {
-        file_type: FileType::Video,
+        text: false,
+        media: true,
         ..PLAIN
     };
     let image = Facts {
-        file_type: FileType::Image,
+        text: false,
         viewable: true,
         ..PLAIN
     };
     let heic = Facts {
-        file_type: FileType::Image,
+        text: false,
         ..PLAIN
     };
     assert_eq!(available(&[file(video)], STEAM)[0], "Play");
@@ -171,4 +173,14 @@ fn trash_and_delete_ask_first_with_the_item_count() {
     assert_eq!(many.confirm.unwrap().prompt, "Move 3 items to Trash?");
     assert!(ItemAction::Copy.choice(1).confirm.is_none());
     assert!(ItemAction::Delete.choice(1).danger);
+}
+
+#[test]
+fn edit_needs_text() {
+    let binary = Facts {
+        text: false,
+        ..PLAIN
+    };
+    assert!(available(&[file(PLAIN)], STEAM).contains(&"Edit"));
+    assert!(!available(&[file(binary)], STEAM).contains(&"Edit"));
 }
