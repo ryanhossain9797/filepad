@@ -1,4 +1,4 @@
-use super::{Choice, Menu, Outcome, modal};
+use super::{Choice, Menu, Outcome, below, modal};
 use crate::input::Input;
 use crate::ui::widgets::Icon;
 
@@ -54,11 +54,13 @@ impl FolderPopup {
             ctx,
             egui::Id::unique("folder-popup"),
             "A  Select    B  Close",
-            |ui| {
+            self.menu.cols,
+            |ui, room| {
+                let top = ui.cursor().top();
                 ui.heading(label);
                 ui.label(detail);
                 ui.add_space(14.0);
-                if let Some(action) = self.menu.show(ui, None) {
+                if let Some(action) = self.menu.show(ui, None, below(ui, top, room)) {
                     outcome = Outcome::Run(action);
                 }
             },

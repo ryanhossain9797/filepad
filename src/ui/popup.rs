@@ -47,15 +47,24 @@ trait Choice: Copy {
 
 struct Menu<A> {
     actions: Vec<A>,
+    enabled: Vec<bool>,
     selected: usize,
+    cols: usize,
     follow: bool,
 }
 
 impl<A: Choice> Menu<A> {
     fn new(actions: Vec<A>) -> Self {
+        let enabled = vec![true; actions.len()];
+        Self::with(actions, enabled)
+    }
+
+    fn with(actions: Vec<A>, enabled: Vec<bool>) -> Self {
         Self {
+            selected: enabled.iter().position(|&on| on).unwrap_or(0),
             actions,
-            selected: 0,
+            enabled,
+            cols: COLS,
             follow: true,
         }
     }
@@ -64,54 +73,94 @@ impl<A: Choice> Menu<A> {
         self.actions[self.selected]
     }
 
+    fn selected_enabled(&self) -> bool {
+        self.enabled[self.selected]
+    }
+
     fn handle(&mut self, input: Input) -> Option<A> {
         self.follow = true;
-        let last = self.actions.len() - 1;
+        let (last, cols) = (self.actions.len() - 1, self.cols);
         match input {
             Input::Left => self.selected = self.selected.saturating_sub(1),
             Input::Right => self.selected = (self.selected + 1).min(last),
-            Input::Up if self.selected >= COLS => self.selected -= COLS,
-            Input::Down if self.selected / COLS < last / COLS => {
-                self.selected = (self.selected + COLS).min(last);
+            Input::Up if self.selected >= cols => self.selected -= cols,
+            Input::Down if self.selected / cols < last / cols => {
+                self.selected = (self.selected + cols).min(last);
             }
-            Input::Confirm => return Some(self.selected()),
+            Input::Confirm if self.selected_enabled() => return Some(self.selected()),
             _ => {}
         }
         None
     }
 
-    fn show(&mut self, ui: &mut Ui, prompt: Option<egui::Rect>) -> Option<A> {
+    fn show(&mut self, ui: &mut Ui, prompt: Option<egui::Rect>, room: egui::Vec2) -> Option<A> {
+        let cols = columns(self.actions.len(), room);
+        if cols != self.cols {
+            self.cols = cols;
+            self.follow = true;
+            ui.ctx().request_repaint();
+        }
         let follow = std::mem::take(&mut self.follow);
-        let options: Vec<_> = self
+        let tiles: Vec<_> = self
             .actions
             .iter()
+            .zip(&self.enabled)
             .enumerate()
-            .map(|(i, &action)| (action.option(), i == self.selected, action.danger()))
+            .map(|(i, (&action, &enabled))| Tile {
+                option: action.option(),
+                highlighted: i == self.selected,
+                danger: action.danger(),
+                enabled,
+            })
             .collect();
-        let clicked = option_grid(ui, &options, follow, prompt)?;
+        let clicked = option_grid(ui, &tiles, cols, follow, prompt)?;
         self.selected = clicked;
-        Some(self.selected())
+        self.selected_enabled().then(|| self.selected())
     }
 }
 
-fn modal(ctx: &egui::Context, id: egui::Id, help: &str, contents: impl FnOnce(&mut Ui)) -> bool {
+fn columns(count: usize, room: egui::Vec2) -> usize {
+    let fit = |space: f32, tile: f32| {
+        (((space + OPTION_GAP) / (tile + OPTION_GAP)).floor() as usize).max(1)
+    };
+    let rows = fit(room.y, OPTION_TILE.y);
+    let widest = fit(room.x, OPTION_TILE.x).max(COLS);
+    count.div_ceil(rows).clamp(COLS, widest)
+}
+
+fn grid_width(cols: usize) -> f32 {
+    cols as f32 * OPTION_TILE.x + (cols - 1) as f32 * OPTION_GAP
+}
+
+fn modal(
+    ctx: &egui::Context,
+    id: egui::Id,
+    help: &str,
+    cols: usize,
+    contents: impl FnOnce(&mut Ui, egui::Vec2),
+) -> bool {
     let frame = egui::Frame::popup(&ctx.global_style());
     let available = ctx.content_rect().size() - frame.total_margin().sum() - vec2(16.0, 16.0);
     let response = dimmed(id).frame(frame).show(ctx, |ui| {
-        ui.set_width(WIDTH.min(available.x).max(1.0));
+        ui.set_width(grid_width(cols).max(WIDTH).min(available.x).max(1.0));
         let footer = ui.text_style_height(&egui::TextStyle::Small)
             + 12.0
             + ui.spacing().item_spacing.y * 2.0;
+        let height = (available.y - footer).max(1.0);
         egui::ScrollArea::vertical()
             .id_salt(id.with("contents"))
-            .max_height((available.y - footer).max(1.0))
+            .max_height(height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                ui.vertical_centered(contents);
+                ui.vertical_centered(|ui| contents(ui, vec2(available.x, height)));
             });
         ui.vertical_centered(|ui| hint(ui, help));
     });
     response.backdrop_response.clicked()
+}
+
+fn below(ui: &Ui, top: f32, room: egui::Vec2) -> egui::Vec2 {
+    room - vec2(0.0, ui.cursor().top() - top)
 }
 
 fn draw_header(ui: &mut Ui, header: &Header) {
@@ -154,9 +203,18 @@ fn hint(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).small().weak());
 }
 
+#[derive(Clone, Copy)]
+struct Tile<'a> {
+    option: (Icon, &'a str),
+    highlighted: bool,
+    danger: bool,
+    enabled: bool,
+}
+
 fn option_grid(
     ui: &mut Ui,
-    options: &[((Icon, &str), bool, bool)],
+    options: &[Tile],
+    cols: usize,
     follow: bool,
     prompt: Option<egui::Rect>,
 ) -> Option<usize> {
@@ -168,25 +226,33 @@ fn option_grid(
     let follow = follow || previous.is_none_or(|(rect, _, pending)| rect != viewport || pending);
     let mut pending = false;
     let mut focused = egui::Rect::NOTHING;
-    let grid_width = ui.available_width().min(WIDTH);
+    let span = ui.available_width().min(grid_width(cols).max(WIDTH));
     let tile_width = OPTION_TILE
         .x
-        .min(((grid_width - (COLS - 1) as f32 * OPTION_GAP) / COLS as f32).max(1.0));
+        .min(((span - (cols - 1) as f32 * OPTION_GAP) / cols as f32).max(1.0));
     let mut clicked = None;
-    for (row, chunk) in options.chunks(COLS).enumerate() {
-        let (rect, _) = ui.allocate_exact_size(vec2(grid_width, OPTION_TILE.y), Sense::hover());
-        let width = COLS as f32 * tile_width + (COLS - 1) as f32 * OPTION_GAP;
+    for (row, chunk) in options.chunks(cols).enumerate() {
+        let (rect, _) = ui.allocate_exact_size(vec2(span, OPTION_TILE.y), Sense::hover());
+        let width = cols as f32 * tile_width + (cols - 1) as f32 * OPTION_GAP;
         let left = rect.center().x - width / 2.0;
-        for (col, &(option, highlighted, danger)) in chunk.iter().enumerate() {
-            let tile = egui::Rect::from_min_size(
+        for (col, tile) in chunk.iter().enumerate() {
+            let rect = egui::Rect::from_min_size(
                 pos2(left + col as f32 * (tile_width + OPTION_GAP), rect.top()),
                 vec2(tile_width, OPTION_TILE.y),
             );
-            let index = row * COLS + col;
+            let index = row * cols + col;
             let id = ui.scope_id().with(("popup-option", index));
-            let response = widgets::option_tile(ui, tile, id, option, highlighted, danger);
-            if highlighted {
-                focused = prompt.map_or(tile, |prompt| prompt.union(tile));
+            let response = widgets::option_tile(
+                ui,
+                rect,
+                id,
+                tile.option,
+                tile.highlighted,
+                tile.danger,
+                tile.enabled,
+            );
+            if tile.highlighted {
+                focused = prompt.map_or(rect, |prompt| prompt.union(rect));
                 if follow {
                     ui.scroll_to_rect_animation(
                         focused,
@@ -203,7 +269,7 @@ fn option_grid(
                 clicked = Some(index);
             }
         }
-        if (row + 1) * COLS < options.len() {
+        if (row + 1) * cols < options.len() {
             ui.add_space(OPTION_GAP);
         }
     }

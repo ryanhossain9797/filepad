@@ -133,7 +133,7 @@ impl Filepad {
         let images: Vec<viewer::Image> = self
             .entries
             .iter()
-            .filter(|e| e.viewable())
+            .filter(|e| e.viewable() || e.path == path)
             .map(|e| viewer::Image {
                 path: e.path.clone(),
                 name: e.name.clone(),
@@ -181,27 +181,40 @@ impl Filepad {
                 let app = NameApp::compress(self.cwd.clone(), targets, title, single_file);
                 self.open_app(EmbeddedApp::Name(app));
             }
-            (ItemAction::AddToSidebar, [one]) => {
+            (ItemAction::Restore, _) => {}
+            (_, [one]) => self.run_on_one(action, one),
+            (_, _) => self.show_error(format!("{} works on one item at a time", action.label())),
+        }
+    }
+
+    fn run_on_one(&mut self, action: ItemAction, one: &Entry) {
+        match action {
+            ItemAction::AddToSidebar if one.kind != Kind::Folder => {
+                self.show_error(format!("{} isn't a folder", one.name));
+            }
+            ItemAction::AddToSidebar => {
                 self.leave_select_mode();
                 self.add_folder(one.path.clone());
             }
-            (ItemAction::Rename, [one]) => {
+            ItemAction::Rename => {
                 let app =
                     NameApp::rename(one.path.clone(), one.name.clone(), one.kind == Kind::File);
                 self.open_app(EmbeddedApp::Name(app));
             }
-            (ItemAction::AddToSteam, [one]) => {
-                if let Some(steam) = &self.steam {
-                    match steam.add(&one.path) {
-                        Ok(()) => self.show_info(format!("Asked Steam to add {}", one.name)),
-                        Err(why) => {
-                            self.show_error(format!("Couldn't add {} to Steam: {why}", one.name));
-                        }
+            ItemAction::AddToSteam => {
+                match self.steam.as_ref().map(|steam| steam.add(&one.path)) {
+                    Some(Ok(())) => self.show_info(format!("Asked Steam to add {}", one.name)),
+                    Some(Err(why)) => {
+                        self.show_error(format!("Couldn't add {} to Steam: {why}", one.name));
                     }
+                    None => self.show_error(format!(
+                        "Couldn't add {} to Steam: Steam isn't installed",
+                        one.name
+                    )),
                 }
                 self.leave_select_mode();
             }
-            (ItemAction::MakeExecutable, [one]) => {
+            ItemAction::MakeExecutable => {
                 match ops::make_executable(&one.path) {
                     Ok(()) => self.show_info(format!("Made {} executable", one.name)),
                     Err(why) => {
@@ -211,7 +224,7 @@ impl Filepad {
                 self.leave_select_mode();
                 self.reload();
             }
-            (ItemAction::Play, [one]) => {
+            ItemAction::Play => {
                 match self.video.open(
                     &one.path,
                     one.name.clone(),
@@ -225,25 +238,21 @@ impl Filepad {
                     Err(why) => self.show_error(format!("Can't play {}: {why}", one.name)),
                 }
             }
-            (ItemAction::View, [one]) => self.open_viewer(&one.path),
-            (ItemAction::Edit, [one]) => match Editor::open(&one.path, one.name.clone()) {
+            ItemAction::View => self.open_viewer(&one.path),
+            ItemAction::Edit => match Editor::open(&one.path, one.name.clone()) {
                 Ok(editor) => {
                     self.leave_select_mode();
                     self.open_app(EmbeddedApp::Editor(editor));
                 }
                 Err(why) => self.show_error(why),
             },
-            (
-                ItemAction::Rename
-                | ItemAction::AddToSteam
-                | ItemAction::AddToSidebar
-                | ItemAction::MakeExecutable
-                | ItemAction::Play
-                | ItemAction::View
-                | ItemAction::Edit
-                | ItemAction::Restore,
-                _,
-            ) => {}
+            ItemAction::Cut
+            | ItemAction::Copy
+            | ItemAction::Extract
+            | ItemAction::Trash
+            | ItemAction::Delete
+            | ItemAction::Compress
+            | ItemAction::Restore => {}
         }
     }
 

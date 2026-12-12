@@ -501,9 +501,10 @@ pub fn option_tile(
     (icon, label): (Icon, &str),
     highlighted: bool,
     danger: bool,
+    enabled: bool,
 ) -> egui::Response {
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     let visuals = ui.visuals();
     let painter = ui.painter();
     let background = if highlighted {
@@ -518,16 +519,24 @@ pub fn option_tile(
     } else {
         visuals.window_fill
     };
-    let color = match (danger, highlighted) {
+    let fade = |color: Color32| {
+        if enabled {
+            color
+        } else {
+            color.lerp_to_gamma(background, 1.0 - HIDDEN_OPACITY)
+        }
+    };
+    let ink = match (danger, highlighted) {
         (true, _) => visuals.error_fg_color,
         (false, true) => visuals.selection.stroke.color,
         (false, false) => visuals.text_color(),
     };
+    let color = fade(ink);
     let icon_rect = Rect::from_center_size(
         pos2(rect.center().x, rect.top() + 12.0 + OPTION_ICON / 2.0),
         Vec2::splat(OPTION_ICON),
     );
-    paint_menu_icon(painter, icon_rect, icon, (color, background), |c| c);
+    paint_menu_icon(painter, icon_rect, icon, (ink, background), fade);
 
     let mut job = LayoutJob::simple(
         label.to_owned(),

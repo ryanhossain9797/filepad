@@ -39,7 +39,7 @@ fn select(pad: &mut Pad, name: &str) {
 fn first_label(pad: &mut Pad, name: &str) -> &'static str {
     select(pad, name);
     pad.press(Start);
-    let label = pad.item_popup().unwrap().labels()[0];
+    let label = pad.item_popup().unwrap().selected_label();
     pad.press(B);
     label
 }

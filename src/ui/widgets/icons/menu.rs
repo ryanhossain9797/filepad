@@ -79,7 +79,7 @@ pub(in crate::ui::widgets) fn paint_menu_icon(
         Icon::View => paint_file(p, r, FileType::Image, &fade),
         Icon::Play | Icon::Check => glyph(GREEN),
         Icon::Library | Icon::Move | Icon::Back => glyph(BLUE),
-        Icon::Bookmark => glyph(GOLD),
+        Icon::Bookmark | Icon::Unlock => glyph(GOLD),
         Icon::Clear => glyph(CORAL),
         Icon::Restore
         | Icon::Save

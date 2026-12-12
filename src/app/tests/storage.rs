@@ -149,7 +149,9 @@ fn unplugging_a_volume_cancels_pending_open_and_doesnt_close_the_editor() {
     assert_eq!(pad.app().cwd, pad.home.path());
     let mount = pad.path("alpha");
     update(&mut pad, vec![volume("usb", "USB Games", Some(mount))]);
-    pad.presses(&[A, Start, Down, A]);
+    pad.presses(&[A, Start]);
+    pad.pick("Edit");
+    pad.press(A);
     assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(_))));
     pad.harness.event(egui::Event::Text("unsaved".into()));
     pad.harness.run_steps(3);
@@ -499,7 +501,9 @@ fn storage_runtime_failures_are_visible_without_interrupting_the_editor() {
     let mut pad = Pad::new(folders);
     let (storage, _, events) = Storage::recording();
     pad.harness.state_mut().storage = storage;
-    pad.presses(&[A, Start, Down, A]);
+    pad.presses(&[A, Start]);
+    pad.pick("Edit");
+    pad.press(A);
     assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(_))));
     pad.harness.event(egui::Event::Text("unsaved".into()));
     pad.harness.run_steps(3);

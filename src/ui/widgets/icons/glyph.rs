@@ -50,6 +50,7 @@ pub(in crate::ui::widgets) fn paint_icon(
         Icon::Rotate => paint_rotate(painter, rect, color),
         Icon::Bookmark => paint_bookmark(painter, rect, color),
         Icon::Move => paint_move(painter, rect, color),
+        Icon::Unlock => paint_unlock(painter, rect, color),
         Icon::Pause
         | Icon::Volume
         | Icon::Audio
@@ -74,6 +75,28 @@ fn paint_bookmark(painter: &Painter, rect: Rect, color: Color32) {
         color,
         Stroke::NONE,
     ));
+}
+
+fn paint_unlock(painter: &Painter, rect: Rect, color: Color32) {
+    let at = |x: f32, y: f32| rect.lerp_inside(vec2(x, y));
+    let body = Rect::from_min_max(at(0.18, 0.46), at(0.82, 0.92));
+    painter.rect_filled(body, CornerRadius::same(3), color);
+    let stroke = Stroke::new(rect.width() * 0.1, color);
+    let radius = rect.width() * 0.2;
+    let center = at(0.62, 0.3);
+    let arc: Vec<Pos2> = (0..=12)
+        .map(|i| {
+            let angle = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+            center + vec2(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    painter.line(arc, stroke);
+    painter.line_segment([center + vec2(radius, 0.0), at(0.82, 0.46)], stroke);
+    painter.circle_filled(
+        at(0.5, 0.66),
+        rect.width() * 0.07,
+        Color32::from_black_alpha(140),
+    );
 }
 
 fn paint_move(painter: &Painter, rect: Rect, color: Color32) {

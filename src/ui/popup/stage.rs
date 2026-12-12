@@ -1,4 +1,4 @@
-use super::{Choice, Header, Menu, Outcome, draw_header, modal};
+use super::{Choice, Header, Menu, Outcome, below, draw_header, modal};
 use crate::files::ops::Conflict;
 use crate::input::Input;
 use crate::ui::widgets::Icon;
@@ -48,9 +48,11 @@ impl StagePopup {
             ctx,
             egui::Id::unique("stage-popup"),
             "A  Select    B  Close",
-            |ui| {
+            self.menu.cols,
+            |ui, room| {
+                let top = ui.cursor().top();
                 draw_header(ui, header);
-                if let Some(action) = self.menu.show(ui, None) {
+                if let Some(action) = self.menu.show(ui, None, below(ui, top, room)) {
                     outcome = Outcome::Run(action);
                 }
             },

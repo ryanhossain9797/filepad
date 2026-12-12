@@ -85,6 +85,18 @@ impl Pad {
         }
     }
 
+    fn pick(&mut self, label: &str) {
+        let popup = self.item_popup().expect("the item popup is open");
+        let labels = popup.labels();
+        let at = |label: &str| labels.iter().position(|l| *l == label).unwrap();
+        let (from, to) = (at(popup.selected_label()), at(label));
+        let step = if to > from { Right } else { Left };
+        for _ in 0..from.abs_diff(to) {
+            self.press(step);
+        }
+        assert_eq!(self.item_popup().unwrap().selected_label(), label);
+    }
+
     fn stage_popup_open(&self) -> bool {
         matches!(self.app().screen, Screen::Browser(Overlay::Stage(_)))
     }
@@ -216,8 +228,8 @@ fn copy_and_paste_through_the_popup_and_the_clipboard_tile() {
 #[test]
 fn delete_asks_first_and_cancel_keeps_the_folder() {
     let mut pad = Pad::new(folders);
-    pad.presses(&[Start, Down, Down]);
-    assert_eq!(pad.item_popup().unwrap().selected_label(), "Delete");
+    pad.press(Start);
+    pad.pick("Delete");
     pad.press(A);
     assert!(pad.item_popup().is_some());
     assert!(
@@ -237,8 +249,8 @@ fn delete_asks_first_and_cancel_keeps_the_folder() {
     assert_eq!(pad.app().cwd, pad.home.path());
     assert!(pad.path("alpha").exists());
 
-    pad.presses(&[Start, Down, Down]);
-    assert_eq!(pad.item_popup().unwrap().selected_label(), "Delete");
+    pad.press(Start);
+    pad.pick("Delete");
     pad.presses(&[A, Right, A]);
     pad.until("the delete job", |app| {
         app.app().is_none() && app.notice.is_some()
@@ -317,7 +329,9 @@ fn paste_with_rename_duplicates_a_copy_in_its_own_folder() {
 #[test]
 fn closing_the_editor_with_unsaved_changes_asks_first() {
     let mut pad = Pad::new(folders);
-    pad.presses(&[A, Start, Down, A]);
+    pad.presses(&[A, Start]);
+    pad.pick("Edit");
+    pad.press(A);
     assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(_))));
     pad.harness.event(egui::Event::Text("more ".into()));
     pad.harness.run_steps(2);
@@ -360,7 +374,9 @@ fn undo_in_a_newly_opened_file_never_brings_back_the_last_files_text() {
         folders(home);
         fs::write(home.join("alpha/other.txt"), "other\n").unwrap();
     });
-    pad.presses(&[A, Start, Down, A]);
+    pad.presses(&[A, Start]);
+    pad.pick("Edit");
+    pad.press(A);
     pad.harness.event(egui::Event::Text("more ".into()));
     pad.harness.run_steps(2);
     pad.settle();
@@ -376,7 +392,9 @@ fn undo_in_a_newly_opened_file_never_brings_back_the_last_files_text() {
         fs::read_to_string(pad.path("alpha/note.txt")).unwrap(),
         "more hello\n"
     );
-    pad.presses(&[Right, Start, Down, A]);
+    pad.presses(&[Right, Start]);
+    pad.pick("Edit");
+    pad.press(A);
     assert_eq!(editor(&pad).path, pad.path("alpha/other.txt"));
     undo(&mut pad);
     assert_eq!(editor(&pad).path, pad.path("alpha/other.txt"));
@@ -386,7 +404,9 @@ fn undo_in_a_newly_opened_file_never_brings_back_the_last_files_text() {
 #[test]
 fn quitting_with_unsaved_changes_is_refused() {
     let mut pad = Pad::new(folders);
-    pad.presses(&[A, Start, Down, A]);
+    pad.presses(&[A, Start]);
+    pad.pick("Edit");
+    pad.press(A);
     pad.harness.event(egui::Event::Text("x".into()));
     pad.harness.run_steps(2);
     pad.settle();
@@ -589,7 +609,8 @@ fn action_menus_keep_the_controller_selection_and_hints_visible_at_200_percent()
         .unwrap();
     });
     assert_eq!(pad.app().scale.percent(), 200);
-    pad.presses(&[Start, Down, Down]);
+    pad.press(Start);
+    pad.pick("Delete");
     let visible = |pad: &Pad, label: &str, hint: &str| {
         let tile = pad.harness.get_by_label(label).rect();
         let footer = pad.harness.get_by_label(hint).rect();
@@ -627,11 +648,12 @@ fn action_menus_keep_the_controller_selection_and_hints_visible_at_200_percent()
             .contains_rect(pad.harness.get_by_label("Delete").rect()),
         "mouse scrolling should not be pulled back to the controller selection"
     );
-    pad.presses(&[Up, Up]);
+    pad.pick("Cut");
     pad.harness.run_steps(30);
     pad.settle();
     visible(&pad, "Cut", "A  Select    B  Close");
-    pad.presses(&[Down, Down, A]);
+    pad.pick("Delete");
+    pad.press(A);
     pad.harness.run_steps(30);
     pad.settle();
     visible(&pad, "Cancel", "A  Confirm    B  Back");
@@ -882,19 +904,54 @@ fn incomplete_menu_rows_align_left_and_navigation_follows_the_visible_columns() 
     pad.press(A);
     pad.harness.run_steps(5);
     pad.settle();
-    let cut = pad.harness.get_by_label("Cut").rect();
-    let edit = pad.harness.get_by_label("Edit").rect();
-    let delete = pad.harness.get_by_label("Delete").rect();
-    assert!((cut.left() - delete.left()).abs() < 1.0);
-    assert!((edit.right() - delete.right()).abs() < 1.0);
-    pad.presses(&[Down, Down, Up, Right, A]);
-    let Some(EmbeddedApp::Name(name)) = pad.app().app() else {
-        panic!("the aligned navigation should reach Compress");
-    };
-    assert!(matches!(
-        name.purpose,
-        crate::embedded::Purpose::Compress { .. }
-    ));
+    let labels = pad.item_popup().unwrap().labels();
+    let rect = |pad: &Pad, label: &str| pad.harness.get_by_label(label).rect();
+    let first = rect(&pad, labels[0]);
+    let cols = labels
+        .iter()
+        .take_while(|l| (rect(&pad, l).top() - first.top()).abs() < 1.0)
+        .count();
+    assert!(
+        cols >= 3 && !labels.len().is_multiple_of(cols),
+        "{cols} columns"
+    );
+    let last_row = rect(&pad, labels[labels.len() / cols * cols]);
+    assert!((last_row.left() - first.left()).abs() < 1.0);
+    pad.pick("Copy");
+    pad.press(Down);
+    let below = pad.item_popup().unwrap().selected_label();
+    assert!((rect(&pad, below).left() - rect(&pad, "Copy").left()).abs() < 1.0);
+    assert!(rect(&pad, below).top() > rect(&pad, "Copy").top());
+    pad.press(Up);
+    assert_eq!(pad.item_popup().unwrap().selected_label(), "Copy");
+}
+
+#[test]
+fn the_item_popup_fits_without_scrolling_at_1280_by_800() {
+    let mut pad = Pad::new(one_file("notes.txt"));
+    assert_eq!(
+        pad.harness.ctx.content_rect().size(),
+        egui::vec2(1280.0, 800.0)
+    );
+    pad.press(A);
+    pad.harness.run_steps(5);
+    pad.settle();
+    let screen = pad.harness.ctx.content_rect();
+    let hint = pad.harness.get_by_label("A  Select    B  Close").rect();
+    assert!(screen.contains_rect(hint));
+    for label in pad.item_popup().unwrap().labels() {
+        for node in pad.harness.query_all_by_label(label) {
+            let tile = node.rect();
+            assert!(
+                screen.contains_rect(tile),
+                "{label} is off screen: {tile:?}"
+            );
+            assert!(
+                tile.bottom() <= hint.top(),
+                "{label} {tile:?} reaches the hint {hint:?}"
+            );
+        }
+    }
 }
 
 fn name_text(pad: &Pad) -> String {
@@ -1145,15 +1202,10 @@ fn make_executable_then_add_to_steam_for_a_downloaded_appimage() {
 
     pad.press(Start);
     pad.harness.run_steps(3);
-    assert!(pad.harness.query_by_label("Make executable").is_some());
-    assert!(pad.harness.query_by_label("Add to Steam").is_none());
-    let index = |pad: &Pad, label: &str| {
-        let popup = pad.item_popup().unwrap();
-        popup.labels().iter().position(|l| *l == label).unwrap()
-    };
-    for _ in 0..index(&pad, "Make executable") {
-        pad.press(Right);
-    }
+    let enabled = pad.item_popup().unwrap().enabled_labels();
+    assert!(enabled.contains(&"Make executable"));
+    assert!(!enabled.contains(&"Add to Steam"));
+    pad.pick("Make executable");
     pad.press(A);
     assert_eq!(
         pad.notice().as_deref(),
@@ -1163,8 +1215,13 @@ fn make_executable_then_add_to_steam_for_a_downloaded_appimage() {
 
     pad.press(Start);
     pad.harness.run_steps(3);
-    assert!(pad.harness.query_by_label("Make executable").is_none());
-    assert_eq!(index(&pad, "Add to Steam"), 0);
+    assert!(
+        !pad.item_popup()
+            .unwrap()
+            .enabled_labels()
+            .contains(&"Make executable")
+    );
+    assert_eq!(pad.item_popup().unwrap().selected_label(), "Add to Steam");
     pad.press(A);
     assert_eq!(
         pad.notice().as_deref(),
@@ -1184,8 +1241,9 @@ fn make_executable_then_add_to_steam_for_a_downloaded_appimage() {
     pad.press(Start);
     pad.harness.run_steps(3);
     assert_eq!(pad.selected_name(), "notes.txt");
-    assert!(pad.harness.query_by_label("Make executable").is_none());
-    assert!(pad.harness.query_by_label("Add to Steam").is_none());
+    let enabled = pad.item_popup().unwrap().enabled_labels();
+    assert!(!enabled.contains(&"Make executable"));
+    assert!(!enabled.contains(&"Add to Steam"));
 }
 
 #[test]
@@ -1199,8 +1257,9 @@ fn without_steam_add_to_steam_is_never_offered() {
     pad.harness.state_mut().steam = None;
     pad.press(Start);
     pad.harness.run_steps(3);
-    assert!(pad.harness.query_by_label("Add to Steam").is_none());
-    assert!(pad.harness.query_by_label("Make executable").is_none());
+    let enabled = pad.item_popup().unwrap().enabled_labels();
+    assert!(!enabled.contains(&"Add to Steam"));
+    assert!(!enabled.contains(&"Make executable"));
 }
 
 #[test]

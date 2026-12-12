@@ -1,4 +1,4 @@
-use super::{Outcome, modal, option_grid};
+use super::{COLS, Outcome, Tile, modal, option_grid};
 use crate::input::Input;
 use crate::ui::widgets::Icon;
 
@@ -31,12 +31,18 @@ impl DrivePopup {
             ctx,
             egui::Id::unique("drive-popup"),
             "A  Select    B  Close",
-            |ui| {
+            COLS,
+            |ui, _| {
                 ui.heading(label);
                 ui.label(detail);
                 ui.add_space(14.0);
-                let options = [((Icon::Eject, "Remove safely"), true, false)];
-                if option_grid(ui, &options, follow, None).is_some() {
+                let tile = Tile {
+                    option: (Icon::Eject, "Remove safely"),
+                    highlighted: true,
+                    danger: false,
+                    enabled: true,
+                };
+                if option_grid(ui, &[tile], COLS, follow, None).is_some() {
                     outcome = Outcome::Run(());
                 }
             },

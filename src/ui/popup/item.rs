@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::{Choice, FADE_SECONDS, Header, Menu, Outcome, draw_header, modal};
+use super::{Choice, FADE_SECONDS, Header, Menu, Outcome, below, draw_header, modal};
 use crate::input::Input;
 use crate::ui::widgets::Icon;
 
@@ -22,7 +22,7 @@ pub enum ItemAction {
     Delete,
 }
 
-const ORDER: [ItemAction; 14] = [
+const ORDER: [ItemAction; 13] = [
     ItemAction::Play,
     ItemAction::View,
     ItemAction::AddToSteam,
@@ -34,7 +34,6 @@ const ORDER: [ItemAction; 14] = [
     ItemAction::MakeExecutable,
     ItemAction::Compress,
     ItemAction::Extract,
-    ItemAction::Restore,
     ItemAction::Trash,
     ItemAction::Delete,
 ];
@@ -56,17 +55,19 @@ pub enum Subject {
 }
 
 impl ItemAction {
+    pub fn label(self) -> &'static str {
+        self.option().1
+    }
+
     fn applies(self, subjects: &[Subject]) -> bool {
         let one = match subjects {
             [one] => Some(*one),
             _ => None,
         };
         let file = |rule: fn(FileFacts) -> bool| matches!(one, Some(Subject::File(f)) if rule(f));
-        let trashed = subjects.iter().all(|s| matches!(s, Subject::Trashed));
         match self {
-            ItemAction::Restore => trashed,
+            ItemAction::Restore => false,
             ItemAction::Delete => true,
-            _ if trashed => false,
             ItemAction::Play => file(|f| f.playable),
             ItemAction::View => file(|f| f.viewable),
             ItemAction::AddToSteam => file(|f| f.add_to_steam),
@@ -123,6 +124,25 @@ impl Choice for ItemAction {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Action(ItemAction),
+    EnableAll,
+}
+
+impl Choice for Pick {
+    fn option(self) -> (Icon, &'static str) {
+        match self {
+            Pick::Action(action) => action.option(),
+            Pick::EnableAll => (Icon::Unlock, "Enable all"),
+        }
+    }
+
+    fn danger(self) -> bool {
+        matches!(self, Pick::Action(action) if action.danger())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Answer {
     Cancel,
     Confirm(ItemAction),
@@ -158,7 +178,7 @@ impl Confirming {
 
 pub struct ItemPopup {
     pub targets: Vec<PathBuf>,
-    menu: Menu<ItemAction>,
+    menu: Menu<Pick>,
     confirming: Option<Confirming>,
     only_confirm: bool,
 }
@@ -170,38 +190,65 @@ impl ItemPopup {
     }
 
     #[cfg(test)]
+    pub fn enabled_labels(&self) -> Vec<&'static str> {
+        self.menu
+            .actions
+            .iter()
+            .zip(&self.menu.enabled)
+            .filter(|&(_, &on)| on)
+            .map(|(a, _)| a.option().1)
+            .collect()
+    }
+
+    #[cfg(test)]
     pub fn selected_label(&self) -> &'static str {
         self.menu.selected().option().1
     }
 
     pub fn new(targets: Vec<PathBuf>, subjects: &[Subject]) -> Self {
-        let actions = ORDER.into_iter().filter(|a| a.applies(subjects)).collect();
-        Self::with(targets, actions)
+        if subjects.iter().all(|s| matches!(s, Subject::Trashed)) {
+            let actions = vec![
+                Pick::Action(ItemAction::Restore),
+                Pick::Action(ItemAction::Delete),
+            ];
+            return Self::with(targets, Menu::new(actions));
+        }
+        let mut enabled: Vec<bool> = ORDER.iter().map(|a| a.applies(subjects)).collect();
+        enabled.push(enabled.contains(&false));
+        let mut actions: Vec<Pick> = ORDER.into_iter().map(Pick::Action).collect();
+        actions.push(Pick::EnableAll);
+        Self::with(targets, Menu::with(actions, enabled))
     }
 
     pub fn confirm(targets: Vec<PathBuf>, action: ItemAction) -> Self {
         Self {
             confirming: Some(Confirming::new(action)),
             only_confirm: true,
-            ..Self::with(targets, vec![action])
+            ..Self::with(targets, Menu::new(vec![Pick::Action(action)]))
         }
     }
 
-    fn with(targets: Vec<PathBuf>, actions: Vec<ItemAction>) -> Self {
+    fn with(targets: Vec<PathBuf>, menu: Menu<Pick>) -> Self {
         Self {
             targets,
-            menu: Menu::new(actions),
+            menu,
             confirming: None,
             only_confirm: false,
         }
     }
 
-    fn choose(&mut self, action: ItemAction) -> Outcome<ItemAction> {
-        if action.needs_confirmation() {
-            self.confirming = Some(Confirming::new(action));
-            Outcome::Stay
-        } else {
-            Outcome::Run(action)
+    fn choose(&mut self, pick: Pick) -> Outcome<ItemAction> {
+        match pick {
+            Pick::EnableAll => {
+                self.menu.enabled.fill(true);
+                self.menu.enabled[self.menu.selected] = false;
+                Outcome::Stay
+            }
+            Pick::Action(action) if action.needs_confirmation() => {
+                self.confirming = Some(Confirming::new(action));
+                Outcome::Stay
+            }
+            Pick::Action(action) => Outcome::Run(action),
         }
     }
 
@@ -226,9 +273,18 @@ impl ItemPopup {
                 None => Outcome::Stay,
             },
             (None, input) => match self.menu.handle(input) {
-                Some(action) => self.choose(action),
+                Some(pick) => self.choose(pick),
                 None => Outcome::Stay,
             },
+        }
+    }
+
+    fn help(&self) -> &'static str {
+        match self.menu.selected() {
+            _ if self.confirming.is_some() => "A  Confirm    B  Back",
+            _ if self.menu.selected_enabled() => "A  Select    B  Close",
+            Pick::EnableAll => "Everything is enabled    B  Close",
+            Pick::Action(_) => "Greyed out here. Enable all to try it anyway    B  Close",
         }
     }
 
@@ -236,14 +292,16 @@ impl ItemPopup {
         let id = egui::Id::unique("item-popup");
         let fade =
             ctx.animate_bool_with_time(id.with("confirm"), self.confirming.is_some(), FADE_SECONDS);
-        let help = if self.confirming.is_some() {
-            "A  Confirm    B  Back"
-        } else {
-            "A  Select    B  Close"
-        };
+        let help = self.help();
         let count = self.targets.len();
+        let cols = match &self.confirming {
+            Some(confirming) => confirming.menu.cols,
+            None => self.menu.cols,
+        }
+        .max(self.menu.cols);
         let mut outcome = Outcome::Stay;
-        let backdrop_clicked = modal(ctx, id, help, |ui| {
+        let backdrop_clicked = modal(ctx, id, help, cols, |ui, room| {
+            let top = ui.cursor().top();
             draw_header(ui, header);
             if let Some(confirming) = &mut self.confirming {
                 ui.set_opacity(fade);
@@ -255,13 +313,14 @@ impl ItemPopup {
                     .colored_label(color, confirming.action.prompt(count))
                     .rect;
                 ui.add_space(6.0);
-                if let Some(answer) = confirming.menu.show(ui, Some(prompt)) {
+                let room = below(ui, top, room);
+                if let Some(answer) = confirming.menu.show(ui, Some(prompt), room) {
                     outcome = self.answer(answer);
                 }
             } else {
                 ui.set_opacity(1.0 - fade);
-                if let Some(action) = self.menu.show(ui, None) {
-                    outcome = self.choose(action);
+                if let Some(pick) = self.menu.show(ui, None, below(ui, top, room)) {
+                    outcome = self.choose(pick);
                 }
             }
         });
