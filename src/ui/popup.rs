@@ -1,23 +1,21 @@
-mod choice;
-mod drive;
-mod folder;
-mod item;
+mod menu;
 
-use egui::{FontId, RichText, Sense, Ui, pos2, vec2};
+use egui::{FontId, RichText, Ui, vec2};
 
+use self::menu::{Look, Menu, grid_width};
 use crate::files::entries::{self, Entry};
-use crate::ui::widgets::{self, Highlight, Icon, Marquee, OPTION_TILE};
-
-pub use self::choice::{StageAction, StagePopup};
-pub use self::drive::DrivePopup;
-pub use self::folder::{FolderAction, FolderPopup};
-pub use self::item::{Applies, FileActions, ItemAction, ItemPopup};
+use crate::input::Input;
+use crate::ui::widgets::{self, Highlight, Icon, Marquee};
 
 const WIDTH: f32 = 360.0;
 const COLS: usize = 3;
 const OPTION_GAP: f32 = 10.0;
 const FADE_SECONDS: f32 = 0.12;
 const BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(190);
+const ENABLE_ALL: Look = Look {
+    option: (Icon::Unlock, "Enable all"),
+    danger: false,
+};
 
 #[expect(clippy::disallowed_methods)]
 pub fn dimmed(id: egui::Id) -> egui::Modal {
@@ -27,6 +25,7 @@ pub fn dimmed(id: egui::Id) -> egui::Modal {
 pub enum Header<'a> {
     One(&'a Entry, String, Option<egui::TextureHandle>),
     Many(usize, String),
+    Text(&'a str, &'a str),
 }
 
 #[derive(Clone, Copy)]
@@ -36,20 +35,259 @@ pub enum Outcome<A> {
     Run(A),
 }
 
-fn modal(ctx: &egui::Context, id: egui::Id, help: &str, contents: impl FnOnce(&mut Ui)) -> bool {
+pub struct Confirm {
+    pub prompt: String,
+    pub yes: (Icon, &'static str),
+}
+
+pub struct Choice<A> {
+    pub action: A,
+    pub option: (Icon, &'static str),
+    pub enabled: bool,
+    pub danger: bool,
+    pub confirm: Option<Confirm>,
+}
+
+impl<A> Choice<A> {
+    pub fn new(action: A, option: (Icon, &'static str)) -> Self {
+        Self {
+            action,
+            option,
+            enabled: true,
+            danger: false,
+            confirm: None,
+        }
+    }
+
+    fn look(&self) -> Look {
+        Look {
+            option: self.option,
+            danger: self.danger,
+        }
+    }
+}
+
+struct Confirming {
+    choice: usize,
+    menu: Menu,
+}
+
+pub struct Popup<A> {
+    name: &'static str,
+    choices: Vec<Choice<A>>,
+    enable_all: bool,
+    menu: Menu,
+    confirming: Option<Box<Confirming>>,
+    only_confirm: bool,
+    fresh: bool,
+}
+
+impl<A: Copy> Popup<A> {
+    pub fn new(name: &'static str, choices: Vec<Choice<A>>) -> Self {
+        Self::build(name, choices, false)
+    }
+
+    pub fn with_enable_all(name: &'static str, choices: Vec<Choice<A>>) -> Self {
+        Self::build(name, choices, true)
+    }
+
+    pub fn confirm(name: &'static str, choice: Choice<A>) -> Self {
+        let mut popup = Self::new(name, vec![choice]);
+        popup.only_confirm = true;
+        popup.confirming = popup.confirmation(0);
+        popup
+    }
+
+    fn build(name: &'static str, choices: Vec<Choice<A>>, enable_all: bool) -> Self {
+        let mut looks: Vec<Look> = choices.iter().map(Choice::look).collect();
+        let mut enabled: Vec<bool> = choices.iter().map(|c| c.enabled).collect();
+        if enable_all {
+            looks.push(ENABLE_ALL);
+            enabled.push(enabled.contains(&false));
+        }
+        Self {
+            name,
+            choices,
+            enable_all,
+            menu: Menu::new(looks, enabled),
+            confirming: None,
+            only_confirm: false,
+            fresh: true,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn labels(&self) -> Vec<&'static str> {
+        (0..self.menu.len())
+            .map(|i| self.menu.look(i).option.1)
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub fn enabled_labels(&self) -> Vec<&'static str> {
+        (0..self.menu.len())
+            .filter(|&i| self.menu.is_enabled(i))
+            .map(|i| self.menu.look(i).option.1)
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub fn selected_label(&self) -> &'static str {
+        self.menu.look(self.menu.selected()).option.1
+    }
+
+    fn confirmation(&self, choice: usize) -> Option<Box<Confirming>> {
+        let picked = &self.choices[choice];
+        let confirm = picked.confirm.as_ref()?;
+        let looks = vec![
+            Look {
+                option: (Icon::Back, "Cancel"),
+                danger: false,
+            },
+            Look {
+                option: confirm.yes,
+                danger: picked.danger,
+            },
+        ];
+        Some(Box::new(Confirming {
+            choice,
+            menu: Menu::new(looks, vec![true, true]),
+        }))
+    }
+
+    fn pick(&mut self, index: usize) -> Outcome<A> {
+        if self.enable_all && index == self.choices.len() {
+            self.menu.enable_all_but_selected();
+            return Outcome::Stay;
+        }
+        match self.confirmation(index) {
+            Some(confirming) => {
+                self.confirming = Some(confirming);
+                Outcome::Stay
+            }
+            None => Outcome::Run(self.choices[index].action),
+        }
+    }
+
+    fn answer(&mut self, yes: bool) -> Outcome<A> {
+        match (yes, &self.confirming) {
+            (true, Some(confirming)) => Outcome::Run(self.choices[confirming.choice].action),
+            _ if self.only_confirm => Outcome::Close,
+            _ => {
+                self.confirming = None;
+                self.menu.refocus();
+                Outcome::Stay
+            }
+        }
+    }
+
+    pub fn handle(&mut self, input: Input) -> Outcome<A> {
+        match (&mut self.confirming, input) {
+            (_, Input::Menu) | (None, Input::Back) => Outcome::Close,
+            (Some(_), Input::Back) => self.answer(false),
+            (Some(confirming), input) => match confirming.menu.handle(input) {
+                Some(index) => self.answer(index == 1),
+                None => Outcome::Stay,
+            },
+            (None, input) => match self.menu.handle(input) {
+                Some(index) => self.pick(index),
+                None => Outcome::Stay,
+            },
+        }
+    }
+
+    fn help(&self) -> &'static str {
+        let selected = self.menu.selected();
+        if self.confirming.is_some() {
+            "A  Confirm    B  Back"
+        } else if self.menu.is_enabled(selected) {
+            "A  Select    B  Close"
+        } else if self.enable_all && selected == self.choices.len() {
+            "Everything is enabled    B  Close"
+        } else {
+            "Greyed out here. Enable all to try it anyway    B  Close"
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, header: &Header) -> Outcome<A> {
+        let id = egui::Id::unique(self.name);
+        let remembered = id.with(("cols", header_kind(header)));
+        if std::mem::take(&mut self.fresh)
+            && let Some(cols) = ctx.data(|data| data.get_temp::<usize>(remembered))
+        {
+            self.menu.cols = cols;
+        }
+        let fade =
+            ctx.animate_bool_with_time(id.with("confirm"), self.confirming.is_some(), FADE_SECONDS);
+        let help = self.help();
+        let mut outcome = Outcome::Stay;
+        let backdrop_clicked = modal(ctx, id, help, self.menu.cols, header, |ui, room| {
+            if let Some(confirming) = &mut self.confirming {
+                ui.set_opacity(fade);
+                let picked = &self.choices[confirming.choice];
+                let color = if picked.danger {
+                    ui.visuals().error_fg_color
+                } else {
+                    ui.visuals().warn_fg_color
+                };
+                let prompt = picked.confirm.as_ref().map_or("", |c| c.prompt.as_str());
+                let top = ui.cursor().top();
+                let prompt = ui.colored_label(color, prompt).rect;
+                ui.add_space(6.0);
+                let room = room - vec2(0.0, ui.cursor().top() - top);
+                if let Some(index) = confirming.menu.show(ui, Some(prompt), room) {
+                    outcome = self.answer(index == 1);
+                }
+            } else {
+                ui.set_opacity(1.0 - fade);
+                if let Some(index) = self.menu.show(ui, None, room) {
+                    outcome = self.pick(index);
+                }
+            }
+        });
+        ctx.data_mut(|data| data.insert_temp(remembered, self.menu.cols));
+        if backdrop_clicked {
+            outcome = Outcome::Close;
+        }
+        outcome
+    }
+}
+
+fn header_kind(header: &Header) -> u8 {
+    match header {
+        Header::One(..) => 0,
+        Header::Many(..) => 1,
+        Header::Text(..) => 2,
+    }
+}
+
+fn modal(
+    ctx: &egui::Context,
+    id: egui::Id,
+    help: &str,
+    cols: usize,
+    header: &Header,
+    body: impl FnOnce(&mut Ui, egui::Vec2),
+) -> bool {
     let frame = egui::Frame::popup(&ctx.global_style());
     let available = ctx.content_rect().size() - frame.total_margin().sum() - vec2(16.0, 16.0);
     let response = dimmed(id).frame(frame).show(ctx, |ui| {
-        ui.set_width(WIDTH.min(available.x).max(1.0));
+        ui.set_width(grid_width(cols).max(WIDTH).min(available.x).max(1.0));
         let footer = ui.text_style_height(&egui::TextStyle::Small)
             + 12.0
             + ui.spacing().item_spacing.y * 2.0;
+        let height = (available.y - footer).max(1.0);
         egui::ScrollArea::vertical()
             .id_salt(id.with("contents"))
-            .max_height((available.y - footer).max(1.0))
+            .max_height(height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                ui.vertical_centered(contents);
+                ui.vertical_centered(|ui| {
+                    let top = ui.cursor().top();
+                    draw_header(ui, header);
+                    let used = ui.cursor().top() - top;
+                    body(ui, vec2(available.x, height - used));
+                });
             });
         ui.vertical_centered(|ui| hint(ui, help));
     });
@@ -74,6 +312,12 @@ fn draw_header(ui: &mut Ui, header: &Header) {
             widgets::stack(ui);
             (entries::items(*count), detail)
         }
+        Header::Text(label, detail) => {
+            ui.heading(*label);
+            ui.label(*detail);
+            ui.add_space(14.0);
+            return;
+        }
     };
     let fade = ui.visuals().window_fill;
     let strong = ui.visuals().strong_text_color();
@@ -96,60 +340,5 @@ fn hint(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).small().weak());
 }
 
-fn option_grid(
-    ui: &mut Ui,
-    options: &[((Icon, &str), bool, bool)],
-    follow: bool,
-    prompt: Option<egui::Rect>,
-) -> Option<usize> {
-    let viewport = ui.clip_rect();
-    let focus_id = ui.scope_id().with("option-grid-focus");
-    let previous = ui
-        .ctx()
-        .data(|data| data.get_temp::<(egui::Rect, egui::Rect, bool)>(focus_id));
-    let follow = follow || previous.is_none_or(|(rect, _, pending)| rect != viewport || pending);
-    let mut pending = false;
-    let mut focused = egui::Rect::NOTHING;
-    let grid_width = ui.available_width().min(WIDTH);
-    let tile_width = OPTION_TILE
-        .x
-        .min(((grid_width - (COLS - 1) as f32 * OPTION_GAP) / COLS as f32).max(1.0));
-    let mut clicked = None;
-    for (row, chunk) in options.chunks(COLS).enumerate() {
-        let (rect, _) = ui.allocate_exact_size(vec2(grid_width, OPTION_TILE.y), Sense::hover());
-        let width = COLS as f32 * tile_width + (COLS - 1) as f32 * OPTION_GAP;
-        let left = rect.center().x - width / 2.0;
-        for (col, &(option, highlighted, danger)) in chunk.iter().enumerate() {
-            let tile = egui::Rect::from_min_size(
-                pos2(left + col as f32 * (tile_width + OPTION_GAP), rect.top()),
-                vec2(tile_width, OPTION_TILE.y),
-            );
-            let index = row * COLS + col;
-            let id = ui.scope_id().with(("popup-option", index));
-            let response = widgets::option_tile(ui, tile, id, option, highlighted, danger);
-            if highlighted {
-                focused = prompt.map_or(tile, |prompt| prompt.union(tile));
-                if follow {
-                    ui.scroll_to_rect_animation(
-                        focused,
-                        None,
-                        egui::style::ScrollAnimation::none(),
-                    );
-                    pending = !viewport
-                        .expand(ui.ctx().pixels_per_point().recip())
-                        .contains_rect(focused)
-                        || previous.is_none_or(|(_, rect, _)| rect != focused);
-                }
-            }
-            if response.clicked() {
-                clicked = Some(index);
-            }
-        }
-        if (row + 1) * COLS < options.len() {
-            ui.add_space(OPTION_GAP);
-        }
-    }
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(focus_id, (viewport, focused, pending)));
-    clicked
-}
+#[cfg(test)]
+mod tests;

@@ -2,13 +2,13 @@ use egui::Context;
 
 use std::path::{Path, PathBuf};
 
+use super::item_menu::ItemMenu;
 use super::{Filepad, Overlay, Page, View};
 use crate::embedded::{EmbeddedApp, NameApp};
 use crate::files::entries::{Entry, Kind};
 use crate::logfile;
-use crate::ui::popup::{ItemAction, ItemPopup};
 use crate::ui::scale::ZoomAction;
-use crate::ui::widgets::ActionIcon;
+use crate::ui::widgets::Icon;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
@@ -114,23 +114,19 @@ impl Filepad {
         self.parents()
     }
 
-    pub(super) fn action_option(&self, action: Action) -> (ActionIcon, String, bool) {
+    pub(super) fn action_option(&self, action: Action) -> (Icon, String, bool) {
         match action {
-            Action::NewFile => (ActionIcon::NewFile, "New file".to_owned(), true),
-            Action::NewFolder => (ActionIcon::NewFolder, "New folder".to_owned(), true),
-            Action::Terminal => (ActionIcon::Terminal, "Terminal".to_owned(), true),
+            Action::NewFile => (Icon::NewFile, "New file".to_owned(), true),
+            Action::NewFolder => (Icon::NewFolder, "New folder".to_owned(), true),
+            Action::Terminal => (Icon::Terminal, "Terminal".to_owned(), true),
             Action::Clipboard => match &self.staged {
                 Some(staged) => (staged.op.tile_icon(), staged.op.label().to_owned(), true),
-                None => (ActionIcon::Paste, "Clipboard empty".to_owned(), false),
+                None => (Icon::Paste, "Clipboard empty".to_owned(), false),
             },
-            Action::Select => (
-                ActionIcon::Select(self.select_mode),
-                self.select_label(),
-                true,
-            ),
-            Action::RemoveDrive => (ActionIcon::Eject, "Remove safely".to_owned(), true),
+            Action::Select => (Icon::Select(self.select_mode), self.select_label(), true),
+            Action::RemoveDrive => (Icon::Eject, "Remove safely".to_owned(), true),
             Action::EmptyTrash => (
-                ActionIcon::EmptyTrash,
+                Icon::EmptyTrash,
                 "Empty trash".to_owned(),
                 !self.entries.is_empty(),
             ),
@@ -141,19 +137,27 @@ impl Filepad {
                     ZoomAction::Reset => "Reset zoom",
                 };
                 (
-                    ActionIcon::Zoom(zoom),
+                    match zoom {
+                        ZoomAction::In => Icon::ZoomIn,
+                        ZoomAction::Out => Icon::ZoomOut,
+                        ZoomAction::Reset => Icon::ZoomReset,
+                    },
                     label.to_owned(),
                     self.scale.would_change(zoom),
                 )
             }
             Action::Hidden => (
-                ActionIcon::Hidden(self.settings.show_hidden),
+                if self.settings.show_hidden {
+                    Icon::Reveal
+                } else {
+                    Icon::Conceal
+                },
                 "Hidden files".to_owned(),
                 true,
             ),
-            Action::Updates => (ActionIcon::Updates, "Updates".to_owned(), true),
-            Action::Diagnostics => (ActionIcon::Folder, "Diagnostics".to_owned(), true),
-            Action::Log => (ActionIcon::Log, "Log".to_owned(), logfile::path().is_some()),
+            Action::Updates => (Icon::Updates, "Updates".to_owned(), true),
+            Action::Diagnostics => (Icon::Folder, "Diagnostics".to_owned(), true),
+            Action::Log => (Icon::Log, "Log".to_owned(), logfile::path().is_some()),
         }
     }
 
@@ -262,8 +266,7 @@ impl Filepad {
                     self.show_info("The Trash is already empty");
                 } else {
                     self.leave_select_mode();
-                    let popup = ItemPopup::confirm(everything, ItemAction::Delete);
-                    self.show_overlay(Overlay::Item(popup));
+                    self.show_overlay(Overlay::Item(ItemMenu::empty_trash(everything)));
                 }
             }
             Action::RemoveDrive => match self.here_volume().map(|volume| volume.id.clone()) {

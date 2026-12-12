@@ -102,7 +102,7 @@ scenario hidden_files "left left left left left left left a right right right a 
     'grep -q "show_hidden = false" .config/filepad/settings.toml'
 scenario zoom "left left left left left left left a a a a a a a a a a a $W" \
     'grep -q "= 200" .config/filepad/settings.toml && ! grep -q "Unknown display" .config/filepad/settings.toml && cmp <(head -n2 "$shot") <(head -n2 "$work/starts.ppm")'
-scenario editor "a $W start $W down a $W type:edited $W up up up up up a $W" \
+scenario editor "a $W start $W right right right a $W type:edited $W up up up up up a $W" \
     '[[ $(cat a/note.txt) == editedhello ]]'
 
 video_shown() {

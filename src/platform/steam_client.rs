@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use crate::files::ops;
-
 const FLATPAK_ID: &str = "com.valvesoftware.Steam";
 const SENTINEL: &str = "/tmp/addnonsteamgamefile";
 const PROGRAMS: [&str; 6] = [
@@ -73,17 +71,6 @@ fn detect(programs: &[PathBuf], flatpak_apps: &[PathBuf]) -> Option<Steam> {
 
 fn executable(file: &Path) -> bool {
     fs::metadata(file).is_ok_and(|m| super::fs::is_executable(file, &m))
-}
-
-pub fn can_add(file: &Path) -> bool {
-    let extension = file
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    if matches!(extension.as_deref(), Some("desktop" | "exe" | "msi")) {
-        return file.is_file();
-    }
-    executable(file) && ops::runnable_contents(file)
 }
 
 impl Steam {

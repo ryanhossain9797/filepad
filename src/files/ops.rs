@@ -224,10 +224,6 @@ pub fn runs(path: &Path, meta: &fs::Metadata) -> bool {
     native::mode(meta).is_some_and(|mode| mode & 0o100 != 0) && runnable_contents(path)
 }
 
-pub fn can_make_executable(path: &Path) -> bool {
-    owner_mode(path).is_some_and(|mode| mode & 0o100 == 0) && runnable_contents(path)
-}
-
 fn owner_mode(path: &Path) -> Option<u32> {
     native::mode(&fs::metadata(path).ok()?)
 }

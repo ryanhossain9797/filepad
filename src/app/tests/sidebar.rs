@@ -1,7 +1,6 @@
 use super::*;
 use crate::app::sidebar::SidebarRow;
 use crate::files::uri;
-use crate::ui::popup::FolderPopup;
 
 fn with_sidebar(names: &'static [&'static str]) -> impl FnOnce(&Path) {
     move |home: &Path| {
@@ -38,9 +37,9 @@ fn row(pad: &Pad) -> SidebarRow {
     pad.app().sidebar_row(pad.app().sidebar_sel)
 }
 
-fn folder_popup(pad: &Pad) -> Option<&FolderPopup> {
+fn folder_popup(pad: &Pad) -> Option<usize> {
     match &pad.app().screen {
-        Screen::Browser(Overlay::Folder(popup)) => Some(popup),
+        Screen::Browser(Overlay::Folder { index, .. }) => Some(*index),
         _ => None,
     }
 }
@@ -71,7 +70,7 @@ fn add_to_sidebar_lists_the_folder_after_the_drives_and_saves_it() {
     let mut pad = Pad::new(folders);
     assert_eq!(pad.selected_name(), "alpha");
     pad.press(Start);
-    assert_eq!(pad.item_popup().unwrap().labels()[0], "Add to sidebar");
+    assert_eq!(pad.item_popup().unwrap().selected_label(), "Add to sidebar");
     pad.press(A);
     assert_eq!(pad.notice().as_deref(), Some("Added alpha to the sidebar"));
     assert_eq!(
@@ -84,7 +83,7 @@ fn add_to_sidebar_lists_the_folder_after_the_drives_and_saves_it() {
     assert!(
         !pad.item_popup()
             .unwrap()
-            .labels()
+            .enabled_labels()
             .contains(&"Add to sidebar")
     );
 }
@@ -99,7 +98,7 @@ fn a_sidebar_folder_opens_with_a_and_start_removes_it() {
     to_sidebar(&mut pad);
     assert_eq!(row(&pad), SidebarRow::Folder(0));
     pad.press(Start);
-    assert_eq!(folder_popup(&pad).unwrap().index, 0);
+    assert_eq!(folder_popup(&pad), Some(0));
     pad.presses(&[Right, Right, A]);
     assert!(folder_popup(&pad).is_none());
     assert_eq!(
