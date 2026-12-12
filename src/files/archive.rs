@@ -98,6 +98,77 @@ fn format_of(path: &Path) -> Option<(Format, OsString)> {
     })
 }
 
+const SNIFF: usize = 512;
+const USTAR: std::ops::Range<usize> = 257..262;
+
+fn magic(start: &[u8]) -> Option<Format> {
+    let gzip = start.starts_with(&[0x1F, 0x8B]);
+    let zstd = start.starts_with(&[0x28, 0xB5, 0x2F, 0xFD])
+        || (start.len() >= 4 && start[0] & 0xF0 == 0x50 && start[1..4] == [0x2A, 0x4D, 0x18]);
+    Some(match start {
+        _ if start.starts_with(b"PK\x03\x04") || start.starts_with(b"PK\x05\x06") => Format::Zip,
+        _ if start.starts_with(&[b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C]) => Format::SevenZ,
+        _ if start.starts_with(b"Rar!\x1A\x07") => Format::Rar,
+        _ if start.get(USTAR) == Some(b"ustar") => Format::Tar(Compression::None),
+        _ if gzip => Format::Single(Compression::Gzip),
+        _ if start.starts_with(&[0xFD, b'7', b'z', b'X', b'Z', 0]) => {
+            Format::Single(Compression::Xz)
+        }
+        _ if start.starts_with(b"BZh") => Format::Single(Compression::Bzip2),
+        _ if zstd => Format::Single(Compression::Zstd),
+        _ if start.starts_with(b"LZIP") => Format::Single(Compression::Lzip),
+        _ => return None,
+    })
+}
+
+fn holds_tar(path: &Path, compression: Compression) -> bool {
+    let Ok(reader) = compression.open(path, Rc::new(Cell::new(0))) else {
+        return false;
+    };
+    let mut header = Vec::with_capacity(SNIFF);
+    reader.take(SNIFF as u64).read_to_end(&mut header).is_ok()
+        && header.get(USTAR) == Some(b"ustar")
+}
+
+fn without_magic(format: Format) -> bool {
+    matches!(
+        format,
+        Format::Single(Compression::Lzma) | Format::Tar(Compression::Lzma | Compression::None)
+    )
+}
+
+fn same_kind(by_name: Format, by_content: Format) -> bool {
+    match (by_name, by_content) {
+        (Format::Tar(a) | Format::Single(a), Format::Tar(b) | Format::Single(b)) => a == b,
+        (a, b) => a == b,
+    }
+}
+
+fn detect(path: &Path) -> Option<(Format, OsString)> {
+    let by_name = format_of(path);
+    if !fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
+        return by_name;
+    }
+    let mut start = Vec::with_capacity(SNIFF);
+    let read =
+        fs::File::open(path).and_then(|file| file.take(SNIFF as u64).read_to_end(&mut start));
+    if read.is_err() {
+        return by_name;
+    }
+    let by_content = match magic(&start) {
+        Some(Format::Single(compression)) if holds_tar(path, compression) => {
+            Format::Tar(compression)
+        }
+        Some(format) => format,
+        None => return by_name.filter(|(format, _)| without_magic(*format)),
+    };
+    let stem = match by_name {
+        Some((format, stem)) if same_kind(format, by_content) => stem,
+        _ => path.file_name()?.to_owned(),
+    };
+    Some((by_content, stem))
+}
+
 pub fn first_part_of(path: &Path) -> Option<PathBuf> {
     let (format, stem) = format_of(path)?;
     if format != Format::Rar {
@@ -110,11 +181,15 @@ pub fn first_part_of(path: &Path) -> Option<PathBuf> {
 }
 
 pub fn is_archive(path: &Path) -> bool {
+    detect(path).is_some()
+}
+
+pub fn named_like_archive(path: &Path) -> bool {
     format_of(path).is_some()
 }
 
 pub fn size_of(archive: &Path, password: Option<&str>) -> u64 {
-    match format_of(archive) {
+    match detect(archive) {
         Some((Format::Zip, _)) => zip::size(archive),
         Some((Format::SevenZ, _)) => sevenz::size(archive, password),
         Some((Format::Rar, _)) => rar::size(archive, password),
@@ -138,7 +213,7 @@ pub fn extract(
     password: Option<&str>,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<Extracted, Error> {
-    let Some((format, mut stem)) = format_of(archive) else {
+    let Some((format, mut stem)) = detect(archive) else {
         return Err(Error::NotArchive);
     };
     let mut part_name = archive.file_name().unwrap_or_default().to_os_string();

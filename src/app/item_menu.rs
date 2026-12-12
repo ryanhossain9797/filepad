@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
 use crate::files::facts::Facts;
-use crate::files::file_type::FileType;
 use crate::ui::popup::{Choice, Confirm, Popup};
 use crate::ui::widgets::Icon;
 
@@ -77,13 +76,13 @@ impl ItemAction {
     fn applies(self, subjects: &[Subject], context: Context) -> bool {
         let file = |rule: fn(&Facts) -> bool| matches!(subjects, [Subject::File(f)] if rule(f));
         match self {
-            ItemAction::Play => file(|f| matches!(f.file_type, FileType::Video | FileType::Audio)),
+            ItemAction::Play => file(|f| f.media),
             ItemAction::View => file(|f| f.viewable),
             ItemAction::AddToSteam => {
                 context.steam && file(|f| f.launcher || (f.program && f.executable == Some(true)))
             }
             ItemAction::MakeExecutable => file(|f| f.program && f.executable == Some(false)),
-            ItemAction::Edit => file(|_| true),
+            ItemAction::Edit => file(|f| f.text),
             ItemAction::AddToSidebar => {
                 matches!(subjects, [Subject::Folder { in_sidebar: false }])
             }
