@@ -238,3 +238,26 @@ fn a_pipe_is_never_opened_and_is_judged_by_its_name() {
     assert!(!bare.sniff);
     assert!(Facts::of(&bare, true).text);
 }
+
+#[test]
+fn a_symlink_is_read_only_when_its_target_is_on_a_local_filesystem() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "clip.mp4", MP4, 0o644);
+    std::os::unix::fs::symlink(tmp.path().join("clip.mp4"), tmp.path().join("local")).unwrap();
+    std::os::unix::fs::symlink("/proc/version", tmp.path().join("remote")).unwrap();
+    assert!(entry(tmp.path(), "local").sniff);
+    assert!(facts(tmp.path(), "local").media);
+    let remote = entry(tmp.path(), "remote");
+    assert!(remote.kind == crate::files::entries::Kind::File && !remote.sniff);
+}
+
+#[test]
+fn every_volume_of_an_old_style_rar_set_counts_as_an_archive_in_a_group() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["game.rar", "game.r00", "game.R01"] {
+        write(tmp.path(), name, b"Rar!\x1a\x07\0", 0o644);
+    }
+    for name in ["game.rar", "game.r00", "game.R01"] {
+        assert!(Facts::of(&entry(tmp.path(), name), false).archive, "{name}");
+    }
+}

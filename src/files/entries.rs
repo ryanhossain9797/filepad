@@ -70,7 +70,13 @@ fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
                 .is_some_and(|m| native::is_executable(&path, m));
             let file_type = FileType::of(&path, executable);
             let regular = meta.as_ref().is_some_and(fs::Metadata::is_file);
-            let sniff = local && regular && file_type::says_nothing(&path);
+            let sniff = regular
+                && file_type::says_nothing(&path)
+                && if e.file_type().is_ok_and(|t| t.is_symlink()) {
+                    native::is_local(&path)
+                } else {
+                    local
+                };
             let owner = meta
                 .as_ref()
                 .and_then(native::mode)
