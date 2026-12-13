@@ -1657,3 +1657,13 @@ fn a_direction_held_when_focus_goes_stops_repeating() {
     pad.harness.run_steps(2);
     assert_eq!(pad.app().grid_sel, start);
 }
+
+#[test]
+fn a_window_that_never_reports_focus_still_takes_the_controller() {
+    let mut pad = Pad::new(folders);
+    pad.harness.state_mut().seen_focus = false;
+    pad.harness.input_mut().focused = false;
+    let start = pad.app().grid_sel;
+    pad.press(Right);
+    assert_eq!(pad.app().grid_sel, start + 1);
+}
