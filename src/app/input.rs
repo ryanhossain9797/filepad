@@ -4,14 +4,22 @@ use egui::Ui;
 
 use super::{Filepad, Focus, Overlay, Screen};
 use crate::embedded::EmbeddedApp;
-use crate::input::Input;
+use crate::input::{Input, Mapper};
 
 impl Filepad {
     pub(super) fn collect_input(&mut self, ui: &Ui) -> Vec<Input> {
         let now = Instant::now();
+        let focused = ui.ctx().input(|i| i.focused);
+        self.seen_focus |= focused;
+        let away = self.seen_focus && !focused;
+        if away {
+            self.input = Mapper::default();
+        }
         self.input.repeat_confirm = self.keyboard_repeats();
         for event in self.gamepads.poll() {
-            self.input.pad(event.button, event.pressed, now);
+            if !away {
+                self.input.pad(event.button, event.pressed, now);
+            }
         }
         let (mut inputs, wake) = self.input.take(now);
         let held = self.input.held(now);

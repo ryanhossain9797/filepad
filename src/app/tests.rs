@@ -1627,3 +1627,33 @@ fn cancelling_the_run_warning_starts_nothing_and_settings_can_bring_it_back() {
     let (reloaded, _) = Settings::load_from(pad.path(".config/filepad/settings.toml"));
     assert!(reloaded.warn_on_first_executable);
 }
+
+#[test]
+fn the_controller_is_ignored_while_another_window_has_focus() {
+    let mut pad = Pad::new(folders);
+    let start = pad.app().grid_sel;
+    pad.harness.input_mut().focused = false;
+    pad.presses(&[Right, Right, Start]);
+    assert_eq!(pad.app().grid_sel, start);
+    assert!(pad.item_popup().is_none());
+    pad.harness.input_mut().focused = true;
+    pad.press(Right);
+    assert_eq!(pad.app().grid_sel, start + 1);
+}
+
+#[test]
+fn a_direction_held_when_focus_goes_stops_repeating() {
+    let mut pad = Pad::new(folders);
+    let start = pad.app().grid_sel;
+    pad.harness
+        .state_mut()
+        .input
+        .pad(Right, true, Instant::now());
+    pad.harness.input_mut().focused = false;
+    pad.harness.run_steps(2);
+    pad.harness.input_mut().focused = true;
+    pad.harness.run_steps(2);
+    std::thread::sleep(Duration::from_millis(600));
+    pad.harness.run_steps(2);
+    assert_eq!(pad.app().grid_sel, start);
+}
