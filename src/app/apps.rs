@@ -33,6 +33,7 @@ impl Filepad {
             let reason = match stayed {
                 Stayed::Busy => "A program is running in the terminal",
                 Stayed::OddName => "This folder's name has control characters",
+                Stayed::NoShell => "The terminal isn't running",
             };
             self.show_info(format!(
                 "{reason}, so the terminal stayed in {}",

@@ -17,6 +17,7 @@ pub struct StartError(#[from] std::io::Error);
 pub enum Stayed {
     Busy,
     OddName,
+    NoShell,
 }
 
 pub struct Terminal {
@@ -98,7 +99,7 @@ impl Terminal {
 
     pub fn run(&mut self, script: &Path, fresh: bool) -> Result<(), Stayed> {
         let Some(session) = &mut self.session else {
-            return Ok(());
+            return Err(Stayed::NoShell);
         };
         let keys = shell::run_keys(script).ok_or(Stayed::OddName)?;
         if !fresh && !shell::at_prompt(session.pty_id()) {

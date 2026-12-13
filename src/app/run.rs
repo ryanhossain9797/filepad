@@ -47,9 +47,13 @@ impl Filepad {
             return;
         };
         let reason = match self.terminal.run(script, fresh) {
-            Ok(()) => return,
+            Ok(()) => {
+                log::info!("Run: typed a script into the terminal");
+                return;
+            }
             Err(Stayed::Busy) => "a program is already running in the terminal",
             Err(Stayed::OddName) => "its path has control characters",
+            Err(Stayed::NoShell) => "the terminal isn't running",
         };
         self.show_info(format!("Didn't start {name}: {reason}"));
     }

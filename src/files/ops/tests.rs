@@ -8,7 +8,7 @@ use rstest::rstest;
 
 use super::{
     Clash, IntoItself, NameError, available, check_name, copy, create, free_name, is_inside,
-    move_to, rename, replace_via_part,
+    is_script, move_to, rename, replace_via_part,
 };
 
 fn write(path: &Path, text: &str) {
@@ -413,4 +413,22 @@ fn make_executable_adds_execute_wherever_read_is_allowed(#[case] before: u32, #[
         "{before:o}"
     );
     assert!(super::is_executable(&file));
+}
+
+#[rstest]
+#[case("tool", b"#!/usr/bin/env python3\n", true)]
+#[case("setup.sh", b"echo no shebang\n", true)]
+#[case("setup.BASH", b"echo no shebang\n", true)]
+#[case("game.AppImage", b"\x7fELF", false)]
+#[case("fake.AppImage", b"plain text", false)]
+#[case("tool.py", b"print(1)\n", false)]
+fn a_script_starts_with_a_shebang_or_is_named_as_a_shell_script(
+    #[case] name: &str,
+    #[case] contents: &[u8],
+    #[case] script: bool,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join(name);
+    fs::write(&path, contents).unwrap();
+    assert_eq!(is_script(&path), script, "{name}");
 }
