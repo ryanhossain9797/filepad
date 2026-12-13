@@ -8,6 +8,7 @@ use crate::input::Input;
 use crate::ui::widgets::{self, Highlight, Icon, Marquee};
 
 const WIDTH: f32 = 360.0;
+const MESSAGE_WIDTH: f32 = 520.0;
 const COLS: usize = 3;
 const OPTION_GAP: f32 = 10.0;
 const FADE_SECONDS: f32 = 0.12;
@@ -26,6 +27,11 @@ pub enum Header<'a> {
     One(&'a Entry, String, Option<egui::TextureHandle>),
     Many(usize, String),
     Text(&'a str, &'a str),
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "first shown by #69's run warning")
+    )]
+    Message(&'a str, &'a str),
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +85,7 @@ pub struct Popup<A> {
     menu: Menu,
     confirming: Option<Box<Confirming>>,
     only_confirm: bool,
+    required: bool,
     fresh: bool,
 }
 
@@ -98,6 +105,15 @@ impl<A: Copy> Popup<A> {
         popup
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "first used by #69's run warning")
+    )]
+    pub fn required(mut self) -> Self {
+        self.required = true;
+        self
+    }
+
     fn build(name: &'static str, choices: Vec<Choice<A>>, enable_all: bool) -> Self {
         let mut looks: Vec<Look> = choices.iter().map(Choice::look).collect();
         let mut enabled: Vec<bool> = choices.iter().map(|c| c.enabled).collect();
@@ -112,6 +128,7 @@ impl<A: Copy> Popup<A> {
             menu: Menu::new(looks, enabled),
             confirming: None,
             only_confirm: false,
+            required: false,
             fresh: true,
         }
     }
@@ -183,6 +200,8 @@ impl<A: Copy> Popup<A> {
 
     pub fn handle(&mut self, input: Input) -> Outcome<A> {
         match (&mut self.confirming, input) {
+            (_, Input::Menu) | (None, Input::Back) if self.required => Outcome::Stay,
+            (Some(_), Input::Back) if self.required && self.only_confirm => Outcome::Stay,
             (_, Input::Menu) | (None, Input::Back) => Outcome::Close,
             (Some(_), Input::Back) => self.answer(false),
             (Some(confirming), input) => match confirming.menu.handle(input) {
@@ -196,16 +215,22 @@ impl<A: Copy> Popup<A> {
         }
     }
 
-    fn help(&self) -> &'static str {
+    fn help(&self) -> String {
         let selected = self.menu.selected();
         if self.confirming.is_some() {
-            "A  Confirm    B  Back"
-        } else if self.menu.is_enabled(selected) {
-            "A  Select    B  Close"
+            return "A  Confirm    B  Back".to_owned();
+        }
+        let does = if self.menu.is_enabled(selected) {
+            "A  Select"
         } else if self.enable_all && selected == self.choices.len() {
-            "Everything is enabled    B  Close"
+            "Everything is enabled"
         } else {
-            "Greyed out here. Enable all to try it anyway    B  Close"
+            "Greyed out here. Enable all to try it anyway"
+        };
+        if self.required {
+            does.to_owned()
+        } else {
+            format!("{does}    B  Close")
         }
     }
 
@@ -221,7 +246,7 @@ impl<A: Copy> Popup<A> {
             ctx.animate_bool_with_time(id.with("confirm"), self.confirming.is_some(), FADE_SECONDS);
         let help = self.help();
         let mut outcome = Outcome::Stay;
-        let backdrop_clicked = modal(ctx, id, help, self.menu.cols, header, |ui, room| {
+        let backdrop_clicked = modal(ctx, id, &help, self.menu.cols, header, |ui, room| {
             if let Some(confirming) = &mut self.confirming {
                 ui.set_opacity(fade);
                 let picked = &self.choices[confirming.choice];
@@ -246,7 +271,7 @@ impl<A: Copy> Popup<A> {
             }
         });
         ctx.data_mut(|data| data.insert_temp(remembered, self.menu.cols));
-        if backdrop_clicked {
+        if backdrop_clicked && !self.required {
             outcome = Outcome::Close;
         }
         outcome
@@ -258,6 +283,7 @@ fn header_kind(header: &Header) -> u8 {
         Header::One(..) => 0,
         Header::Many(..) => 1,
         Header::Text(..) => 2,
+        Header::Message(..) => 3,
     }
 }
 
@@ -272,7 +298,12 @@ fn modal(
     let frame = egui::Frame::popup(&ctx.global_style());
     let available = ctx.content_rect().size() - frame.total_margin().sum() - vec2(16.0, 16.0);
     let response = dimmed(id).frame(frame).show(ctx, |ui| {
-        ui.set_width(grid_width(cols).max(WIDTH).min(available.x).max(1.0));
+        let least = if matches!(header, Header::Message(..)) {
+            MESSAGE_WIDTH
+        } else {
+            WIDTH
+        };
+        ui.set_width(grid_width(cols).max(least).min(available.x).max(1.0));
         let footer = ui.text_style_height(&egui::TextStyle::Small)
             + 12.0
             + ui.spacing().item_spacing.y * 2.0;
@@ -315,6 +346,21 @@ fn draw_header(ui: &mut Ui, header: &Header) {
         Header::Text(label, detail) => {
             ui.heading(*label);
             ui.label(*detail);
+            ui.add_space(14.0);
+            return;
+        }
+        Header::Message(heading, body) => {
+            let strong = ui.visuals().strong_text_color();
+            let weak = ui.visuals().weak_text_color();
+            ui.label(
+                RichText::new(*heading)
+                    .font(FontId::proportional(20.0))
+                    .color(strong),
+            );
+            ui.add_space(6.0);
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.label(RichText::new(*body).font(widgets::body(ui)).color(weak));
+            });
             ui.add_space(14.0);
             return;
         }

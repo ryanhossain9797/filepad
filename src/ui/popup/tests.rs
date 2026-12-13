@@ -147,3 +147,99 @@ fn columns_grow_until_the_rows_fit() {
     assert_eq!(columns(14, egui::vec2(300.0, 100.0), 3.0), 3);
     assert_eq!(columns(2, tall, 3.0), 3);
 }
+
+fn message() -> Popup<Pick> {
+    Popup::new(
+        "message",
+        vec![
+            choice(Pick::One, "Cancel", true),
+            choice(Pick::Two, "Run", true),
+        ],
+    )
+    .required()
+}
+
+#[test]
+fn a_required_message_ignores_back_and_start_until_answered() {
+    let mut popup = message();
+    assert_eq!(popup.selected_label(), "Cancel");
+    assert!(matches!(popup.handle(Input::Back), Outcome::Stay));
+    assert!(matches!(popup.handle(Input::Menu), Outcome::Stay));
+    assert_eq!(popup.help(), "A  Select");
+    popup.handle(Input::Right);
+    assert!(matches!(
+        popup.handle(Input::Confirm),
+        Outcome::Run(Pick::Two)
+    ));
+}
+
+#[test]
+fn a_message_that_isnt_required_closes_with_back() {
+    let mut popup = Popup::new("message", vec![choice(Pick::One, "OK", true)]);
+    assert!(matches!(popup.handle(Input::Back), Outcome::Close));
+    assert_eq!(popup.help(), "A  Select    B  Close");
+}
+
+fn clicked_outside(mut popup: Popup<Pick>) -> bool {
+    let mut closed = false;
+    {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .build_ui(|ui| {
+                let header = Header::Message("Heading", "Body");
+                if matches!(popup.show(ui.ctx(), &header), Outcome::Close) {
+                    closed = true;
+                }
+            });
+        harness.run();
+        let corner = egui::pos2(10.0, 10.0);
+        harness.hover_at(corner);
+        harness.drag_at(corner);
+        harness.run();
+        harness.drop_at(corner);
+        harness.run();
+    }
+    closed
+}
+
+#[test]
+fn a_click_outside_closes_a_message_only_when_no_answer_is_required() {
+    assert!(clicked_outside(Popup::new(
+        "message",
+        vec![choice(Pick::One, "OK", true)]
+    )));
+    assert!(!clicked_outside(message()));
+}
+
+#[test]
+fn a_message_shows_its_heading_and_its_body() {
+    use egui_kittest::kittest::Queryable;
+    let mut popup = message();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui(|ui| {
+            let header = Header::Message(
+                "Run this program?",
+                "Filepad can't guarantee how it works with a controller.",
+            );
+            popup.show(ui.ctx(), &header);
+        });
+    harness.run();
+    harness.get_by_label("Run this program?");
+    harness.get_by_label("Filepad can't guarantee how it works with a controller.");
+    harness.get_by_label("A  Select");
+}
+
+#[test]
+fn a_required_popup_stays_open_while_confirming_until_answered() {
+    let mut popup = Popup::new("required", vec![risky()]).required();
+    assert!(matches!(popup.handle(Input::Confirm), Outcome::Stay));
+    assert!(matches!(popup.handle(Input::Menu), Outcome::Stay));
+    assert!(matches!(popup.handle(Input::Back), Outcome::Stay));
+    assert_eq!(popup.help(), "A  Select");
+    assert!(matches!(popup.handle(Input::Back), Outcome::Stay));
+
+    let mut only = Popup::confirm("required", risky()).required();
+    assert!(matches!(only.handle(Input::Menu), Outcome::Stay));
+    assert!(matches!(only.handle(Input::Back), Outcome::Stay));
+}
