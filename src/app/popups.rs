@@ -45,10 +45,11 @@ impl Filepad {
             self.show_overlay(Overlay::Item(ItemMenu::trashed(targets)));
             return;
         }
+        let alone = entries.len() == 1;
         let subjects: Vec<Subject> = entries
             .iter()
             .map(|entry| match entry.kind {
-                Kind::File => Subject::File(Facts::of(entry)),
+                Kind::File => Subject::File(Facts::of(entry, alone)),
                 Kind::Folder | Kind::Parent => Subject::Folder {
                     in_sidebar: self.folder_index(&entry.path).is_some(),
                 },

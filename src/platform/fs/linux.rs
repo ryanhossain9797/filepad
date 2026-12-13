@@ -5,7 +5,30 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{Access, CWD, RenameFlags, access, renameat_with};
+use rustix::fs::{Access, CWD, RenameFlags, access, renameat_with, statfs};
+
+const LOCAL: [u32; 20] = [
+    0xEF53,
+    0x9123_683E,
+    0x5846_5342,
+    0xF2F5_2010,
+    0x4D44,
+    0x2011_BAB0,
+    0x7366_746E,
+    0x5346_544E,
+    0x0102_1994,
+    0x8584_58F6,
+    0x794C_7630,
+    0x9660,
+    0x1501_3346,
+    0x7371_7368,
+    0xCA45_1A4E,
+    0x2FC1_2FC1,
+    0x482B,
+    0x3153_464A,
+    0x5265_4973,
+    0xE0F5_E1E2,
+];
 
 #[expect(clippy::unnecessary_wraps, reason = "Windows has no permission modes")]
 pub fn mode(meta: &Metadata) -> Option<u32> {
@@ -27,6 +50,10 @@ pub fn is_hidden(_meta: &Metadata) -> bool {
 
 pub fn writable(path: &Path) -> bool {
     access(path, Access::WRITE_OK).is_ok()
+}
+
+pub fn is_local(dir: &Path) -> bool {
+    statfs(dir).is_ok_and(|stat| LOCAL.contains(&(stat.f_type as u32)))
 }
 
 pub fn same_entry(a: &Metadata, b: &Metadata) -> bool {

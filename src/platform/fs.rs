@@ -38,6 +38,10 @@ pub fn writable(path: &Path) -> bool {
     os::writable(path)
 }
 
+pub fn is_local(dir: &Path) -> bool {
+    os::is_local(dir)
+}
+
 pub fn same_entry(a: &Metadata, b: &Metadata) -> bool {
     os::same_entry(a, b)
 }

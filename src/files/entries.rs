@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::files::file_type::FileType;
+use crate::files::file_type::{self, FileType};
 use crate::files::ops;
 use crate::files::picture;
 use crate::platform::fs as native;
@@ -24,6 +24,8 @@ pub struct Entry {
     pub file_type: FileType,
     pub size: u64,
     pub runnable: bool,
+    pub executable: Option<bool>,
+    pub sniff: bool,
     pub modified: Option<SystemTime>,
 }
 
@@ -41,6 +43,8 @@ impl Entry {
             file_type: FileType::Other,
             size: 0,
             runnable: false,
+            executable: None,
+            sniff: false,
             modified: None,
         }
     }
@@ -55,6 +59,7 @@ pub fn load_dir(dir: &Path) -> io::Result<Vec<Entry>> {
 }
 
 fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
+    let local = native::is_local(dir);
     let mut entries: Vec<Entry> = fs::read_dir(dir)?
         .filter_map(Result::ok)
         .map(|e| {
@@ -64,10 +69,15 @@ fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
                 .as_ref()
                 .is_some_and(|m| native::is_executable(&path, m));
             let file_type = FileType::of(&path, executable);
-            let runnable = file_type.may_run()
-                && meta
-                    .as_ref()
-                    .is_some_and(|m| m.is_file() && ops::runs(&path, m));
+            let regular = meta.as_ref().is_some_and(fs::Metadata::is_file);
+            let sniff = local && regular && file_type::says_nothing(&path);
+            let owner = meta
+                .as_ref()
+                .and_then(native::mode)
+                .map(|mode| mode & 0o100 != 0);
+            let runnable = regular
+                && owner == Some(true)
+                && (file_type::names_program(&path) || (sniff && ops::runnable_contents(&path)));
             Entry {
                 file_type,
                 path,
@@ -80,6 +90,8 @@ fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
                 },
                 size: meta.as_ref().map_or(0, fs::Metadata::len),
                 runnable,
+                executable: owner,
+                sniff,
                 modified: meta.and_then(|m| m.modified().ok()),
             }
         })

@@ -13,15 +13,6 @@ pub enum FileType {
     Other,
 }
 
-impl FileType {
-    pub fn may_run(self) -> bool {
-        !matches!(
-            self,
-            Self::Document | Self::Image | Self::Video | Self::Audio | Self::Archive
-        )
-    }
-}
-
 const TYPES: &[(FileType, &[&str])] = &[
     (
         FileType::Text,
@@ -78,6 +69,25 @@ const TYPES: &[(FileType, &[&str])] = &[
         &["appimage", "exe", "msi", "bat", "x86_64", "run", "bin"],
     ),
 ];
+
+const TWO_MEANINGS: [&str; 4] = ["ts", "sub", "vdf", "bin"];
+const PROGRAMS: [&str; 11] = [
+    "sh", "bash", "zsh", "fish", "py", "pl", "rb", "lua", "appimage", "run", "x86_64",
+];
+
+fn extension(path: &Path) -> Option<String> {
+    path.extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+}
+
+pub fn says_nothing(path: &Path) -> bool {
+    extension(path).is_none_or(|ext| TWO_MEANINGS.contains(&ext.as_str()))
+        || FileType::of(path, false) == FileType::Other
+}
+
+pub fn names_program(path: &Path) -> bool {
+    extension(path).is_some_and(|ext| PROGRAMS.contains(&ext.as_str()))
+}
 
 pub fn text(start: &[u8]) -> Option<&str> {
     if start.contains(&0) {
