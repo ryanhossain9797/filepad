@@ -910,7 +910,14 @@ fn incomplete_menu_rows_align_left_and_navigation_follows_the_visible_columns() 
     pad.harness.run_steps(5);
     pad.settle();
     let labels = pad.item_popup().unwrap().labels();
-    let rect = |pad: &Pad, label: &str| pad.harness.get_by_label(label).rect();
+    let popup_left = pad.harness.get_by_label(labels[0]).rect().left() - 1.0;
+    let rect = |pad: &Pad, label: &str| {
+        pad.harness
+            .get_all_by_label(label)
+            .map(|node| node.rect())
+            .find(|rect| rect.left() >= popup_left)
+            .unwrap()
+    };
     let first = rect(&pad, labels[0]);
     let cols = labels
         .iter()
@@ -1250,7 +1257,8 @@ fn make_executable_then_add_to_steam_for_a_downloaded_appimage() {
             .enabled_labels()
             .contains(&"Make executable")
     );
-    assert_eq!(pad.item_popup().unwrap().selected_label(), "Add to Steam");
+    assert_eq!(pad.item_popup().unwrap().selected_label(), "Run");
+    pad.pick("Add to Steam");
     pad.press(A);
     assert_eq!(
         pad.notice().as_deref(),
@@ -1557,4 +1565,65 @@ fn the_menu_goes_by_name_and_reads_a_file_only_when_its_name_says_nothing() {
     let enabled = pad.item_popup().unwrap().enabled_labels();
     assert!(enabled.contains(&"View"), "{enabled:?}");
     assert!(!enabled.contains(&"Edit"), "{enabled:?}");
+}
+
+fn run_folder(home: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = home.join("game.sh");
+    fs::write(&script, "#!/bin/sh\necho \"$PWD\" >>ran\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn message_open(pad: &Pad) -> bool {
+    matches!(pad.app().screen, Screen::Browser(Overlay::Message(_)))
+}
+
+fn run_game(pad: &mut Pad) {
+    pad.go_to_first_entry();
+    assert_eq!(pad.selected_name(), "game.sh");
+    pad.press(Start);
+    assert_eq!(pad.item_popup().unwrap().selected_label(), "Run");
+    pad.press(A);
+}
+
+#[test]
+fn run_asks_once_must_be_answered_and_then_starts_the_program_in_its_folder() {
+    let mut pad = Pad::new(run_folder);
+    run_game(&mut pad);
+    assert!(message_open(&pad));
+    assert!(!pad.app().settings.warn_on_first_executable);
+    pad.presses(&[B, Start]);
+    assert!(message_open(&pad));
+    pad.presses(&[Right, A]);
+    assert!(!message_open(&pad));
+    let ran = pad.path("ran");
+    pad.until("the program to run", |_| ran.exists());
+    assert_eq!(
+        fs::read_to_string(&ran).unwrap().trim(),
+        pad.path("").canonicalize().unwrap().to_str().unwrap()
+    );
+    fs::remove_file(&ran).unwrap();
+    run_game(&mut pad);
+    assert!(!message_open(&pad));
+    pad.until("the program to run again", |_| ran.exists());
+}
+
+#[test]
+fn cancelling_the_run_warning_starts_nothing_and_settings_can_bring_it_back() {
+    let mut pad = Pad::new(run_folder);
+    run_game(&mut pad);
+    pad.harness.get_by_label("Run game.sh?");
+    pad.press(A);
+    assert!(!message_open(&pad));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!pad.path("ran").exists());
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    assert_eq!(pad.app().tile_count(), 7);
+    pad.go_to_action(Action::RunWarning);
+    pad.press(A);
+    assert!(pad.app().settings.warn_on_first_executable);
+    assert_eq!(pad.app().tile_count(), 6);
+    let (reloaded, _) = Settings::load_from(pad.path(".config/filepad/settings.toml"));
+    assert!(reloaded.warn_on_first_executable);
 }

@@ -60,6 +60,8 @@ pub enum Icon {
     Bookmark,
     Move,
     Unlock,
+    Run,
+    RunWarning,
 }
 
 pub(super) fn paint_checkbox(

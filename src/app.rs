@@ -3,6 +3,7 @@ mod apps;
 mod input;
 mod item_menu;
 mod keyboard;
+mod message;
 mod popups;
 mod sidebar;
 pub mod staging;
@@ -19,6 +20,7 @@ use egui::{Ui, ViewportCommand};
 
 use self::actions::{Action, Tile};
 use self::item_menu::ItemMenu;
+use self::message::Message;
 use self::sidebar::FolderAction;
 use self::staging::StageAction;
 use self::staging::Staged;
@@ -113,6 +115,7 @@ enum Overlay {
         index: usize,
         popup: Popup<FolderAction>,
     },
+    Message(Message),
 }
 
 struct Session {
@@ -744,6 +747,7 @@ impl eframe::App for Filepad {
                     Screen::Browser(Overlay::Stage(_)) => self.stage_popup(ui),
                     Screen::Browser(Overlay::Drive { .. }) => self.drive_popup(ui),
                     Screen::Browser(Overlay::Folder { .. }) => self.folder_popup(ui),
+                    Screen::Browser(Overlay::Message(_)) => self.message_popup(ui),
                     _ => {}
                 }
             }

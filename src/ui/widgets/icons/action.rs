@@ -247,6 +247,10 @@ pub(super) const LAVENDER: (Color32, Color32) = (
     Color32::from_rgb(0xB4, 0x9C, 0xF0),
     Color32::from_rgb(0x34, 0x24, 0x5C),
 );
+pub(super) const PEACH: (Color32, Color32) = (
+    Color32::from_rgb(0xF5, 0xA6, 0x7F),
+    Color32::from_rgb(0x5C, 0x2E, 0x17),
+);
 
 pub(super) fn paint_setting(
     painter: &Painter,

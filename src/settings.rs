@@ -91,6 +91,7 @@ pub struct Settings {
     table: Table,
     pub show_hidden: bool,
     pub keyboard_visible: bool,
+    pub warn_on_first_executable: bool,
     pub player_volume: f64,
     pub ignore_until: Option<String>,
     sidebar_folders: Vec<SidebarFolder>,
@@ -142,6 +143,7 @@ impl Settings {
             table,
             show_hidden: true,
             keyboard_visible: true,
+            warn_on_first_executable: true,
             player_volume: 100.0,
             ignore_until: None,
             sidebar_folders: Vec::new(),
@@ -164,6 +166,15 @@ impl Settings {
             Some(_) => {
                 problem = problem.or(Some(Error::NotBool {
                     key: "keyboard_visible",
+                }));
+            }
+        }
+        match settings.table.get("warn_on_first_executable") {
+            None => {}
+            Some(Value::Boolean(warn)) => settings.warn_on_first_executable = *warn,
+            Some(_) => {
+                problem = problem.or(Some(Error::NotBool {
+                    key: "warn_on_first_executable",
                 }));
             }
         }
@@ -246,6 +257,13 @@ impl Settings {
         self.keyboard_visible = visible;
         self.table
             .insert("keyboard_visible".to_owned(), Value::Boolean(visible));
+        self.save()
+    }
+
+    pub fn set_warn_on_first_executable(&mut self, warn: bool) -> Result<(), Error> {
+        self.warn_on_first_executable = warn;
+        self.table
+            .insert("warn_on_first_executable".to_owned(), Value::Boolean(warn));
         self.save()
     }
 

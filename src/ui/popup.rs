@@ -27,10 +27,6 @@ pub enum Header<'a> {
     One(&'a Entry, String, Option<egui::TextureHandle>),
     Many(usize, String),
     Text(&'a str, &'a str),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "first shown by #69's run warning")
-    )]
     Message(&'a str, &'a str),
 }
 
@@ -105,10 +101,6 @@ impl<A: Copy> Popup<A> {
         popup
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "first used by #69's run warning")
-    )]
     pub fn required(mut self) -> Self {
         self.required = true;
         self
@@ -358,9 +350,13 @@ fn draw_header(ui: &mut Ui, header: &Header) {
                     .color(strong),
             );
             ui.add_space(6.0);
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.label(RichText::new(*body).font(widgets::body(ui)).color(weak));
-            });
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(12, 0))
+                .show(ui, |ui| {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.label(RichText::new(*body).font(widgets::body(ui)).color(weak));
+                    });
+                });
             ui.add_space(14.0);
             return;
         }

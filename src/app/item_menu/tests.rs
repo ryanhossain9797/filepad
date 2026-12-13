@@ -23,9 +23,10 @@ fn available(subjects: &[Subject], context: Context) -> Vec<&'static str> {
     labels
 }
 
-const EVERY: [&str; 14] = [
+const EVERY: [&str; 15] = [
     "Play",
     "View",
+    "Run",
     "Add to Steam",
     "Add to sidebar",
     "Cut",
@@ -92,8 +93,13 @@ fn a_downloaded_program_offers_make_executable_then_add_to_steam() {
     };
     assert!(available(&[file(downloaded)], STEAM).contains(&"Make executable"));
     assert!(!available(&[file(downloaded)], STEAM).contains(&"Add to Steam"));
+    assert!(!available(&[file(downloaded)], STEAM).contains(&"Run"));
     assert!(!available(&[file(executable)], STEAM).contains(&"Make executable"));
-    assert_eq!(available(&[file(executable)], STEAM)[0], "Add to Steam");
+    assert_eq!(
+        available(&[file(executable)], STEAM)[..2],
+        ["Run", "Add to Steam"]
+    );
+    assert!(!available(&[file(executable), file(executable)], STEAM).contains(&"Run"));
 }
 
 #[test]

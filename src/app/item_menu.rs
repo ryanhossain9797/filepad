@@ -8,6 +8,7 @@ use crate::ui::widgets::Icon;
 pub(super) enum ItemAction {
     Play,
     View,
+    Run,
     AddToSteam,
     AddToSidebar,
     Cut,
@@ -22,9 +23,10 @@ pub(super) enum ItemAction {
     Delete,
 }
 
-const ORDER: [ItemAction; 13] = [
+const ORDER: [ItemAction; 14] = [
     ItemAction::Play,
     ItemAction::View,
+    ItemAction::Run,
     ItemAction::AddToSteam,
     ItemAction::AddToSidebar,
     ItemAction::Cut,
@@ -58,6 +60,7 @@ impl ItemAction {
         match self {
             ItemAction::Play => (Icon::Play, "Play"),
             ItemAction::View => (Icon::View, "View"),
+            ItemAction::Run => (Icon::Run, "Run"),
             ItemAction::AddToSteam => (Icon::Library, "Add to Steam"),
             ItemAction::AddToSidebar => (Icon::Bookmark, "Add to sidebar"),
             ItemAction::Cut => (Icon::Cut, "Cut"),
@@ -78,6 +81,7 @@ impl ItemAction {
         match self {
             ItemAction::Play => file(|f| f.media),
             ItemAction::View => file(|f| f.viewable),
+            ItemAction::Run => file(|f| f.program && f.executable == Some(true)),
             ItemAction::AddToSteam => {
                 context.steam && file(|f| f.launcher || (f.program && f.executable == Some(true)))
             }

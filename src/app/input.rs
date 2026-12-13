@@ -55,6 +55,11 @@ impl Filepad {
                 self.on_folder_popup(outcome);
                 return;
             }
+            Screen::Browser(Overlay::Message(message)) => {
+                let outcome = message.popup.handle(input);
+                self.on_message(outcome);
+                return;
+            }
             Screen::Browser(Overlay::None) | Screen::App(_) => {}
         }
         if self.moving.is_some() {

@@ -23,6 +23,7 @@ pub(super) enum Action {
     Hidden,
     Updates,
     Diagnostics,
+    RunWarning,
     Log,
 }
 
@@ -54,6 +55,16 @@ const SETTINGS_ACTIONS: [Action; 6] = [
     Action::Diagnostics,
 ];
 
+const SETTINGS_WITHOUT_RUN_WARNING: [Action; 7] = [
+    Action::Zoom(ZoomAction::In),
+    Action::Zoom(ZoomAction::Out),
+    Action::Zoom(ZoomAction::Reset),
+    Action::Hidden,
+    Action::Updates,
+    Action::Diagnostics,
+    Action::RunWarning,
+];
+
 const DIAGNOSTICS_ACTIONS: [Action; 1] = [Action::Log];
 
 pub(super) enum Tile<'a> {
@@ -69,6 +80,9 @@ impl Filepad {
     pub(super) fn actions(&self) -> &'static [Action] {
         match self.view {
             View::Trash(_) => &TRASH_ACTIONS,
+            View::Settings(Page::Main) if !self.settings.warn_on_first_executable => {
+                &SETTINGS_WITHOUT_RUN_WARNING
+            }
             View::Settings(Page::Main) => &SETTINGS_ACTIONS,
             View::Settings(Page::Diagnostics) => &DIAGNOSTICS_ACTIONS,
             View::Folder if self.drive_here.is_some() => &DRIVE_ACTIONS,
@@ -157,6 +171,7 @@ impl Filepad {
             ),
             Action::Updates => (Icon::Updates, "Updates".to_owned(), true),
             Action::Diagnostics => (Icon::Folder, "Diagnostics".to_owned(), true),
+            Action::RunWarning => (Icon::RunWarning, "Restore run warning".to_owned(), true),
             Action::Log => (Icon::Log, "Log".to_owned(), logfile::path().is_some()),
         }
     }
@@ -192,6 +207,9 @@ impl Filepad {
                 return (title, detail);
             }
             Action::Diagnostics => "Folder · Filepad's log, for reporting a problem",
+            Action::RunWarning => {
+                "Run asked once before starting a program. A asks again next time"
+            }
             Action::Log => {
                 return match logfile::path() {
                     Some(path) => (
@@ -245,6 +263,7 @@ impl Filepad {
             Action::Hidden => self.toggle_hidden(),
             Action::Updates => self.open_updates(),
             Action::Diagnostics => self.open_settings_page(Page::Diagnostics, None),
+            Action::RunWarning => self.restore_run_warning(),
             Action::Log => match logfile::path() {
                 Some(path) => {
                     let folder = path.parent().map(Path::to_owned).unwrap_or_default();

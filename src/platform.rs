@@ -16,6 +16,9 @@ pub mod watch;
 mod x11;
 
 use std::ffi::OsString;
+use std::io;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 pub use display_server::DisplayServer;
@@ -92,6 +95,31 @@ pub fn log_start(startup: &Startup) {
 
 pub fn child_env() -> &'static [EnvChange] {
     CHILD_ENV.get().map_or(&[], Vec::as_slice)
+}
+
+pub fn spawn_detached(command: &mut Command) -> io::Result<()> {
+    for (name, value) in child_env() {
+        if value.is_empty() {
+            command.env_remove(name);
+        } else {
+            command.env(name, value);
+        }
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+pub fn run_program(program: &Path) -> io::Result<()> {
+    let mut command = Command::new(program);
+    if let Some(folder) = program.parent() {
+        command.current_dir(folder);
+    }
+    spawn_detached(&mut command)
 }
 
 pub fn var(name: &'static str) -> Option<String> {
