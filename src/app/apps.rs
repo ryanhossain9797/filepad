@@ -16,11 +16,18 @@ use crate::ui::keyboard::Meta;
 
 impl Filepad {
     pub(super) fn open_terminal(&mut self, ctx: &egui::Context) {
+        self.start_terminal(ctx);
+    }
+
+    pub(super) fn start_terminal(&mut self, ctx: &egui::Context) -> Option<bool> {
         self.leave_select_mode();
-        if let Err(why) = self.terminal.open(ctx, &self.cwd) {
-            self.show_error(why);
-            return;
-        }
+        let fresh = match self.terminal.open(ctx, &self.cwd) {
+            Ok(fresh) => fresh,
+            Err(why) => {
+                self.show_error(why);
+                return None;
+            }
+        };
         if let Err(stayed) = self.terminal.cd(&self.cwd) {
             let dir = self.terminal.cwd().unwrap_or_default();
             let reason = match stayed {
@@ -33,6 +40,7 @@ impl Filepad {
             ));
         }
         self.open_app(EmbeddedApp::Terminal);
+        Some(fresh)
     }
 
     pub(super) fn open_app(&mut self, app: EmbeddedApp) {

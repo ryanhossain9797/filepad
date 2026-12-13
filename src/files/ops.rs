@@ -209,6 +209,13 @@ pub fn create(dir: &Path, name: &str, folder: bool) -> Result<PathBuf, NameError
 #[error("this drive can't store file permissions")]
 pub struct NoPermissions;
 
+pub fn is_script(path: &Path) -> bool {
+    let mut start = [0u8; 2];
+    File::open(path)
+        .and_then(|mut f| f.read_exact(&mut start))
+        .is_ok_and(|()| start == *b"#!")
+}
+
 pub fn runnable_contents(path: &Path) -> bool {
     let mut start = [0u8; 4];
     File::open(path)

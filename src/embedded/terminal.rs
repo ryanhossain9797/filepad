@@ -49,9 +49,9 @@ impl Terminal {
         }
     }
 
-    pub fn open(&mut self, ctx: &egui::Context, dir: &Path) -> Result<(), StartError> {
+    pub fn open(&mut self, ctx: &egui::Context, dir: &Path) -> Result<bool, StartError> {
         if self.session.is_some() {
-            return Ok(());
+            return Ok(false);
         }
         self.next_id += 1;
         let command = shell::command();
@@ -64,7 +64,7 @@ impl Terminal {
         let backend =
             TerminalBackend::new(self.next_id, ctx.clone(), self.events_tx.clone(), settings)?;
         self.session = Some(backend);
-        Ok(())
+        Ok(true)
     }
 
     pub fn exit(&mut self) {
@@ -90,6 +90,18 @@ impl Terminal {
         };
         let keys = shell::cd_keys(dir).ok_or(Stayed::OddName)?;
         if !shell::at_prompt(session.pty_id()) {
+            return Err(Stayed::Busy);
+        }
+        session.process_command(BackendCommand::Write(keys));
+        Ok(())
+    }
+
+    pub fn run(&mut self, script: &Path, fresh: bool) -> Result<(), Stayed> {
+        let Some(session) = &mut self.session else {
+            return Ok(());
+        };
+        let keys = shell::run_keys(script).ok_or(Stayed::OddName)?;
+        if !fresh && !shell::at_prompt(session.pty_id()) {
             return Err(Stayed::Busy);
         }
         session.process_command(BackendCommand::Write(keys));

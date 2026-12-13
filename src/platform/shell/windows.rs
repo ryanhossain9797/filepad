@@ -29,3 +29,11 @@ pub fn cd_keys(dir: &Path) -> Option<Vec<u8>> {
     }
     Some(format!("cd /d \"{dir}\"\r").into_bytes())
 }
+
+pub fn run_keys(script: &Path) -> Option<Vec<u8>> {
+    let script = script.to_str()?;
+    if script.chars().any(|c| c.is_control() || c == '"') {
+        return None;
+    }
+    Some(format!("\"{script}\"\r").into_bytes())
+}

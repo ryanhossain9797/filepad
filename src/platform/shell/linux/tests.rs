@@ -70,3 +70,14 @@ fn the_shell_is_the_one_on_the_account() {
     assert_eq!(login_shell(accounts, 1001).as_deref(), Some(""));
     assert_eq!(login_shell(accounts, 4242), None);
 }
+
+#[test]
+fn a_script_is_typed_quoted_and_kept_in_history() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = |bytes: &[u8]| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+    assert_eq!(
+        super::run_keys(&path(b"/home/deck/it's.sh")).unwrap(),
+        b"\x05\x15'/home/deck/it'\\''s.sh'\r"
+    );
+    assert_eq!(super::run_keys(&path(b"/x\ny.sh")), None);
+}

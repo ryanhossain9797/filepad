@@ -31,3 +31,7 @@ pub fn at_prompt(pid: u32) -> bool {
 pub fn cd_keys(dir: &Path) -> Option<Vec<u8>> {
     os::cd_keys(dir)
 }
+
+pub fn run_keys(script: &Path) -> Option<Vec<u8>> {
+    os::run_keys(script)
+}
