@@ -200,7 +200,8 @@ impl<A: Copy> Popup<A> {
 
     pub fn handle(&mut self, input: Input) -> Outcome<A> {
         match (&mut self.confirming, input) {
-            (None, Input::Menu | Input::Back) if self.required => Outcome::Stay,
+            (_, Input::Menu) | (None, Input::Back) if self.required => Outcome::Stay,
+            (Some(_), Input::Back) if self.required && self.only_confirm => Outcome::Stay,
             (_, Input::Menu) | (None, Input::Back) => Outcome::Close,
             (Some(_), Input::Back) => self.answer(false),
             (Some(confirming), input) => match confirming.menu.handle(input) {

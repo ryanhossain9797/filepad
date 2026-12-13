@@ -229,3 +229,17 @@ fn a_message_shows_its_heading_and_its_body() {
     harness.get_by_label("Filepad can't guarantee how it works with a controller.");
     harness.get_by_label("A  Select");
 }
+
+#[test]
+fn a_required_popup_stays_open_while_confirming_until_answered() {
+    let mut popup = Popup::new("required", vec![risky()]).required();
+    assert!(matches!(popup.handle(Input::Confirm), Outcome::Stay));
+    assert!(matches!(popup.handle(Input::Menu), Outcome::Stay));
+    assert!(matches!(popup.handle(Input::Back), Outcome::Stay));
+    assert_eq!(popup.help(), "A  Select");
+    assert!(matches!(popup.handle(Input::Back), Outcome::Stay));
+
+    let mut only = Popup::confirm("required", risky()).required();
+    assert!(matches!(only.handle(Input::Menu), Outcome::Stay));
+    assert!(matches!(only.handle(Input::Back), Outcome::Stay));
+}
