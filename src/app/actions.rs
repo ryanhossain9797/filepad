@@ -171,7 +171,7 @@ impl Filepad {
             ),
             Action::Updates => (Icon::Updates, "Updates".to_owned(), true),
             Action::Diagnostics => (Icon::Folder, "Diagnostics".to_owned(), true),
-            Action::RunWarning => (Icon::RunWarning, "Restore run warning".to_owned(), true),
+            Action::RunWarning => (Icon::RunWarning, "Run warning".to_owned(), true),
             Action::Log => (Icon::Log, "Log".to_owned(), logfile::path().is_some()),
         }
     }
@@ -208,7 +208,7 @@ impl Filepad {
             }
             Action::Diagnostics => "Folder · Filepad's log, for reporting a problem",
             Action::RunWarning => {
-                "Run asked once before starting a program. A asks again next time"
+                "Off: Run already asked once and starts programs straight away. A turns it back on"
             }
             Action::Log => {
                 return match logfile::path() {

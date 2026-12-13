@@ -33,8 +33,8 @@ impl Message {
         Self {
             heading: format!("Run {name}?"),
             body: "Filepad can't guarantee how this program works with a controller. Getting out \
-                   of it is up to you.\n\nThis is only asked once. Restore run warning in \
-                   Settings brings it back.",
+                   of it is up to you.\n\nThis is only asked once. Run warning in Settings \
+                   brings it back.",
             popup: Popup::new("message", choices).required(),
             pending: Pending::Run(program),
         }
