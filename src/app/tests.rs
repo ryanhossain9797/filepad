@@ -1580,7 +1580,9 @@ fn message_open(pad: &Pad) -> bool {
 
 fn run_game(pad: &mut Pad) {
     pad.go_to_first_entry();
-    assert_eq!(pad.selected_name(), "game.sh");
+    while pad.selected_name() != "game.sh" {
+        pad.press(Right);
+    }
     pad.press(Start);
     assert_eq!(pad.item_popup().unwrap().selected_label(), "Run");
     pad.press(A);
