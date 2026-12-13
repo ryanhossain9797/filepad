@@ -34,7 +34,7 @@ pub(in crate::ui::widgets) fn paint_icon(
         Icon::Edit => paint_document(painter, rect, color),
         Icon::Save => paint_floppy(painter, rect, color),
         Icon::Compress => paint_compress(painter, rect, color),
-        Icon::Play => paint_play(painter, rect, color),
+        Icon::Play | Icon::Run | Icon::RunWarning => paint_play(painter, rect, color),
         Icon::ZoomOut => paint_zoom(painter, rect, color, -1),
         Icon::ZoomReset => paint_zoom(painter, rect, color, 0),
         Icon::ZoomIn => paint_zoom(painter, rect, color, 1),

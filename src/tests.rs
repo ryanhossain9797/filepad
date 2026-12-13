@@ -25,6 +25,7 @@ const TOUCHED: &[&str] = &[
     "/var/lib/flatpak/app",
     "/var/lib/snapd/snap/bin",
     "https://api.github.com/repos/ryanhossain9797/filepad/releases/latest",
+    "Command::new in src/platform.rs",
     "Command::new in src/platform/steam_client.rs",
     "Command::new in src/update/install.rs",
     "env APPIMAGE",

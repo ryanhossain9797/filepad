@@ -9,6 +9,7 @@ use crate::input::Input;
 impl Filepad {
     pub(super) fn collect_input(&mut self, ui: &Ui) -> Vec<Input> {
         let now = Instant::now();
+        self.input.focus(ui.ctx().input(|i| i.focused));
         self.input.repeat_confirm = self.keyboard_repeats();
         for event in self.gamepads.poll() {
             self.input.pad(event.button, event.pressed, now);
@@ -53,6 +54,11 @@ impl Filepad {
             Screen::Browser(Overlay::Folder { popup, .. }) => {
                 let outcome = popup.handle(input);
                 self.on_folder_popup(outcome);
+                return;
+            }
+            Screen::Browser(Overlay::Message(message)) => {
+                let outcome = message.popup.handle(input);
+                self.on_message(outcome);
                 return;
             }
             Screen::Browser(Overlay::None) | Screen::App(_) => {}

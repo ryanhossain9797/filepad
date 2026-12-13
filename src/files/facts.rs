@@ -22,6 +22,10 @@ pub struct Facts {
 }
 
 impl Facts {
+    pub fn runs(self) -> bool {
+        self.program && self.executable == Some(true)
+    }
+
     pub fn of(entry: &Entry, alone: bool) -> Self {
         let start = (alone && entry.sniff)
             .then(|| read_start(&entry.path))

@@ -1,7 +1,7 @@
 use egui::{Color32, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 
 use super::action::{
-    AMBER, LAVENDER, MINT, PINK, SKY, paint_checklist, paint_clipboard_board, paint_eject,
+    AMBER, LAVENDER, MINT, PEACH, PINK, SKY, paint_checklist, paint_clipboard_board, paint_eject,
     paint_empty_trash, paint_extract, paint_new_file, paint_new_folder, paint_setting,
     paint_terminal_window,
 };
@@ -37,6 +37,20 @@ pub(in crate::ui::widgets) fn paint_art(
         Icon::ZoomReset => paint_setting(p, r, icon, SKY, &fade),
         Icon::Reveal | Icon::Conceal => paint_setting(p, r, icon, PINK, &fade),
         Icon::Updates => paint_setting(p, r, Icon::Extract, LAVENDER, &fade),
+        Icon::RunWarning => paint_setting(p, r, Icon::Run, PEACH, &fade),
+        Icon::Run => {
+            paint_file(p, r, FileType::Executable, &fade);
+            let center = r.lerp_inside(vec2(0.82, 0.8));
+            let radius = r.width() * 0.2;
+            p.circle_filled(center, radius, fade(GREEN));
+            paint_icon(
+                p,
+                Rect::from_center_size(center, vec2(radius, radius)),
+                Icon::Play,
+                fade(Color32::from_rgb(0x14, 0x3D, 0x1C)),
+                fade(GREEN),
+            );
+        }
         Icon::Cut => paint_scissors(p, r, &fade),
         Icon::Copy => {
             let size = r.size() * vec2(0.69, 0.78);

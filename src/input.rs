@@ -53,10 +53,24 @@ pub struct Mapper {
     repeating: Option<Repeat>,
     ready: Vec<Input>,
     pub repeat_confirm: bool,
+    seen_focus: bool,
+    away: bool,
 }
 
 impl Mapper {
+    pub fn focus(&mut self, focused: bool) {
+        self.seen_focus |= focused;
+        self.away = self.seen_focus && !focused;
+        if self.away {
+            self.repeating = None;
+            self.ready.clear();
+        }
+    }
+
     pub fn pad(&mut self, button: PadButton, pressed: bool, now: Instant) {
+        if self.away {
+            return;
+        }
         let Some(binding) = pad_binding(button) else {
             return;
         };

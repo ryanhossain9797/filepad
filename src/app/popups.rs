@@ -233,6 +233,7 @@ impl Filepad {
                 }
             }
             ItemAction::View => self.open_viewer(&one.path),
+            ItemAction::Run => self.run_program(one.path.clone(), &one.name),
             ItemAction::Edit => match Editor::open(&one.path, one.name.clone()) {
                 Ok(editor) => {
                     self.leave_select_mode();

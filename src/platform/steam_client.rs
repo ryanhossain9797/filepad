@@ -2,7 +2,7 @@ use std::fmt::Write;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::OnceLock;
 
 const FLATPAK_ID: &str = "com.valvesoftware.Steam";
@@ -84,22 +84,8 @@ impl Steam {
             .create(true)
             .open(sentinel)
             .map_err(|source| AddError::Sentinel { source })?;
-        let mut command = self.command(&url(file));
-        for (name, value) in super::child_env() {
-            if value.is_empty() {
-                command.env_remove(name);
-            } else {
-                command.env(name, value);
-            }
-        }
-        let mut child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|source| AddError::Launch { source })?;
-        std::thread::spawn(move || child.wait());
-        Ok(())
+        super::spawn_detached(&mut self.command(&url(file)))
+            .map_err(|source| AddError::Launch { source })
     }
 
     fn command(&self, url: &str) -> Command {

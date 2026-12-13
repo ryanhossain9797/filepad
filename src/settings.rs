@@ -91,6 +91,7 @@ pub struct Settings {
     table: Table,
     pub show_hidden: bool,
     pub keyboard_visible: bool,
+    pub run_warning: bool,
     pub player_volume: f64,
     pub ignore_until: Option<String>,
     sidebar_folders: Vec<SidebarFolder>,
@@ -142,6 +143,7 @@ impl Settings {
             table,
             show_hidden: true,
             keyboard_visible: true,
+            run_warning: true,
             player_volume: 100.0,
             ignore_until: None,
             sidebar_folders: Vec::new(),
@@ -165,6 +167,13 @@ impl Settings {
                 problem = problem.or(Some(Error::NotBool {
                     key: "keyboard_visible",
                 }));
+            }
+        }
+        match settings.table.get("run_warning") {
+            None => {}
+            Some(Value::Boolean(warn)) => settings.run_warning = *warn,
+            Some(_) => {
+                problem = problem.or(Some(Error::NotBool { key: "run_warning" }));
             }
         }
         if let Some(value) = settings.table.get("player_volume") {
@@ -246,6 +255,13 @@ impl Settings {
         self.keyboard_visible = visible;
         self.table
             .insert("keyboard_visible".to_owned(), Value::Boolean(visible));
+        self.save()
+    }
+
+    pub fn set_run_warning(&mut self, warn: bool) -> Result<(), Error> {
+        self.run_warning = warn;
+        self.table
+            .insert("run_warning".to_owned(), Value::Boolean(warn));
         self.save()
     }
 
