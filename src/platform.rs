@@ -129,3 +129,6 @@ pub fn var(name: &'static str) -> Option<String> {
 pub fn var_os(name: &'static str) -> Option<OsString> {
     std::env::var_os(name)
 }
+
+#[cfg(test)]
+mod tests;

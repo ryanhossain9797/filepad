@@ -74,6 +74,7 @@ const TWO_MEANINGS: [&str; 4] = ["ts", "sub", "vdf", "bin"];
 const PROGRAMS: [&str; 11] = [
     "sh", "bash", "zsh", "fish", "py", "pl", "rb", "lua", "appimage", "run", "x86_64",
 ];
+const SHELL_SCRIPTS: [&str; 2] = ["sh", "bash"];
 
 fn extension(path: &Path) -> Option<String> {
     path.extension()
@@ -87,6 +88,10 @@ pub fn says_nothing(path: &Path) -> bool {
 
 pub fn names_program(path: &Path) -> bool {
     extension(path).is_some_and(|ext| PROGRAMS.contains(&ext.as_str()))
+}
+
+pub fn names_shell_script(path: &Path) -> bool {
+    extension(path).is_some_and(|ext| SHELL_SCRIPTS.contains(&ext.as_str()))
 }
 
 pub fn text(start: &[u8]) -> Option<&str> {

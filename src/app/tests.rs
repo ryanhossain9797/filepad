@@ -1567,20 +1567,26 @@ fn the_menu_goes_by_name_and_reads_a_file_only_when_its_name_says_nothing() {
     assert!(!enabled.contains(&"Edit"), "{enabled:?}");
 }
 
-fn run_folder(home: &Path) {
+fn executable(home: &Path, name: &str, contents: &[u8]) {
     use std::os::unix::fs::PermissionsExt;
-    let script = home.join("game.sh");
-    fs::write(&script, "#!/bin/sh\necho \"$PWD\" >>ran\n").unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = home.join(name);
+    fs::write(&path, contents).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn run_folder(home: &Path) {
+    executable(home, "game.x86_64", &fs::read("/bin/true").unwrap());
+    executable(home, "broken.AppImage", b"not a program\n");
+    executable(home, "install.sh", b"#!/bin/sh\necho \"$PWD\" >ran\n");
 }
 
 fn message_open(pad: &Pad) -> bool {
     matches!(pad.app().screen, Screen::Browser(Overlay::Message(_)))
 }
 
-fn run_game(pad: &mut Pad) {
+fn run(pad: &mut Pad, name: &str) {
     pad.go_to_first_entry();
-    while pad.selected_name() != "game.sh" {
+    while pad.selected_name() != name {
         pad.press(Right);
     }
     pad.press(Start);
@@ -1589,36 +1595,36 @@ fn run_game(pad: &mut Pad) {
 }
 
 #[test]
-fn run_asks_once_must_be_answered_and_then_starts_the_program_in_its_folder() {
+fn run_asks_once_must_be_answered_and_then_starts_the_program() {
     let mut pad = Pad::new(run_folder);
-    run_game(&mut pad);
+    run(&mut pad, "game.x86_64");
     assert!(message_open(&pad));
+    pad.harness.get_by_label("Run game.x86_64?");
     assert!(!pad.app().settings.run_warning);
     pad.presses(&[B, Start]);
     assert!(message_open(&pad));
     pad.presses(&[Right, A]);
     assert!(!message_open(&pad));
-    let ran = pad.path("ran");
-    pad.until("the program to run", |_| ran.exists());
-    assert_eq!(
-        fs::read_to_string(&ran).unwrap().trim(),
-        pad.path("").canonicalize().unwrap().to_str().unwrap()
-    );
-    fs::remove_file(&ran).unwrap();
-    run_game(&mut pad);
+    assert!(pad.app().app().is_none());
+    assert_eq!(pad.notice(), None);
+    run(&mut pad, "game.x86_64");
     assert!(!message_open(&pad));
-    pad.until("the program to run again", |_| ran.exists());
+    assert_eq!(pad.notice(), None);
+    run(&mut pad, "broken.AppImage");
+    let notice = pad.notice().unwrap();
+    assert!(
+        notice.starts_with("Couldn't run broken.AppImage:"),
+        "{notice}"
+    );
 }
 
 #[test]
 fn cancelling_the_run_warning_starts_nothing_and_settings_can_bring_it_back() {
     let mut pad = Pad::new(run_folder);
-    run_game(&mut pad);
-    pad.harness.get_by_label("Run game.sh?");
+    run(&mut pad, "broken.AppImage");
     pad.press(A);
     assert!(!message_open(&pad));
-    std::thread::sleep(Duration::from_millis(200));
-    assert!(!pad.path("ran").exists());
+    assert_eq!(pad.notice(), None);
     pad.go_to_sidebar_row(0);
     pad.press(A);
     assert_eq!(pad.app().tile_count(), 7);
@@ -1628,6 +1634,24 @@ fn cancelling_the_run_warning_starts_nothing_and_settings_can_bring_it_back() {
     assert_eq!(pad.app().tile_count(), 6);
     let (reloaded, _) = Settings::load_from(pad.path(".config/filepad/settings.toml"));
     assert!(reloaded.run_warning);
+}
+
+#[test]
+fn a_script_runs_in_the_terminal_without_asking() {
+    let mut pad = Pad::new(run_folder);
+    run(&mut pad, "install.sh");
+    assert!(!message_open(&pad));
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Terminal)));
+    assert!(pad.app().settings.run_warning);
+    let ran = pad.path("ran");
+    pad.until("the script to run in the terminal", |_| ran.exists());
+    pad.until("the script to finish", |_| {
+        fs::read_to_string(&ran).is_ok_and(|text| text.ends_with('\n'))
+    });
+    assert_eq!(
+        fs::read_to_string(&ran).unwrap().trim(),
+        pad.path("").canonicalize().unwrap().to_str().unwrap()
+    );
 }
 
 #[test]

@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 use super::message::{Answer, Message, Pending};
 use super::{Filepad, Overlay, display_name};
+use crate::embedded::terminal::Stayed;
+use crate::files::ops;
 use crate::platform;
 use crate::ui::popup::Choice;
 use crate::ui::widgets::Icon;
@@ -25,6 +27,10 @@ fn warning(program: PathBuf, name: &str) -> Message {
 impl Filepad {
     pub(super) fn run_program(&mut self, program: PathBuf, name: &str) {
         self.leave_select_mode();
+        if ops::is_script(&program) {
+            self.run_script(&program, name);
+            return;
+        }
         if !self.settings.run_warning {
             self.launch(&program);
             return;
@@ -33,6 +39,23 @@ impl Filepad {
             self.show_error(why);
         }
         self.show_overlay(Overlay::Message(warning(program, name)));
+    }
+
+    fn run_script(&mut self, script: &Path, name: &str) {
+        let ctx = self.egui_ctx.clone();
+        if !self.start_terminal(&ctx) {
+            return;
+        }
+        let reason = match self.terminal.run(script) {
+            Ok(()) => {
+                log::info!("Run: typed a script into the terminal");
+                return;
+            }
+            Err(Stayed::Busy) => "a program is already running in the terminal",
+            Err(Stayed::OddName) => "its path has control characters",
+            Err(Stayed::NoShell) => "the terminal isn't running",
+        };
+        self.show_info(format!("Didn't start {name}: {reason}"));
     }
 
     pub(super) fn launch(&mut self, program: &Path) {

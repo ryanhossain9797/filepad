@@ -16,16 +16,21 @@ use crate::ui::keyboard::Meta;
 
 impl Filepad {
     pub(super) fn open_terminal(&mut self, ctx: &egui::Context) {
+        self.start_terminal(ctx);
+    }
+
+    pub(super) fn start_terminal(&mut self, ctx: &egui::Context) -> bool {
         self.leave_select_mode();
         if let Err(why) = self.terminal.open(ctx, &self.cwd) {
             self.show_error(why);
-            return;
+            return false;
         }
         if let Err(stayed) = self.terminal.cd(&self.cwd) {
             let dir = self.terminal.cwd().unwrap_or_default();
             let reason = match stayed {
                 Stayed::Busy => "A program is running in the terminal",
                 Stayed::OddName => "This folder's name has control characters",
+                Stayed::NoShell => "The terminal isn't running",
             };
             self.show_info(format!(
                 "{reason}, so the terminal stayed in {}",
@@ -33,6 +38,7 @@ impl Filepad {
             ));
         }
         self.open_app(EmbeddedApp::Terminal);
+        true
     }
 
     pub(super) fn open_app(&mut self, app: EmbeddedApp) {

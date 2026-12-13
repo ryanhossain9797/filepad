@@ -17,6 +17,7 @@ pub struct StartError(#[from] std::io::Error);
 pub enum Stayed {
     Busy,
     OddName,
+    NoShell,
 }
 
 pub struct Terminal {
@@ -82,13 +83,24 @@ impl Terminal {
     }
 
     pub fn cd(&mut self, dir: &Path) -> Result<(), Stayed> {
+        if self.session.is_none() {
+            return Err(Stayed::NoShell);
+        }
         if self.cwd().is_none_or(|cwd| same_dir(&cwd, dir)) {
             return Ok(());
         }
+        self.type_line(shell::cd_keys(dir))
+    }
+
+    pub fn run(&mut self, script: &Path) -> Result<(), Stayed> {
+        self.type_line(shell::run_keys(script))
+    }
+
+    fn type_line(&mut self, keys: Option<Vec<u8>>) -> Result<(), Stayed> {
         let Some(session) = &mut self.session else {
-            return Ok(());
+            return Err(Stayed::NoShell);
         };
-        let keys = shell::cd_keys(dir).ok_or(Stayed::OddName)?;
+        let keys = keys.ok_or(Stayed::OddName)?;
         if !shell::at_prompt(session.pty_id()) {
             return Err(Stayed::Busy);
         }
