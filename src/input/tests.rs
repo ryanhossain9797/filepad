@@ -117,3 +117,26 @@ fn confirm_repeats_only_while_asked_to() {
     mapper.repeat_confirm = true;
     assert_eq!(mapper.take(start + ms(3000)).0, vec![]);
 }
+
+#[test]
+fn presses_are_dropped_and_a_held_direction_forgotten_while_another_window_has_focus() {
+    let start = Instant::now();
+    let mut mapper = Mapper::default();
+    mapper.focus(true);
+    mapper.pad(PadButton::Right, true, start);
+    mapper.focus(false);
+    mapper.pad(PadButton::South, true, start);
+    assert_eq!(mapper.take(start + REPEAT_DELAY), (vec![], None));
+    mapper.focus(true);
+    mapper.pad(PadButton::South, true, start);
+    assert_eq!(mapper.take(start).0, vec![Input::Confirm]);
+}
+
+#[test]
+fn a_window_that_never_reports_focus_keeps_every_press() {
+    let start = Instant::now();
+    let mut mapper = Mapper::default();
+    mapper.focus(false);
+    mapper.pad(PadButton::South, true, start);
+    assert_eq!(mapper.take(start).0, vec![Input::Confirm]);
+}

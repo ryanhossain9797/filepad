@@ -81,10 +81,8 @@ impl ItemAction {
         match self {
             ItemAction::Play => file(|f| f.media),
             ItemAction::View => file(|f| f.viewable),
-            ItemAction::Run => file(|f| f.program && f.executable == Some(true)),
-            ItemAction::AddToSteam => {
-                context.steam && file(|f| f.launcher || (f.program && f.executable == Some(true)))
-            }
+            ItemAction::Run => file(|f| f.runs()),
+            ItemAction::AddToSteam => context.steam && file(|f| f.launcher || f.runs()),
             ItemAction::MakeExecutable => file(|f| f.program && f.executable == Some(false)),
             ItemAction::Edit => file(|f| f.text),
             ItemAction::AddToSidebar => {

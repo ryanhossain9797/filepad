@@ -55,7 +55,7 @@ const SETTINGS_ACTIONS: [Action; 6] = [
     Action::Diagnostics,
 ];
 
-const SETTINGS_WITHOUT_RUN_WARNING: [Action; 7] = [
+const SETTINGS_WITH_RUN_WARNING_TILE: [Action; 7] = [
     Action::Zoom(ZoomAction::In),
     Action::Zoom(ZoomAction::Out),
     Action::Zoom(ZoomAction::Reset),
@@ -80,8 +80,8 @@ impl Filepad {
     pub(super) fn actions(&self) -> &'static [Action] {
         match self.view {
             View::Trash(_) => &TRASH_ACTIONS,
-            View::Settings(Page::Main) if !self.settings.warn_on_first_executable => {
-                &SETTINGS_WITHOUT_RUN_WARNING
+            View::Settings(Page::Main) if !self.settings.run_warning => {
+                &SETTINGS_WITH_RUN_WARNING_TILE
             }
             View::Settings(Page::Main) => &SETTINGS_ACTIONS,
             View::Settings(Page::Diagnostics) => &DIAGNOSTICS_ACTIONS,

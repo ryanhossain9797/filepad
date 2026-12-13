@@ -91,7 +91,7 @@ pub struct Settings {
     table: Table,
     pub show_hidden: bool,
     pub keyboard_visible: bool,
-    pub warn_on_first_executable: bool,
+    pub run_warning: bool,
     pub player_volume: f64,
     pub ignore_until: Option<String>,
     sidebar_folders: Vec<SidebarFolder>,
@@ -143,7 +143,7 @@ impl Settings {
             table,
             show_hidden: true,
             keyboard_visible: true,
-            warn_on_first_executable: true,
+            run_warning: true,
             player_volume: 100.0,
             ignore_until: None,
             sidebar_folders: Vec::new(),
@@ -169,13 +169,11 @@ impl Settings {
                 }));
             }
         }
-        match settings.table.get("warn_on_first_executable") {
+        match settings.table.get("run_warning") {
             None => {}
-            Some(Value::Boolean(warn)) => settings.warn_on_first_executable = *warn,
+            Some(Value::Boolean(warn)) => settings.run_warning = *warn,
             Some(_) => {
-                problem = problem.or(Some(Error::NotBool {
-                    key: "warn_on_first_executable",
-                }));
+                problem = problem.or(Some(Error::NotBool { key: "run_warning" }));
             }
         }
         if let Some(value) = settings.table.get("player_volume") {
@@ -260,10 +258,10 @@ impl Settings {
         self.save()
     }
 
-    pub fn set_warn_on_first_executable(&mut self, warn: bool) -> Result<(), Error> {
-        self.warn_on_first_executable = warn;
+    pub fn set_run_warning(&mut self, warn: bool) -> Result<(), Error> {
+        self.run_warning = warn;
         self.table
-            .insert("warn_on_first_executable".to_owned(), Value::Boolean(warn));
+            .insert("run_warning".to_owned(), Value::Boolean(warn));
         self.save()
     }
 

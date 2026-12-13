@@ -5,6 +5,7 @@ mod item_menu;
 mod keyboard;
 mod message;
 mod popups;
+mod run;
 mod sidebar;
 pub mod staging;
 mod storage;
@@ -146,7 +147,6 @@ pub struct Filepad {
     select_mode: bool,
     selected: HashSet<PathBuf>,
     input: Mapper,
-    seen_focus: bool,
     cols: usize,
     scroll_to_sel: bool,
     landing: bool,
@@ -262,7 +262,6 @@ impl Filepad {
             select_mode: false,
             selected: HashSet::new(),
             input: Mapper::default(),
-            seen_focus: false,
             cols: 1,
             scroll_to_sel: false,
             landing: true,

@@ -1591,7 +1591,7 @@ fn run_asks_once_must_be_answered_and_then_starts_the_program_in_its_folder() {
     let mut pad = Pad::new(run_folder);
     run_game(&mut pad);
     assert!(message_open(&pad));
-    assert!(!pad.app().settings.warn_on_first_executable);
+    assert!(!pad.app().settings.run_warning);
     pad.presses(&[B, Start]);
     assert!(message_open(&pad));
     pad.presses(&[Right, A]);
@@ -1622,10 +1622,10 @@ fn cancelling_the_run_warning_starts_nothing_and_settings_can_bring_it_back() {
     assert_eq!(pad.app().tile_count(), 7);
     pad.go_to_action(Action::RunWarning);
     pad.press(A);
-    assert!(pad.app().settings.warn_on_first_executable);
+    assert!(pad.app().settings.run_warning);
     assert_eq!(pad.app().tile_count(), 6);
     let (reloaded, _) = Settings::load_from(pad.path(".config/filepad/settings.toml"));
-    assert!(reloaded.warn_on_first_executable);
+    assert!(reloaded.run_warning);
 }
 
 #[test]
@@ -1661,7 +1661,7 @@ fn a_direction_held_when_focus_goes_stops_repeating() {
 #[test]
 fn a_window_that_never_reports_focus_still_takes_the_controller() {
     let mut pad = Pad::new(folders);
-    pad.harness.state_mut().seen_focus = false;
+    pad.harness.state_mut().input = crate::input::Mapper::default();
     pad.harness.input_mut().focused = false;
     let start = pad.app().grid_sel;
     pad.press(Right);
