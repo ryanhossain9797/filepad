@@ -47,6 +47,7 @@ Run on a Steam Deck with the AppImage from the release build, before tagging. Au
 - [ ] Make executable on a file on an exFAT SD card or USB stick says the drive can't store file permissions.
 - [ ] On a desktop without Steam, Add to Steam is never offered; with the Flatpak Steam, it adds the game.
 - [ ] Run an AppImage game from Filepad, in Gaming Mode from Steam and in Desktop Mode: the first Run asks (Cancel highlighted, B does nothing), the game appears and takes the controller, and pressing buttons in the game doesn't move, open or run anything in Filepad behind it. Switching back to Filepad (Steam button in Gaming Mode, the taskbar in Desktop Mode) gives it the controller again; Filepad still responds normally at startup in Gaming Mode. Check whether Steam keeps showing Filepad as running and whether Exit game ends the started program too.
+- [ ] Run a `.sh` script that asks a question (`read`) from Filepad with only the controller: it opens in the terminal without the warning, its output shows, Filepad's on-screen keyboard answers it, and Up then Enter runs it again. With a program already running in the terminal, Run says it didn't start the script.
 - [ ] After Add to Steam, check whether Steam deleted `/tmp/addnonsteamgamefile`. If it stays, Filepad should remove it once Steam has taken the URL: while it exists, Steam accepts `steam://addnonsteamgame` links from anywhere.
 
 ## Scale and zoom
