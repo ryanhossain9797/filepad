@@ -26,6 +26,10 @@ pub fn is_hidden(meta: &Metadata) -> bool {
     meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
 }
 
+pub fn is_local(_dir: &Path) -> bool {
+    true
+}
+
 pub fn writable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| !meta.permissions().readonly())
 }

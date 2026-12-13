@@ -196,6 +196,9 @@ pub fn holds_archive(path: &Path, start: &[u8]) -> bool {
 
 pub fn named_like_archive(path: &Path) -> bool {
     format_of(path).is_some()
+        || path
+            .file_name()
+            .is_some_and(|name| rar::numbered_volume_first(name).is_some())
 }
 
 pub fn size_of(archive: &Path, password: Option<&str>) -> u64 {

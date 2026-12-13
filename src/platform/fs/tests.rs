@@ -79,3 +79,11 @@ fn dotfiles_are_hidden_and_only_files_with_execute_bits_are_executable() {
         &fs::metadata(dir.path()).unwrap()
     ));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_temp_folder_is_local_and_proc_is_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(super::is_local(tmp.path()));
+    assert!(!super::is_local(Path::new("/proc")));
+}

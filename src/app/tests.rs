@@ -1538,7 +1538,7 @@ fn the_decks_screen_fits_seven_tiles_a_row_with_nothing_left_over() {
 }
 
 #[test]
-fn the_menu_follows_what_a_file_contains_not_its_name() {
+fn the_menu_goes_by_name_and_reads_a_file_only_when_its_name_says_nothing() {
     let mut pad = Pad::new(|home| {
         let mut zip = zip::ZipWriter::new(fs::File::create(home.join("backup")).unwrap());
         zip.start_file("notes/a.txt", zip::write::SimpleFileOptions::default())
@@ -1555,6 +1555,6 @@ fn the_menu_follows_what_a_file_contains_not_its_name() {
     pad.presses(&[B, Right, Start]);
     assert_eq!(pad.selected_name(), "photo.png");
     let enabled = pad.item_popup().unwrap().enabled_labels();
-    assert!(!enabled.contains(&"View"), "{enabled:?}");
-    assert!(enabled.contains(&"Edit"), "{enabled:?}");
+    assert!(enabled.contains(&"View"), "{enabled:?}");
+    assert!(!enabled.contains(&"Edit"), "{enabled:?}");
 }
