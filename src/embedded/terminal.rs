@@ -50,9 +50,9 @@ impl Terminal {
         }
     }
 
-    pub fn open(&mut self, ctx: &egui::Context, dir: &Path) -> Result<bool, StartError> {
+    pub fn open(&mut self, ctx: &egui::Context, dir: &Path) -> Result<(), StartError> {
         if self.session.is_some() {
-            return Ok(false);
+            return Ok(());
         }
         self.next_id += 1;
         let command = shell::command();
@@ -65,7 +65,7 @@ impl Terminal {
         let backend =
             TerminalBackend::new(self.next_id, ctx.clone(), self.events_tx.clone(), settings)?;
         self.session = Some(backend);
-        Ok(true)
+        Ok(())
     }
 
     pub fn exit(&mut self) {
@@ -83,26 +83,25 @@ impl Terminal {
     }
 
     pub fn cd(&mut self, dir: &Path) -> Result<(), Stayed> {
+        if self.session.is_none() {
+            return Err(Stayed::NoShell);
+        }
         if self.cwd().is_none_or(|cwd| same_dir(&cwd, dir)) {
             return Ok(());
         }
-        let Some(session) = &mut self.session else {
-            return Ok(());
-        };
-        let keys = shell::cd_keys(dir).ok_or(Stayed::OddName)?;
-        if !shell::at_prompt(session.pty_id()) {
-            return Err(Stayed::Busy);
-        }
-        session.process_command(BackendCommand::Write(keys));
-        Ok(())
+        self.type_line(shell::cd_keys(dir))
     }
 
-    pub fn run(&mut self, script: &Path, fresh: bool) -> Result<(), Stayed> {
+    pub fn run(&mut self, script: &Path) -> Result<(), Stayed> {
+        self.type_line(shell::run_keys(script))
+    }
+
+    fn type_line(&mut self, keys: Option<Vec<u8>>) -> Result<(), Stayed> {
         let Some(session) = &mut self.session else {
             return Err(Stayed::NoShell);
         };
-        let keys = shell::run_keys(script).ok_or(Stayed::OddName)?;
-        if !fresh && !shell::at_prompt(session.pty_id()) {
+        let keys = keys.ok_or(Stayed::OddName)?;
+        if !shell::at_prompt(session.pty_id()) {
             return Err(Stayed::Busy);
         }
         session.process_command(BackendCommand::Write(keys));

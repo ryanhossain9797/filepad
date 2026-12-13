@@ -3,6 +3,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::files::file_type;
 use crate::platform::fs::{self as native, BadName};
 
 const COPY_BUFFER: usize = 1 << 20;
@@ -210,12 +211,8 @@ pub fn create(dir: &Path, name: &str, folder: bool) -> Result<PathBuf, NameError
 pub struct NoPermissions;
 
 pub fn is_script(path: &Path) -> bool {
-    let shell = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("sh") || ext.eq_ignore_ascii_case("bash"));
     let mut start = [0u8; 2];
-    shell
+    file_type::names_shell_script(path)
         || File::open(path)
             .and_then(|mut f| f.read_exact(&mut start))
             .is_ok_and(|()| start == *b"#!")

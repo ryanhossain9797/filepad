@@ -43,10 +43,10 @@ impl Filepad {
 
     fn run_script(&mut self, script: &Path, name: &str) {
         let ctx = self.egui_ctx.clone();
-        let Some(fresh) = self.start_terminal(&ctx) else {
+        if !self.start_terminal(&ctx) {
             return;
-        };
-        let reason = match self.terminal.run(script, fresh) {
+        }
+        let reason = match self.terminal.run(script) {
             Ok(()) => {
                 log::info!("Run: typed a script into the terminal");
                 return;

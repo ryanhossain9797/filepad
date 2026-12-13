@@ -227,7 +227,13 @@ fn a_folder_name_never_types_commands_into_the_shell() {
 fn running_a_script_without_a_shell_is_refused() {
     let mut terminal = Terminal::new();
     assert_eq!(
-        terminal.run(Path::new("/tmp/install.sh"), true),
+        terminal.run(Path::new("/tmp/install.sh")),
         Err(Stayed::NoShell)
     );
+}
+
+#[test]
+fn moving_a_terminal_without_a_shell_is_refused() {
+    let mut terminal = Terminal::new();
+    assert_eq!(terminal.cd(Path::new("/tmp")), Err(Stayed::NoShell));
 }
