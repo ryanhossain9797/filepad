@@ -176,6 +176,59 @@ fn a_cancelled_copy_removes_only_what_it_wrote() {
 }
 
 #[test]
+fn a_cancelled_copy_never_deletes_through_a_folder_swapped_for_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("from");
+    fs::create_dir_all(from.join("sub")).unwrap();
+    write(&from.join("sub/a.txt"), "ours");
+    write(&from.join("sub/b.txt"), "ours");
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    write(&outside.join("a.txt"), "theirs");
+    write(&outside.join("b.txt"), "theirs");
+    let to = tmp.path().join("copy");
+    let mut files = 0;
+    let err = copy(&from, &to, false, &mut |n| {
+        if n == 0 {
+            return Ok(());
+        }
+        files += 1;
+        if files < 2 {
+            return Ok(());
+        }
+        fs::rename(to.join("sub"), tmp.path().join("aside")).unwrap();
+        symlink(&outside, to.join("sub")).unwrap();
+        Err(io::ErrorKind::Interrupted.into())
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(read(&outside.join("a.txt")), "theirs");
+    assert_eq!(read(&outside.join("b.txt")), "theirs");
+}
+
+#[test]
+fn a_cancelled_merge_never_deletes_a_file_renamed_over_its_partial_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("from");
+    fs::create_dir(&from).unwrap();
+    write(&from.join("new.txt"), "ours");
+    let to = tmp.path().join("to");
+    fs::create_dir(&to).unwrap();
+    let theirs = tmp.path().join("theirs.txt");
+    let err = copy(&from, &to, true, &mut |n| {
+        if n == 0 {
+            return Ok(());
+        }
+        write(&theirs, "theirs");
+        fs::rename(&theirs, to.join("new.txt")).unwrap();
+        Err(io::ErrorKind::Interrupted.into())
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(read(&to.join("new.txt")), "theirs");
+}
+
+#[test]
 fn copy_skips_special_files() {
     let tmp = tempfile::tempdir().unwrap();
     let from = tree(tmp.path());
