@@ -1024,6 +1024,28 @@ fn b_hides_the_keyboard_first_and_start_brings_it_back() {
 }
 
 #[test]
+fn b_while_a_is_held_on_a_key_only_hides_the_keyboard() {
+    let mut pad = Pad::new(folders);
+    pad.presses(&[Up, Right, A]);
+    let held = Instant::now()
+        .checked_sub(Duration::from_millis(500))
+        .unwrap();
+    pad.harness.state_mut().input.pad(A, true, held);
+    pad.harness.step();
+    assert!(name_text(&pad).starts_with('g'));
+    std::thread::sleep(Duration::from_millis(150));
+    send(&mut pad, B, true);
+    assert!(!pad.app().keyboard_shown());
+    assert!(name_text(&pad).starts_with('g'));
+    let created: Vec<_> = fs::read_dir(pad.path(""))
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with('g'))
+        .collect();
+    assert!(created.is_empty(), "{created:?}");
+}
+
+#[test]
 fn the_keyboard_preference_carries_to_the_next_app() {
     let mut pad = Pad::new(folders);
     pad.presses(&[Up, Right, A, Start]);
