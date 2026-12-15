@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::files::file_type;
-use crate::platform::fs::{self as native, BadName};
+use crate::platform::fs::{self as native, BadName, Copied, Kind};
 
 const COPY_BUFFER: usize = 1 << 20;
 
@@ -259,25 +259,31 @@ pub fn copy(
     overwrite: bool,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> io::Result<usize> {
-    copy_recording(from, to, overwrite, progress, &mut Vec::new())
+    copy_checked(from, to, overwrite, progress, false).map(|(skipped, _)| skipped)
 }
 
-fn copy_recording(
+fn copy_checked(
     from: &Path,
     to: &Path,
     overwrite: bool,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
-    copied: &mut Vec<PathBuf>,
-) -> io::Result<usize> {
+    record: bool,
+) -> io::Result<(usize, Option<Copied>)> {
     if is_inside(to, from) {
         return Err(IntoItself.into());
     }
     let existed = fs::symlink_metadata(to).is_ok();
-    copy_tree(from, to, overwrite, progress, copied).inspect_err(|_| {
+    copy_tree(from, to, overwrite, progress, record).inspect_err(|_| {
         if !existed {
             let _ = delete_permanently(to);
         }
     })
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Moved {
+    pub skipped: usize,
+    pub left: usize,
 }
 
 pub fn move_to(
@@ -285,20 +291,28 @@ pub fn move_to(
     to: &Path,
     overwrite: bool,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
-) -> io::Result<usize> {
+) -> io::Result<Moved> {
     if overwrite {
         let source = fs::symlink_metadata(from)?;
         if let Ok(existing) = fs::symlink_metadata(to) {
             check_replaceable(&source, &existing)?;
             if existing.is_dir() {
-                let mut skipped = 0;
+                let mut moved = Moved::default();
                 for entry in fs::read_dir(from)? {
                     let entry = entry?;
-                    skipped += move_to(&entry.path(), &to.join(entry.file_name()), true, progress)?;
+                    let child =
+                        move_to(&entry.path(), &to.join(entry.file_name()), true, progress)?;
+                    moved.skipped += child.skipped;
+                    moved.left += child.left;
                 }
                 sync_folder(to)?;
-                remove_dir_if_empty(from)?;
-                return Ok(skipped);
+                match fs::remove_dir(from) {
+                    Err(err)
+                        if err.kind() == io::ErrorKind::DirectoryNotEmpty
+                            && moved != Moved::default() => {}
+                    result => result?,
+                }
+                return Ok(moved);
             }
         }
     }
@@ -311,7 +325,7 @@ pub fn move_to(
         Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
             move_by_copy(from, to, overwrite, progress)
         }
-        result => result.map(|()| 0),
+        result => result.map(|()| Moved::default()),
     }
 }
 
@@ -320,33 +334,13 @@ fn move_by_copy(
     to: &Path,
     overwrite: bool,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
-) -> io::Result<usize> {
-    let mut copied = Vec::new();
-    let skipped = copy_recording(from, to, overwrite, progress, &mut copied)?;
-    retire(&copied)?;
-    Ok(skipped)
-}
-
-fn retire(copied: &[PathBuf]) -> io::Result<()> {
-    for path in copied {
-        let meta = match fs::symlink_metadata(path) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            result => result?,
-        };
-        if meta.is_dir() {
-            remove_dir_if_empty(path)?;
-        } else {
-            fs::remove_file(path)?;
-        }
-    }
-    Ok(())
-}
-
-fn remove_dir_if_empty(dir: &Path) -> io::Result<()> {
-    match fs::remove_dir(dir) {
-        Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
-        result => result,
-    }
+) -> io::Result<Moved> {
+    let (skipped, copied) = copy_checked(from, to, overwrite, progress, true)?;
+    let left = match copied {
+        Some(copied) => native::remove_copied(from, &copied)?,
+        None => 0,
+    };
+    Ok(Moved { skipped, left })
 }
 
 fn check_replaceable(source: &fs::Metadata, existing: &fs::Metadata) -> io::Result<()> {
@@ -362,12 +356,19 @@ fn copy_tree(
     to: &Path,
     overwrite: bool,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
-    copied: &mut Vec<PathBuf>,
-) -> io::Result<usize> {
+    record: bool,
+) -> io::Result<(usize, Option<Copied>)> {
     progress(0)?;
     let meta = fs::symlink_metadata(from)?;
+    let copied = |kind| {
+        record.then(|| Copied {
+            name: from.file_name().unwrap_or_default().to_owned(),
+            id: native::id(&meta),
+            kind,
+        })
+    };
     if is_special(&meta) {
-        return Ok(1);
+        return Ok((1, copied(Kind::Special)));
     }
     let existing = if overwrite {
         fs::symlink_metadata(to).ok()
@@ -381,32 +382,32 @@ fn copy_tree(
         if existing.is_none() {
             fs::create_dir(to)?;
         }
-        let mut skipped = 0;
+        let (mut skipped, mut children) = (0, Vec::new());
         for entry in fs::read_dir(from)? {
             let entry = entry?;
-            skipped += copy_tree(
+            let (n, child) = copy_tree(
                 &entry.path(),
                 &to.join(entry.file_name()),
                 overwrite,
                 progress,
-                copied,
+                record,
             )?;
+            skipped += n;
+            children.extend(child);
         }
         sync_folder(to)?;
         if existing.is_none() {
             keep_times(to, &meta);
             let _ = fs::set_permissions(to, meta.permissions());
         }
-        copied.push(from.to_owned());
-        Ok(skipped)
+        Ok((skipped, copied(Kind::Folder(children))))
     } else {
         if existing.is_some() {
             replace_via_part(to, |part| copy_leaf(from, part, &meta, progress))?;
         } else {
             copy_leaf(from, to, &meta, progress)?;
         }
-        copied.push(from.to_owned());
-        Ok(0)
+        Ok((0, copied(Kind::Leaf)))
     }
 }
 

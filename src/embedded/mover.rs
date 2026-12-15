@@ -203,7 +203,7 @@ fn fraction<'a>((done, total): (u64, u64), states: impl Iterator<Item = &'a Stat
 fn is_finished(state: &State) -> bool {
     matches!(
         state,
-        State::Done | State::As(_) | State::Skipped(_) | State::Failed(_)
+        State::Done | State::As(_) | State::Partly(_) | State::Skipped(_) | State::Failed(_)
     )
 }
 

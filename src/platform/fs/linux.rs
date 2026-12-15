@@ -1,11 +1,19 @@
+use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::fs::{self, Metadata, Permissions};
 use std::io;
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{Access, CWD, RenameFlags, access, renameat_with, statfs};
+use rustix::fs::{
+    Access, AtFlags, CWD, Mode, OFlags, RenameFlags, Stat, access, fstat, openat, renameat_with,
+    statat, statfs, unlinkat,
+};
+use rustix::io::Errno;
+
+use super::Id;
 
 const LOCAL: [u32; 20] = [
     0xEF53,
@@ -78,4 +86,55 @@ pub fn copy_symlink(from: &Path, to: &Path) -> io::Result<()> {
 
 pub fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
     PathBuf::from(OsString::from_vec(bytes))
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Windows has no inode numbers here"
+)]
+pub fn id(meta: &Metadata) -> Option<Id> {
+    Some(Id(meta.dev(), meta.ino()))
+}
+
+fn id_of(stat: &Stat) -> Id {
+    Id(stat.st_dev, stat.st_ino)
+}
+
+pub struct Dir(OwnedFd);
+
+pub fn open_dir(path: &Path) -> io::Result<Dir> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    Ok(Dir(openat(CWD, path, flags, Mode::empty())?))
+}
+
+pub fn entry_id(dir: &Dir, name: &OsStr) -> io::Result<Option<Id>> {
+    match statat(&dir.0, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => Ok(Some(id_of(&stat))),
+        Err(Errno::NOENT) => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+pub fn open_folder(dir: &Dir, name: &OsStr) -> io::Result<Option<(Dir, Id)>> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match openat(&dir.0, name, flags, Mode::empty()) {
+        Ok(fd) => {
+            let id = id_of(&fstat(&fd)?);
+            Ok(Some((Dir(fd), id)))
+        }
+        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+pub fn remove(dir: &Dir, name: &OsStr, folder: bool) -> io::Result<()> {
+    let flags = if folder {
+        AtFlags::REMOVEDIR
+    } else {
+        AtFlags::empty()
+    };
+    match unlinkat(&dir.0, name, flags) {
+        Err(Errno::EXIST) => Err(io::ErrorKind::DirectoryNotEmpty.into()),
+        result => Ok(result?),
+    }
 }

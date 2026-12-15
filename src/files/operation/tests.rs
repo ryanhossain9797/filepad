@@ -457,3 +457,31 @@ fn every_volume_of_an_old_style_rar_set_ticked_together_extracts_once() {
     let skipped = State::Skipped("Part of stored_multivol_rar300.rar".to_owned());
     assert_eq!(ran.states[1..], [skipped.clone(), skipped.clone(), skipped]);
 }
+
+#[test]
+fn a_merge_that_leaves_its_source_behind_is_never_done() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (from, to) = (tmp.path().join("from/tree"), tmp.path().join("to/tree"));
+    fs::create_dir_all(&from).unwrap();
+    fs::create_dir_all(&to).unwrap();
+    fs::write(from.join("a"), "linked").unwrap();
+    fs::hard_link(from.join("a"), to.join("a")).unwrap();
+    let ran = run(
+        Operation::Move {
+            pairs: vec![(from.clone(), to)],
+            conflict: Conflict::Overwrite,
+        },
+        vec![],
+    );
+    assert!(
+        matches!(ran.result, Err(Error::Move { .. })),
+        "{:?}",
+        ran.result
+    );
+    assert!(
+        matches!(ran.states[0], State::Failed(_)),
+        "{:?}",
+        ran.states
+    );
+    assert_eq!(read(&from.join("a")), "linked");
+}

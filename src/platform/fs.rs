@@ -8,6 +8,7 @@ use self::linux as os;
 #[cfg(windows)]
 use self::windows as os;
 
+use std::ffi::OsString;
 use std::fs::{Metadata, Permissions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,90 @@ pub fn is_local(dir: &Path) -> bool {
 
 pub fn same_entry(a: &Metadata, b: &Metadata) -> bool {
     os::same_entry(a, b)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    windows,
+    expect(dead_code, reason = "Windows has no inode numbers here")
+)]
+pub struct Id(u64, u64);
+
+pub fn id(meta: &Metadata) -> Option<Id> {
+    os::id(meta)
+}
+
+pub struct Copied {
+    pub name: OsString,
+    pub id: Option<Id>,
+    pub kind: Kind,
+}
+
+pub enum Kind {
+    Leaf,
+    Special,
+    Folder(Vec<Copied>),
+}
+
+pub fn remove_copied(from: &Path, copied: &Copied) -> io::Result<usize> {
+    let parent = match from.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => Path::new("."),
+        Some(parent) => parent,
+        None => return Ok(1),
+    };
+    Ok(retire(&os::open_dir(parent)?, copied)?.left)
+}
+
+struct Retired {
+    removed: bool,
+    left: usize,
+}
+
+fn retire(dir: &os::Dir, entry: &Copied) -> io::Result<Retired> {
+    let kept = |left| {
+        Ok(Retired {
+            removed: false,
+            left,
+        })
+    };
+    let gone = |left| {
+        Ok(Retired {
+            removed: true,
+            left,
+        })
+    };
+    if matches!(entry.kind, Kind::Special) {
+        return kept(0);
+    }
+    let Some(id) = entry.id else {
+        return kept(1);
+    };
+    match os::entry_id(dir, &entry.name)? {
+        None => return gone(0),
+        Some(found) if found != id => return kept(1),
+        Some(_) => {}
+    }
+    let Kind::Folder(children) = &entry.kind else {
+        return match os::remove(dir, &entry.name, false) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+            _ => gone(0),
+        };
+    };
+    let folder = match os::open_folder(dir, &entry.name)? {
+        Some((folder, found)) if found == id => folder,
+        _ => return kept(1),
+    };
+    let (mut all, mut left) = (true, 0);
+    for child in children {
+        let retired = retire(&folder, child)?;
+        all &= retired.removed;
+        left += retired.left;
+    }
+    match os::remove(dir, &entry.name, true) {
+        Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => kept(left + usize::from(all)),
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+        _ => gone(left),
+    }
 }
 
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {

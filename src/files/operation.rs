@@ -71,6 +71,7 @@ pub enum State {
     Working,
     Done,
     As(String),
+    Partly(String),
     Locked,
     Skipped(String),
     Failed(String),
@@ -386,7 +387,7 @@ fn transfer(
             .sum()
     };
     let mut total = copy.then(|| sizes(pairs));
-    let (mut done, mut skipped, mut renamed) = (0, 0, Vec::new());
+    let (mut done, mut skipped, mut left, mut renamed) = (0, 0, 0, Vec::new());
     for (i, (from, wanted)) in pairs.iter().enumerate() {
         go_on(report)?;
         report.item(i, State::Working);
@@ -399,14 +400,18 @@ fn transfer(
             };
             if copy {
                 ops::copy(from, &to, conflict.overwrites(), &mut progress)
+                    .map(|skipped| ops::Moved { skipped, left: 0 })
             } else {
                 ops::move_to(from, &to, conflict.overwrites(), &mut progress)
             }
         };
         match result {
-            Ok(n) => {
-                skipped += n;
-                let state = if to == *wanted {
+            Ok(moved) => {
+                skipped += moved.skipped;
+                left += moved.left;
+                let state = if moved.left > 0 {
+                    State::Partly(format!("{} stayed behind", entries::items(moved.left)))
+                } else if to == *wanted {
                     State::Done
                 } else {
                     State::As(name(&to))
@@ -428,7 +433,7 @@ fn transfer(
         "{}{}",
         renamed_note(&renamed, pairs.len()),
         ops::skipped_note(skipped)
-    ))
+    ) + &left_note(left))
 }
 
 #[derive(Default)]
@@ -582,6 +587,13 @@ fn destination(to: &Path, conflict: Conflict, renamed: &mut Vec<PathBuf>) -> Pat
         renamed.push(free.clone());
     }
     free
+}
+
+fn left_note(left: usize) -> String {
+    match left {
+        0 => String::new(),
+        n => format!(" ({} stayed behind)", entries::items(n)),
+    }
 }
 
 fn renamed_note(renamed: &[PathBuf], total: usize) -> String {
