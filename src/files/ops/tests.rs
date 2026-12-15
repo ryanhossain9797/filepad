@@ -140,6 +140,42 @@ fn copy_copies_a_tree_and_reports_progress() {
 }
 
 #[test]
+fn a_failed_copy_never_removes_what_another_program_put_in_its_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("a.txt");
+    write(&from, "ours");
+    let to = tmp.path().join("b.txt");
+    let err = copy(&from, &to, false, &mut |_| {
+        if !to.exists() {
+            write(&to, "theirs");
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(read(&to), "theirs");
+}
+
+#[test]
+fn a_cancelled_copy_removes_only_what_it_wrote() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let to = tmp.path().join("copy");
+    let theirs = to.join("theirs.txt");
+    let err = copy(&from, &to, false, &mut |n| {
+        if n == 0 {
+            return Ok(());
+        }
+        write(&theirs, "theirs");
+        Err(io::ErrorKind::Interrupted.into())
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(read(&theirs), "theirs");
+    assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
+}
+
+#[test]
 fn copy_skips_special_files() {
     let tmp = tempfile::tempdir().unwrap();
     let from = tree(tmp.path());

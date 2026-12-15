@@ -639,7 +639,7 @@ impl Filepad {
         }
     }
 
-    fn poll_mover(&mut self) {
+    fn poll_mover(&mut self) -> bool {
         let mut finished = None;
         let mut working = false;
         if let Some(session) = self.session_mut()
@@ -650,15 +650,20 @@ impl Filepad {
             let last = mover.controls().len().saturating_sub(1);
             session.control = session.control.min(last);
         }
-        working |= matches!(self.app(), Some(EmbeddedApp::Updater(updater)) if updater.updating());
-        if let Some(inhibit) = &mut self.inhibit {
-            inhibit.set_active(working);
-        }
         if let Some(text) = finished {
             self.close_app();
             if !text.is_empty() {
                 self.show_info(text);
             }
+        }
+        working
+    }
+
+    fn hold_suspend(&mut self, mover_working: bool) {
+        let working = mover_working
+            || matches!(self.app(), Some(EmbeddedApp::Updater(updater)) if updater.updating());
+        if let Some(inhibit) = &mut self.inhibit {
+            inhibit.set_active(working);
         }
     }
 
@@ -717,8 +722,9 @@ impl eframe::App for Filepad {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.scale
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
-        self.poll_mover();
+        let working = self.poll_mover();
         self.poll_updater();
+        self.hold_suspend(working);
         self.poll_listing(ctx);
         if self.watch.take_changed() {
             self.reload();
