@@ -81,7 +81,9 @@ impl Filepad {
         if matches!(self.screen, Screen::App(_)) {
             return;
         }
-        if self.click_drops_move(clicked.or(double_clicked).or(right_clicked).is_some()) {
+        if self.click_drops_move(clicked.or(double_clicked).or(right_clicked).is_some())
+            || self.navigating().is_some()
+        {
             return;
         }
         if let Some(i) = clicked.or(double_clicked).or(right_clicked) {

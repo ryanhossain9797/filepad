@@ -421,10 +421,13 @@ impl Filepad {
         self.refresh_again = false;
     }
 
+    fn navigating(&self) -> Option<&Listing> {
+        self.listing.as_ref().filter(|l| l.keep.is_none())
+    }
+
     fn loading_listing(&self) -> Option<&Listing> {
-        self.listing
-            .as_ref()
-            .filter(|l| l.keep.is_none() && (!self.shown || l.since.elapsed() >= SPINNER_AFTER))
+        self.navigating()
+            .filter(|l| !self.shown || l.since.elapsed() >= SPINNER_AFTER)
     }
 
     fn loading(&self) -> Option<&Path> {
@@ -534,14 +537,18 @@ impl Filepad {
     }
 
     fn go_up(&mut self) {
-        if self.shows_settings() && matches!(self.view, View::Settings(Page::Diagnostics)) {
-            self.open_settings_page(Page::Main, Some(Action::Diagnostics));
-            return;
-        }
-        if self.shows_trash() || self.shows_settings() {
-            return;
-        }
-        let here = self.loading().unwrap_or(&self.cwd).to_path_buf();
+        let here = match self.navigating() {
+            Some(listing) if listing.trash => return,
+            Some(listing) => listing.dir.clone(),
+            None => match self.view {
+                View::Settings(Page::Diagnostics) => {
+                    self.open_settings_page(Page::Main, Some(Action::Diagnostics));
+                    return;
+                }
+                View::Settings(Page::Main) | View::Trash(_) => return,
+                View::Folder => self.cwd.clone(),
+            },
+        };
         let Some(parent) = here.parent().map(Path::to_owned) else {
             return;
         };

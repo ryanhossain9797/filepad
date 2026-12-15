@@ -1162,7 +1162,55 @@ fn a_slow_folder_keeps_the_old_one_then_shows_a_spinner_in_both_bars_together() 
 }
 
 #[test]
-fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded() {
+fn presses_queued_while_a_folder_opens_never_reach_the_folder_left_behind() {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        fs::write(home.join("beta/note.txt"), "beta's own\n").unwrap();
+    });
+    pad.presses(&[A, Start, Right, A]);
+    assert!(pad.app().staged.is_some());
+    pad.presses(&[B, Right]);
+    assert_eq!(pad.selected_name(), "beta");
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, slow_listing);
+    for button in [A, Up, Right, Right, Right, A] {
+        for pressed in [true, false] {
+            pad.buttons.send(PadEvent { button, pressed }).unwrap();
+        }
+    }
+    pad.harness.step();
+    assert!(!pad.stage_popup_open());
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert!(!pad.stage_popup_open());
+    pad.press(A);
+    std::thread::sleep(Duration::from_millis(300));
+    pad.harness.run_steps(4);
+    assert_eq!(
+        fs::read_to_string(pad.path("beta/note.txt")).unwrap(),
+        "beta's own\n"
+    );
+}
+
+#[test]
+fn a_click_on_the_folder_left_behind_does_nothing_while_another_opens() {
+    let mut pad = Pad::new(folders);
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, slow_listing);
+    pad.harness
+        .state_mut()
+        .open(pad.home.path().join("beta"), None);
+    pad.harness.step();
+    pad.harness.get_by_label("alpha").click();
+    pad.harness.run_steps(2);
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+}
+
+#[rstest]
+#[case::before_the_spinner(0)]
+#[case::with_the_spinner(200)]
+fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded(#[case] wait: u64) {
     let mut pad = Pad::new(folders);
     pad.press(A);
     assert_eq!(pad.app().cwd, pad.path("alpha"));
@@ -1171,9 +1219,9 @@ fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded() {
     pad.harness
         .state_mut()
         .open(pad.home.path().join("beta"), None);
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(wait));
     pad.harness.run_steps(2);
-    assert!(pad.app().loading().is_some());
+    assert!(pad.app().navigating().is_some());
     pad.press(B);
     assert_eq!(pad.app().cwd, pad.home.path());
     assert_eq!(pad.selected_name(), "beta");
