@@ -69,8 +69,10 @@ impl Filepad {
         }
 
         match (self.focus, input) {
-            (Focus::Grid, Input::Left) if self.loading().is_some() => self.focus = Focus::Sidebar,
-            (Focus::Grid, input) if self.loading().is_some() && input != Input::Back => {}
+            (Focus::Grid, Input::Left) if self.navigating().is_some() => {
+                self.focus = Focus::Sidebar;
+            }
+            (Focus::Grid, input) if self.navigating().is_some() && input != Input::Back => {}
             (Focus::Grid, Input::Menu) => self.open_popup(),
             (Focus::Sidebar, Input::Back) if self.more => self.leave_more(),
             (_, Input::Back) if self.select_mode => self.leave_select_mode(),

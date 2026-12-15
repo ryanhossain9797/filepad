@@ -81,7 +81,9 @@ impl Filepad {
         if matches!(self.screen, Screen::App(_)) {
             return;
         }
-        if self.click_drops_move(clicked.or(double_clicked).or(right_clicked).is_some()) {
+        if self.click_drops_move(clicked.or(double_clicked).or(right_clicked).is_some())
+            || self.navigating().is_some()
+        {
             return;
         }
         if let Some(i) = clicked.or(double_clicked).or(right_clicked) {
@@ -158,20 +160,23 @@ impl Filepad {
                             egui::style::ScrollAnimation::none(),
                         );
                     }
+                    let place = self.place();
                     for row in row_range {
-                        ui.horizontal(|ui| {
-                            for i in layout.items(row) {
-                                let Some(response) = self.grid_tile(ui, i, tile_width) else {
-                                    continue;
-                                };
-                                if response.double_clicked() {
-                                    double_clicked = Some(i);
-                                } else if response.clicked() {
-                                    clicked = Some(i);
-                                } else if response.secondary_clicked() {
-                                    right_clicked = Some(i);
+                        ui.push_id((place, row), |ui| {
+                            ui.horizontal(|ui| {
+                                for i in layout.items(row) {
+                                    let Some(response) = self.grid_tile(ui, i, tile_width) else {
+                                        continue;
+                                    };
+                                    if response.double_clicked() {
+                                        double_clicked = Some(i);
+                                    } else if response.clicked() {
+                                        clicked = Some(i);
+                                    } else if response.secondary_clicked() {
+                                        right_clicked = Some(i);
+                                    }
                                 }
-                            }
+                            });
                         });
                     }
                 });
@@ -188,6 +193,14 @@ impl Filepad {
 }
 
 impl Filepad {
+    fn place(&self) -> (&std::path::Path, Option<Page>, bool) {
+        let page = match self.view {
+            View::Settings(page) => Some(page),
+            View::Folder | View::Trash(_) => None,
+        };
+        (&self.cwd, page, self.in_trash())
+    }
+
     fn grid_tile(&self, ui: &mut Ui, i: usize, width: f32) -> Option<egui::Response> {
         let highlight = match (i == self.grid_sel, self.focus) {
             (true, Focus::Grid) => Highlight::Focused,

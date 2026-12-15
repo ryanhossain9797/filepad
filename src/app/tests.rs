@@ -37,12 +37,23 @@ impl Pad {
     }
 
     fn sized(size: [f32; 2], setup: impl FnOnce(&Path)) -> Self {
+        Self::built(Harness::builder().with_size(size), setup)
+    }
+
+    fn at_60_fps(setup: impl FnOnce(&Path)) -> Self {
+        let builder = Harness::builder()
+            .with_size([1280.0, 800.0])
+            .with_step_dt(1.0 / 60.0);
+        Self::built(builder, setup)
+    }
+
+    fn built(builder: egui_kittest::HarnessBuilder<Filepad>, setup: impl FnOnce(&Path)) -> Self {
         let home = tempfile::tempdir().unwrap();
         setup(home.path());
         let (buttons, events) = mpsc::channel();
         let dir = home.path().to_path_buf();
         let (settings, _) = Settings::load_from(dir.join(".config/filepad/settings.toml"));
-        let mut harness = Harness::builder().with_size(size).build_eframe(move |cc| {
+        let mut harness = builder.build_eframe(move |cc| {
             Filepad::with(cc, Gamepads::from_channel(events), dir, settings, false)
         });
         harness.state_mut().clipboard = crate::platform::clipboard::Clipboard::local();
@@ -1184,7 +1195,89 @@ fn a_slow_folder_keeps_the_old_one_then_shows_a_spinner_in_both_bars_together() 
 }
 
 #[test]
-fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded() {
+fn presses_queued_while_a_folder_opens_never_reach_the_folder_left_behind() {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        fs::write(home.join("beta/note.txt"), "beta's own\n").unwrap();
+    });
+    pad.presses(&[A, Start, Right, A]);
+    assert!(pad.app().staged.is_some());
+    pad.presses(&[B, Right]);
+    assert_eq!(pad.selected_name(), "beta");
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, slow_listing);
+    for button in [A, Up, Right, Right, Right, A] {
+        for pressed in [true, false] {
+            pad.buttons.send(PadEvent { button, pressed }).unwrap();
+        }
+    }
+    pad.harness.step();
+    assert!(!pad.stage_popup_open());
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert!(!pad.stage_popup_open());
+    pad.press(A);
+    std::thread::sleep(Duration::from_millis(300));
+    pad.harness.run_steps(4);
+    assert_eq!(
+        fs::read_to_string(pad.path("beta/note.txt")).unwrap(),
+        "beta's own\n"
+    );
+}
+
+#[test]
+fn a_click_on_the_folder_left_behind_does_nothing_while_another_opens() {
+    let mut pad = Pad::new(folders);
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, slow_listing);
+    pad.harness
+        .state_mut()
+        .open(pad.home.path().join("beta"), None);
+    pad.harness.step();
+    pad.harness.get_by_label("alpha").click();
+    pad.harness.run_steps(2);
+    pad.settle();
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+}
+
+#[test]
+fn a_click_pressed_in_one_folder_and_released_in_the_next_does_nothing() {
+    let mut pad = Pad::at_60_fps(|home| {
+        folders(home);
+        fs::write(home.join("beta/note.txt"), "original").unwrap();
+    });
+    pad.presses(&[A, Start, Right, A]);
+    pad.presses(&[B, Right]);
+    assert_eq!(pad.selected_name(), "beta");
+    let at = pad.harness.get_by_label("Paste…").rect().center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    pad.harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(at));
+    pad.harness.input_mut().events.push(button(true));
+    pad.harness.step();
+    pad.press(A);
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert!(!pad.stage_popup_open());
+    pad.harness.input_mut().events.push(button(false));
+    pad.harness.step();
+    assert!(!pad.stage_popup_open());
+    pad.harness.run_steps(30);
+    pad.harness.get_by_label("Paste…").click();
+    pad.harness.run_steps(2);
+    assert!(pad.stage_popup_open());
+}
+
+#[rstest]
+#[case::before_the_spinner(0)]
+#[case::with_the_spinner(200)]
+fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded(#[case] wait: u64) {
     let mut pad = Pad::new(folders);
     pad.press(A);
     assert_eq!(pad.app().cwd, pad.path("alpha"));
@@ -1193,9 +1286,9 @@ fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded() {
     pad.harness
         .state_mut()
         .open(pad.home.path().join("beta"), None);
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(wait));
     pad.harness.run_steps(2);
-    assert!(pad.app().loading().is_some());
+    assert!(pad.app().navigating().is_some());
     pad.press(B);
     assert_eq!(pad.app().cwd, pad.home.path());
     assert_eq!(pad.selected_name(), "beta");
