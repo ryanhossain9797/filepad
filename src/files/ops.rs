@@ -274,10 +274,9 @@ fn copy_checked(
     }
     let mut made = Vec::new();
     copy_tree(from, to, overwrite, progress, copied, &mut made).inspect_err(|_| {
-        if made.first().is_some_and(|first| first == to) {
-            for path in made.iter().rev() {
-                let _ = fs::remove_dir(path).or_else(|_| fs::remove_file(path));
-            }
+        if made.first().is_some_and(|(first, _)| first == to) {
+            made.reverse();
+            let _ = retire(&made);
         }
     })
 }
@@ -399,7 +398,7 @@ fn copy_tree(
     overwrite: bool,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
     mut copied: Option<&mut Vec<(PathBuf, fs::Metadata)>>,
-    made: &mut Vec<PathBuf>,
+    made: &mut Vec<(PathBuf, fs::Metadata)>,
 ) -> io::Result<usize> {
     progress(0)?;
     let meta = fs::symlink_metadata(from)?;
@@ -417,7 +416,7 @@ fn copy_tree(
     let skipped = if meta.is_dir() {
         if existing.is_none() {
             fs::create_dir(to)?;
-            made.push(to.to_owned());
+            made.push((to.to_owned(), fs::symlink_metadata(to)?));
         }
         let mut skipped = 0;
         for entry in fs::read_dir(from)? {
@@ -442,7 +441,9 @@ fn copy_tree(
             replace_via_part(to, |part| copy_leaf(from, part, &meta, progress))?;
         } else {
             copy_leaf(from, to, &meta, progress)?;
-            made.push(to.to_owned());
+            if let Ok(written) = fs::symlink_metadata(to) {
+                made.push((to.to_owned(), written));
+            }
         }
         0
     };
@@ -486,8 +487,13 @@ fn copy_file(
     let mut src = File::open(from)?;
     let mut dst = OpenOptions::new().write(true).create_new(true).open(to)?;
     write_copy(&mut src, &mut dst, meta, progress).inspect_err(|_| {
+        let ours = dst.metadata().ok();
         drop(dst);
-        let _ = fs::remove_file(to);
+        if let (Some(ours), Ok(now)) = (ours, fs::symlink_metadata(to))
+            && native::same_entry(&ours, &now)
+        {
+            let _ = fs::remove_file(to);
+        }
     })
 }
 
