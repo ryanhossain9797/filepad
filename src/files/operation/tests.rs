@@ -457,3 +457,61 @@ fn every_volume_of_an_old_style_rar_set_ticked_together_extracts_once() {
     let skipped = State::Skipped("Part of stored_multivol_rar300.rar".to_owned());
     assert_eq!(ran.states[1..], [skipped.clone(), skipped.clone(), skipped]);
 }
+
+#[test]
+fn a_merge_that_leaves_its_source_behind_is_never_done() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (from, to) = (tmp.path().join("from/tree"), tmp.path().join("to/tree"));
+    fs::create_dir_all(&from).unwrap();
+    fs::create_dir_all(&to).unwrap();
+    fs::write(from.join("a"), "linked").unwrap();
+    fs::hard_link(from.join("a"), to.join("a")).unwrap();
+    let ran = run(
+        Operation::Move {
+            pairs: vec![(from.clone(), to)],
+            conflict: Conflict::Overwrite,
+        },
+        vec![],
+    );
+    assert!(
+        matches!(ran.result, Err(Error::Move { .. })),
+        "{:?}",
+        ran.result
+    );
+    assert!(
+        matches!(ran.states[0], State::Failed(_)),
+        "{:?}",
+        ran.states
+    );
+    assert_eq!(read(&from.join("a")), "linked");
+}
+
+#[test]
+fn a_special_file_skipped_on_its_own_is_never_done() {
+    let tmp = tempfile::tempdir().unwrap();
+    let socket = tmp.path().join("queue");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    fs::create_dir(tmp.path().join("to")).unwrap();
+    let ran = run(
+        Operation::Copy {
+            pairs: vec![(socket, tmp.path().join("to/queue"))],
+            conflict: Conflict::Fail,
+        },
+        vec![],
+    );
+    assert_eq!(
+        ran.result.unwrap(),
+        "Didn't copy queue: special files are skipped"
+    );
+    assert!(
+        matches!(ran.states[0], State::Skipped(_)),
+        "{:?}",
+        ran.states
+    );
+}
+
+#[test]
+fn what_stayed_behind_is_noted() {
+    assert_eq!(super::left_note(false), "");
+    assert_eq!(super::left_note(true), " (some items stayed behind)");
+}

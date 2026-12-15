@@ -7,8 +7,8 @@ use std::path::Path;
 use rstest::rstest;
 
 use super::{
-    Clash, IntoItself, NameError, available, check_name, copy, create, free_name, is_inside,
-    is_script, move_to, rename, replace_via_part,
+    Clash, IntoItself, Moved, NameError, available, check_name, copy, create, free_name, is_inside,
+    is_script, move_by_copy, move_to, rename, replace_via_part,
 };
 
 fn write(path: &Path, text: &str) {
@@ -431,4 +431,202 @@ fn a_script_starts_with_a_shebang_or_is_named_as_a_shell_script(
     let path = tmp.path().join(name);
     fs::write(&path, contents).unwrap();
     assert_eq!(is_script(&path), script, "{name}");
+}
+
+#[test]
+fn a_move_across_drives_moves_everything_it_copied() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let to = tmp.path().join("moved");
+    assert_eq!(
+        move_by_copy(&from, &to, false, &mut no_progress()).unwrap(),
+        Moved::default()
+    );
+    assert!(!from.exists());
+    assert_eq!(read(&to.join("a.txt")), "alpha");
+    assert_eq!(read(&to.join("sub/b.txt")), "beta");
+}
+
+#[test]
+fn a_file_added_to_the_source_during_a_move_across_drives_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let to = tmp.path().join("moved");
+    let late = from.join("sub/late.txt");
+    let copying_b = to.join("sub/b.txt");
+    let mut added = false;
+    let moved = move_by_copy(&from, &to, false, &mut |_| {
+        if copying_b.exists() && !added {
+            write(&late, "arrived late");
+            added = true;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(added);
+    let kept: Vec<String> = [late.clone(), to.join("sub/late.txt")]
+        .iter()
+        .filter_map(|path| fs::read_to_string(path).ok())
+        .collect();
+    assert_eq!(kept, ["arrived late"]);
+    assert_eq!(moved.left, late.exists());
+    assert_eq!(read(&to.join("a.txt")), "alpha");
+    assert!(!from.join("a.txt").exists());
+}
+
+#[test]
+fn a_special_file_skipped_by_a_move_across_drives_stays_where_it_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let socket = from.join("sub/socket");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    let to = tmp.path().join("moved");
+    assert_eq!(
+        move_by_copy(&from, &to, false, &mut no_progress()).unwrap(),
+        Moved {
+            skipped: 1,
+            left: true
+        }
+    );
+    assert!(fs::symlink_metadata(&socket).is_ok());
+    assert!(!from.join("a.txt").exists() && !from.join("sub/b.txt").exists());
+    assert_eq!(read(&to.join("sub/b.txt")), "beta");
+}
+
+#[test]
+fn a_merge_that_leaves_the_source_behind_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("from");
+    let to = tmp.path().join("to");
+    fs::create_dir_all(from.join("tree")).unwrap();
+    fs::create_dir_all(to.join("tree")).unwrap();
+    write(&from.join("tree/a"), "linked");
+    fs::hard_link(from.join("tree/a"), to.join("tree/a")).unwrap();
+    let err = move_to(
+        &from.join("tree"),
+        &to.join("tree"),
+        true,
+        &mut no_progress(),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::DirectoryNotEmpty);
+    assert_eq!(read(&from.join("tree/a")), "linked");
+    assert_eq!(read(&to.join("tree/a")), "linked");
+}
+
+#[test]
+fn a_move_across_drives_moves_hard_links_to_one_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("links");
+    fs::create_dir(&from).unwrap();
+    write(&from.join("one"), "shared");
+    fs::hard_link(from.join("one"), from.join("two")).unwrap();
+    let to = tmp.path().join("moved");
+    assert_eq!(
+        move_by_copy(&from, &to, false, &mut no_progress()).unwrap(),
+        Moved::default()
+    );
+    assert!(!from.exists());
+    assert_eq!(read(&to.join("one")), "shared");
+    assert_eq!(read(&to.join("two")), "shared");
+}
+
+#[test]
+fn a_move_across_drives_never_deletes_through_a_folder_swapped_for_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    write(&elsewhere.join("b.txt"), "unrelated");
+    let to = tmp.path().join("moved");
+    let copying_b = to.join("sub/b.txt");
+    let mut swapped = false;
+    let moved = move_by_copy(&from, &to, false, &mut |n| {
+        if n > 0 && copying_b.exists() && !swapped {
+            fs::rename(from.join("sub"), from.join("aside")).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, from.join("sub")).unwrap();
+            swapped = true;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(swapped);
+    assert_eq!(read(&elsewhere.join("b.txt")), "unrelated");
+    assert_eq!(read(&from.join("aside/b.txt")), "beta");
+    assert_eq!(read(&to.join("sub/b.txt")), "beta");
+    assert!(moved.left);
+}
+
+#[rstest]
+#[case::edited_in_place(false)]
+#[case::replaced(true)]
+fn a_file_changed_during_a_move_across_drives_is_kept(#[case] replace: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let b = from.join("sub/b.txt");
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&b)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let to = tmp.path().join("moved");
+    let copying_b = to.join("sub/b.txt");
+    let mut changed = false;
+    let moved = move_by_copy(&from, &to, false, &mut |n| {
+        if n > 0 && copying_b.exists() && !changed {
+            if replace {
+                write(&from.join("sub/b.new"), "BETA");
+                fs::rename(from.join("sub/b.new"), &b).unwrap();
+            } else {
+                fs::write(&b, "BETA").unwrap();
+            }
+            changed = true;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(changed);
+    assert_eq!(read(&b), "BETA");
+    assert_eq!(read(&to.join("sub/b.txt")), "beta");
+    assert!(moved.left);
+}
+
+#[rstest]
+#[case::relocated(false)]
+#[case::linked_elsewhere(true)]
+fn a_move_across_drives_keeps_its_sources_when_a_folder_was_swapped_for_a_link(
+    #[case] linked: bool,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    if linked {
+        fs::hard_link(from.join("sub/b.txt"), elsewhere.join("b.txt")).unwrap();
+    }
+    let to = tmp.path().join("moved");
+    let copying_b = to.join("sub/b.txt");
+    let mut swapped = false;
+    let moved = move_by_copy(&from, &to, false, &mut |n| {
+        if n > 0 && copying_b.exists() && !swapped {
+            let aside = if linked {
+                from.join("aside")
+            } else {
+                fs::remove_dir(&elsewhere).unwrap();
+                elsewhere.clone()
+            };
+            fs::rename(from.join("sub"), &aside).unwrap();
+            let target = if linked { &elsewhere } else { &aside };
+            std::os::unix::fs::symlink(target, from.join("sub")).unwrap();
+            swapped = true;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(swapped);
+    assert_eq!(read(&elsewhere.join("b.txt")), "beta");
+    assert_eq!(read(&to.join("sub/b.txt")), "beta");
+    assert!(moved.left);
 }
