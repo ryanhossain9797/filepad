@@ -140,3 +140,19 @@ fn a_window_that_never_reports_focus_keeps_every_press() {
     mapper.pad(PadButton::South, true, start);
     assert_eq!(mapper.take(start).0, vec![Input::Confirm]);
 }
+
+#[test]
+fn another_press_ends_a_held_confirm_before_its_repeat_is_due() {
+    let start = Instant::now();
+    let mut mapper = Mapper {
+        repeat_confirm: true,
+        ..Mapper::default()
+    };
+    mapper.pad(PadButton::South, true, start);
+    assert_eq!(mapper.take(start).0, vec![Input::Confirm]);
+    mapper.pad(PadButton::East, true, start + REPEAT_DELAY);
+    assert_eq!(mapper.take(start + REPEAT_DELAY), (vec![Input::Back], None));
+    mapper.pad(PadButton::South, false, start + ms(2000));
+    mapper.pad(PadButton::South, true, start + ms(2000));
+    assert_eq!(mapper.take(start + ms(2000)).0, vec![Input::Confirm]);
+}

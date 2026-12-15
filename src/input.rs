@@ -90,6 +90,13 @@ impl Mapper {
             }
             return;
         }
+        if self
+            .repeating
+            .as_ref()
+            .is_some_and(|repeat| repeat.input == Input::Confirm && repeat.button != button)
+        {
+            self.repeating = None;
+        }
         match binding {
             Binding::Repeat(input) => {
                 self.ready.push(input);
