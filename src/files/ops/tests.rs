@@ -8,7 +8,7 @@ use rstest::rstest;
 
 use super::{
     Clash, IntoItself, NameError, available, check_name, copy, create, free_name, is_inside,
-    is_script, move_to, rename, replace_via_part,
+    is_script, move_by_copy, move_to, rename, replace_via_part,
 };
 
 fn write(path: &Path, text: &str) {
@@ -431,4 +431,57 @@ fn a_script_starts_with_a_shebang_or_is_named_as_a_shell_script(
     let path = tmp.path().join(name);
     fs::write(&path, contents).unwrap();
     assert_eq!(is_script(&path), script, "{name}");
+}
+
+#[test]
+fn a_move_across_drives_moves_everything_it_copied() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let to = tmp.path().join("moved");
+    move_by_copy(&from, &to, false, &mut no_progress()).unwrap();
+    assert!(!from.exists());
+    assert_eq!(read(&to.join("a.txt")), "alpha");
+    assert_eq!(read(&to.join("sub/b.txt")), "beta");
+}
+
+#[test]
+fn a_file_added_to_the_source_during_a_move_across_drives_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let to = tmp.path().join("moved");
+    let late = from.join("sub/late.txt");
+    let copying_b = to.join("sub/b.txt");
+    let mut added = false;
+    move_by_copy(&from, &to, false, &mut |_| {
+        if copying_b.exists() && !added {
+            write(&late, "arrived late");
+            added = true;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(added);
+    let kept: Vec<String> = [late, to.join("sub/late.txt")]
+        .iter()
+        .filter_map(|path| fs::read_to_string(path).ok())
+        .collect();
+    assert_eq!(kept, ["arrived late"]);
+    assert_eq!(read(&to.join("a.txt")), "alpha");
+    assert!(!from.join("a.txt").exists());
+}
+
+#[test]
+fn a_special_file_skipped_by_a_move_across_drives_stays_where_it_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let socket = from.join("sub/socket");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    let to = tmp.path().join("moved");
+    assert_eq!(
+        move_by_copy(&from, &to, false, &mut no_progress()).unwrap(),
+        1
+    );
+    assert!(fs::symlink_metadata(&socket).is_ok());
+    assert!(!from.join("a.txt").exists() && !from.join("sub/b.txt").exists());
+    assert_eq!(read(&to.join("sub/b.txt")), "beta");
 }
