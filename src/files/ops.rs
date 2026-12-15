@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::files::file_type;
+pub use crate::platform::fs::Left;
 use crate::platform::fs::{self as native, BadName, Copied, Kind};
 
 const COPY_BUFFER: usize = 1 << 20;
@@ -283,7 +284,7 @@ fn copy_checked(
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Moved {
     pub skipped: usize,
-    pub left: usize,
+    pub left: Left,
 }
 
 pub fn move_to(
@@ -303,7 +304,7 @@ pub fn move_to(
                     let child =
                         move_to(&entry.path(), &to.join(entry.file_name()), true, progress)?;
                     moved.skipped += child.skipped;
-                    moved.left += child.left;
+                    moved.left.add(child.left);
                 }
                 sync_folder(to)?;
                 match fs::remove_dir(from) {
@@ -337,8 +338,8 @@ fn move_by_copy(
 ) -> io::Result<Moved> {
     let (skipped, copied) = copy_checked(from, to, overwrite, progress, true)?;
     let left = match copied {
-        Some(copied) => native::remove_copied(from, &copied)?,
-        None => 0,
+        Some(copied) => native::remove_copied(from, to, &copied)?,
+        None => Left::default(),
     };
     Ok(Moved { skipped, left })
 }
@@ -360,15 +361,16 @@ fn copy_tree(
 ) -> io::Result<(usize, Option<Copied>)> {
     progress(0)?;
     let meta = fs::symlink_metadata(from)?;
-    let copied = |kind| {
+    let copied = |kind, source: &fs::Metadata| {
         record.then(|| Copied {
             name: from.file_name().unwrap_or_default().to_owned(),
-            id: native::id(&meta),
+            source: native::id(source),
+            copy: fs::symlink_metadata(to).ok().as_ref().and_then(native::id),
             kind,
         })
     };
     if is_special(&meta) {
-        return Ok((1, copied(Kind::Special)));
+        return Ok((1, copied(Kind::Special, &meta)));
     }
     let existing = if overwrite {
         fs::symlink_metadata(to).ok()
@@ -400,14 +402,19 @@ fn copy_tree(
             keep_times(to, &meta);
             let _ = fs::set_permissions(to, meta.permissions());
         }
-        Ok((skipped, copied(Kind::Folder(children))))
+        Ok((skipped, copied(Kind::Folder(children), &meta)))
     } else {
+        let mut opened = None;
+        let mut write = |to: &Path| {
+            opened = Some(copy_leaf(from, to, &meta, progress)?);
+            Ok(())
+        };
         if existing.is_some() {
-            replace_via_part(to, |part| copy_leaf(from, part, &meta, progress))?;
+            replace_via_part(to, &mut write)?;
         } else {
-            copy_leaf(from, to, &meta, progress)?;
+            write(to)?;
         }
-        Ok((0, copied(Kind::Leaf)))
+        Ok((0, copied(Kind::Leaf, opened.as_ref().unwrap_or(&meta))))
     }
 }
 
@@ -428,9 +435,9 @@ fn copy_leaf(
     to: &Path,
     meta: &fs::Metadata,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<fs::Metadata> {
     if meta.is_symlink() {
-        native::copy_symlink(from, to)
+        native::copy_symlink(from, to).map(|()| meta.clone())
     } else {
         copy_file(from, to, meta, progress)
     }
@@ -441,8 +448,9 @@ fn copy_file(
     to: &Path,
     meta: &fs::Metadata,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<fs::Metadata> {
     let mut src = File::open(from)?;
+    let opened = src.metadata()?;
     let mut dst = OpenOptions::new().write(true).create_new(true).open(to)?;
     let mut buf = vec![0; COPY_BUFFER];
     loop {
@@ -455,7 +463,8 @@ fn copy_file(
     }
     let _ = dst.set_permissions(meta.permissions());
     let _ = dst.set_times(times_of(meta));
-    dst.sync_all()
+    dst.sync_all()?;
+    Ok(opened)
 }
 
 fn times_of(meta: &fs::Metadata) -> fs::FileTimes {

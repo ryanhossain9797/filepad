@@ -8,7 +8,7 @@ use self::linux as os;
 #[cfg(windows)]
 use self::windows as os;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{Metadata, Permissions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -48,11 +48,13 @@ pub fn same_entry(a: &Metadata, b: &Metadata) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    windows,
-    expect(dead_code, reason = "Windows has no inode numbers here")
-)]
-pub struct Id(u64, u64);
+pub struct Id((u64, u64), (i64, i64, i64, i64, u64));
+
+impl Id {
+    fn same_file(self, other: Self) -> bool {
+        self.0 == other.0
+    }
+}
 
 pub fn id(meta: &Metadata) -> Option<Id> {
     os::id(meta)
@@ -60,7 +62,8 @@ pub fn id(meta: &Metadata) -> Option<Id> {
 
 pub struct Copied {
     pub name: OsString,
-    pub id: Option<Id>,
+    pub source: Option<Id>,
+    pub copy: Option<Id>,
     pub kind: Kind,
 }
 
@@ -70,21 +73,56 @@ pub enum Kind {
     Folder(Vec<Copied>),
 }
 
-pub fn remove_copied(from: &Path, copied: &Copied) -> io::Result<usize> {
-    let parent = match from.parent() {
-        Some(parent) if parent.as_os_str().is_empty() => Path::new("."),
-        Some(parent) => parent,
-        None => return Ok(1),
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Left {
+    pub count: usize,
+    pub more: bool,
+}
+
+impl Left {
+    pub fn any(self) -> bool {
+        self.count > 0 || self.more
+    }
+
+    pub fn add(&mut self, other: Self) {
+        self.count += other.count;
+        self.more |= other.more;
+    }
+}
+
+const ONE: Left = Left {
+    count: 1,
+    more: false,
+};
+
+fn parent_of(path: &Path) -> Option<&Path> {
+    match path.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => Some(Path::new(".")),
+        parent => parent,
+    }
+}
+
+pub fn remove_copied(from: &Path, to: &Path, copied: &Copied) -> io::Result<Left> {
+    let (Some(from_parent), Some(to_parent), Some(to_name)) =
+        (parent_of(from), parent_of(to), to.file_name())
+    else {
+        return Ok(ONE);
     };
-    Ok(retire(&os::open_dir(parent)?, copied)?.left)
+    let (source, copy) = (os::open_dir(from_parent)?, os::open_dir(to_parent)?);
+    Ok(retire(&source, &copy, to_name, copied)?.left)
 }
 
 struct Retired {
     removed: bool,
-    left: usize,
+    left: Left,
 }
 
-fn retire(dir: &os::Dir, entry: &Copied) -> io::Result<Retired> {
+fn retire(
+    source: &os::Dir,
+    copy: &os::Dir,
+    copy_name: &OsStr,
+    entry: &Copied,
+) -> io::Result<Retired> {
     let kept = |left| {
         Ok(Retired {
             removed: false,
@@ -97,35 +135,56 @@ fn retire(dir: &os::Dir, entry: &Copied) -> io::Result<Retired> {
             left,
         })
     };
-    if matches!(entry.kind, Kind::Special) {
-        return kept(0);
-    }
-    let Some(id) = entry.id else {
-        return kept(1);
+    let children = match &entry.kind {
+        Kind::Special => return kept(Left::default()),
+        Kind::Leaf => None,
+        Kind::Folder(children) => Some(children),
     };
-    match os::entry_id(dir, &entry.name)? {
-        None => return gone(0),
-        Some(found) if found != id => return kept(1),
+    let (Some(source_id), Some(copy_id)) = (entry.source, entry.copy) else {
+        return kept(ONE);
+    };
+    let matches = |found: Id, wanted: Id| {
+        if children.is_some() {
+            found.same_file(wanted)
+        } else {
+            found == wanted
+        }
+    };
+    match os::entry_id(source, &entry.name)? {
+        None => return gone(Left::default()),
+        Some(found) if !matches(found, source_id) => return kept(ONE),
         Some(_) => {}
     }
-    let Kind::Folder(children) = &entry.kind else {
-        return match os::remove(dir, &entry.name, false) {
+    if !os::entry_id(copy, copy_name)?.is_some_and(|found| matches(found, copy_id)) {
+        return kept(ONE);
+    }
+    let Some(children) = children else {
+        return match os::remove(source, &entry.name, false) {
             Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
-            _ => gone(0),
+            _ => gone(Left::default()),
         };
     };
-    let folder = match os::open_folder(dir, &entry.name)? {
-        Some((folder, found)) if found == id => folder,
-        _ => return kept(1),
+    let opened = (
+        os::open_folder(source, &entry.name)?,
+        os::open_folder(copy, copy_name)?,
+    );
+    let (Some((source_folder, found_source)), Some((copy_folder, found_copy))) = opened else {
+        return kept(ONE);
     };
-    let (mut all, mut left) = (true, 0);
-    for child in children {
-        let retired = retire(&folder, child)?;
-        all &= retired.removed;
-        left += retired.left;
+    if !(found_source.same_file(source_id) && found_copy.same_file(copy_id)) {
+        return kept(ONE);
     }
-    match os::remove(dir, &entry.name, true) {
-        Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => kept(left + usize::from(all)),
+    let (mut all, mut left) = (true, Left::default());
+    for child in children {
+        let retired = retire(&source_folder, &copy_folder, &child.name, child)?;
+        all &= retired.removed;
+        left.add(retired.left);
+    }
+    match os::remove(source, &entry.name, true) {
+        Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => {
+            left.more |= all;
+            kept(left)
+        }
         Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
         _ => gone(left),
     }

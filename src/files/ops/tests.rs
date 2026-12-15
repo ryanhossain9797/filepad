@@ -7,8 +7,8 @@ use std::path::Path;
 use rstest::rstest;
 
 use super::{
-    Clash, IntoItself, Moved, NameError, available, check_name, copy, create, free_name, is_inside,
-    is_script, move_by_copy, move_to, rename, replace_via_part,
+    Clash, IntoItself, Left, Moved, NameError, available, check_name, copy, create, free_name,
+    is_inside, is_script, move_by_copy, move_to, rename, replace_via_part,
 };
 
 fn write(path: &Path, text: &str) {
@@ -469,7 +469,13 @@ fn a_file_added_to_the_source_during_a_move_across_drives_is_kept() {
         .filter_map(|path| fs::read_to_string(path).ok())
         .collect();
     assert_eq!(kept, ["arrived late"]);
-    assert_eq!(moved.left, usize::from(late.exists()));
+    assert_eq!(
+        moved.left,
+        Left {
+            count: 0,
+            more: late.exists()
+        }
+    );
     assert_eq!(read(&to.join("a.txt")), "alpha");
     assert!(!from.join("a.txt").exists());
 }
@@ -485,7 +491,7 @@ fn a_special_file_skipped_by_a_move_across_drives_stays_where_it_was() {
         move_by_copy(&from, &to, false, &mut no_progress()).unwrap(),
         Moved {
             skipped: 1,
-            left: 0
+            left: Left::default()
         }
     );
     assert!(fs::symlink_metadata(&socket).is_ok());
@@ -516,7 +522,7 @@ fn a_move_across_drives_never_deletes_through_a_folder_swapped_for_a_link() {
     assert_eq!(read(&elsewhere.join("b.txt")), "unrelated");
     assert_eq!(read(&from.join("aside/b.txt")), "beta");
     assert_eq!(read(&to.join("sub/b.txt")), "beta");
-    assert!(moved.left > 0);
+    assert!(moved.left.any());
 }
 
 #[test]
@@ -539,7 +545,13 @@ fn a_file_replaced_in_the_source_during_a_move_across_drives_is_kept() {
     assert!(replaced);
     assert_eq!(read(&b), "edited");
     assert_eq!(read(&to.join("sub/b.txt")), "beta");
-    assert_eq!(moved.left, 1);
+    assert_eq!(
+        moved.left,
+        Left {
+            count: 1,
+            more: false
+        }
+    );
 }
 
 #[test]
@@ -561,4 +573,66 @@ fn a_merge_that_leaves_the_source_behind_fails() {
     assert_eq!(err.kind(), io::ErrorKind::DirectoryNotEmpty);
     assert_eq!(read(&from.join("tree/a")), "linked");
     assert_eq!(read(&to.join("tree/a")), "linked");
+}
+
+#[test]
+fn a_file_edited_in_place_during_a_move_across_drives_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let b = from.join("sub/b.txt");
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&b)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let to = tmp.path().join("moved");
+    let copying_b = to.join("sub/b.txt");
+    let mut edited = false;
+    let moved = move_by_copy(&from, &to, false, &mut |n| {
+        if n > 0 && copying_b.exists() && !edited {
+            fs::write(&b, "BETA").unwrap();
+            edited = true;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(edited);
+    assert_eq!(read(&b), "BETA");
+    assert_eq!(moved.left.count, 1);
+}
+
+#[test]
+fn a_move_across_drives_keeps_a_source_whose_copy_was_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("pair");
+    fs::create_dir(&from).unwrap();
+    write(&from.join("x"), "ex");
+    write(&from.join("y"), "why");
+    let to = tmp.path().join("moved");
+    let mut replaced = None;
+    let moved = move_by_copy(&from, &to, false, &mut |n| {
+        if n == 0
+            && replaced.is_none()
+            && let Some(name) = ["x", "y"].into_iter().find(|n| to.join(n).exists())
+        {
+            write(&to.join("swap"), "someone else's");
+            fs::rename(to.join("swap"), to.join(name)).unwrap();
+            replaced = Some(name);
+        }
+        Ok(())
+    })
+    .unwrap();
+    let name = replaced.unwrap();
+    let original = if name == "x" { "ex" } else { "why" };
+    assert_eq!(read(&from.join(name)), original);
+    assert_eq!(read(&to.join(name)), "someone else's");
+    assert_eq!(
+        moved.left,
+        Left {
+            count: 1,
+            more: false
+        }
+    );
 }

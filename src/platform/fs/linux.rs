@@ -93,11 +93,29 @@ pub fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
     reason = "Windows has no inode numbers here"
 )]
 pub fn id(meta: &Metadata) -> Option<Id> {
-    Some(Id(meta.dev(), meta.ino()))
+    Some(Id(
+        (meta.dev(), meta.ino()),
+        (
+            meta.ctime(),
+            meta.ctime_nsec(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.size(),
+        ),
+    ))
 }
 
 fn id_of(stat: &Stat) -> Id {
-    Id(stat.st_dev, stat.st_ino)
+    Id(
+        (stat.st_dev, stat.st_ino),
+        (
+            stat.st_ctime,
+            stat.st_ctime_nsec as i64,
+            stat.st_mtime,
+            stat.st_mtime_nsec as i64,
+            stat.st_size as u64,
+        ),
+    )
 }
 
 pub struct Dir(OwnedFd);

@@ -1,5 +1,6 @@
 mod task;
 
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -240,10 +241,12 @@ impl Operation {
                 })?;
                 Ok(format!("Deleted {subject}"))
             }
-            Operation::Copy { pairs, conflict } => transfer(pairs, *conflict, true, report)
-                .map(|note| format!("Copied {subject}{note}")),
-            Operation::Move { pairs, conflict } => transfer(pairs, *conflict, false, report)
-                .map(|note| format!("Moved {subject}{note}")),
+            Operation::Copy { pairs, conflict } => {
+                transfer(pairs, *conflict, true, &subject, report)
+            }
+            Operation::Move { pairs, conflict } => {
+                transfer(pairs, *conflict, false, &subject, report)
+            }
             Operation::Extract {
                 archives,
                 into,
@@ -379,6 +382,7 @@ fn transfer(
     pairs: &[(PathBuf, PathBuf)],
     conflict: Conflict,
     copy: bool,
+    subject: &str,
     report: &mut dyn Report,
 ) -> Result<String, Error> {
     let sizes = |rest: &[(PathBuf, PathBuf)]| -> u64 {
@@ -387,7 +391,8 @@ fn transfer(
             .sum()
     };
     let mut total = copy.then(|| sizes(pairs));
-    let (mut done, mut skipped, mut left, mut renamed) = (0, 0, 0, Vec::new());
+    let (mut done, mut skipped, mut left, mut renamed) = (0, 0, ops::Left::default(), Vec::new());
+    let mut special = 0;
     for (i, (from, wanted)) in pairs.iter().enumerate() {
         go_on(report)?;
         report.item(i, State::Working);
@@ -399,8 +404,12 @@ fn transfer(
                 report.bytes(done, total)
             };
             if copy {
-                ops::copy(from, &to, conflict.overwrites(), &mut progress)
-                    .map(|skipped| ops::Moved { skipped, left: 0 })
+                ops::copy(from, &to, conflict.overwrites(), &mut progress).map(|skipped| {
+                    ops::Moved {
+                        skipped,
+                        left: ops::Left::default(),
+                    }
+                })
             } else {
                 ops::move_to(from, &to, conflict.overwrites(), &mut progress)
             }
@@ -408,9 +417,14 @@ fn transfer(
         match result {
             Ok(moved) => {
                 skipped += moved.skipped;
-                left += moved.left;
-                let state = if moved.left > 0 {
-                    State::Partly(format!("{} stayed behind", entries::items(moved.left)))
+                left.add(moved.left);
+                let state = if moved.skipped > 0
+                    && fs::symlink_metadata(from).is_ok_and(|meta| ops::is_special(&meta))
+                {
+                    special += 1;
+                    State::Skipped("it's a special file".to_owned())
+                } else if moved.left.any() {
+                    State::Partly(format!("{} stayed behind", stayed(moved.left)))
                 } else if to == *wanted {
                     State::Done
                 } else {
@@ -429,11 +443,27 @@ fn transfer(
             }
         }
     }
+    let (verb, done_verb) = if copy {
+        ("copy", "Copied")
+    } else {
+        ("move", "Moved")
+    };
+    if special == pairs.len() {
+        return Ok(format!(
+            "Didn't {verb} {subject}: special files are skipped"
+        ));
+    }
+    let what = if special > 0 {
+        format!("{} of {} items", pairs.len() - special, pairs.len())
+    } else {
+        subject.to_owned()
+    };
     Ok(format!(
-        "{}{}",
+        "{done_verb} {what}{}{}{}",
         renamed_note(&renamed, pairs.len()),
-        ops::skipped_note(skipped)
-    ) + &left_note(left))
+        ops::skipped_note(skipped),
+        left_note(left)
+    ))
 }
 
 #[derive(Default)]
@@ -589,10 +619,19 @@ fn destination(to: &Path, conflict: Conflict, renamed: &mut Vec<PathBuf>) -> Pat
     free
 }
 
-fn left_note(left: usize) -> String {
-    match left {
-        0 => String::new(),
-        n => format!(" ({} stayed behind)", entries::items(n)),
+fn left_note(left: ops::Left) -> String {
+    if left.any() {
+        format!(" ({} stayed behind)", stayed(left))
+    } else {
+        String::new()
+    }
+}
+
+fn stayed(left: ops::Left) -> String {
+    if left.more {
+        "some items".to_owned()
+    } else {
+        entries::items(left.count)
     }
 }
 
