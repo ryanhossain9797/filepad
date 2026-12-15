@@ -592,3 +592,41 @@ fn a_file_changed_during_a_move_across_drives_is_kept(#[case] replace: bool) {
     assert_eq!(read(&to.join("sub/b.txt")), "beta");
     assert!(moved.left);
 }
+
+#[rstest]
+#[case::relocated(false)]
+#[case::linked_elsewhere(true)]
+fn a_move_across_drives_keeps_its_sources_when_a_folder_was_swapped_for_a_link(
+    #[case] linked: bool,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    if linked {
+        fs::hard_link(from.join("sub/b.txt"), elsewhere.join("b.txt")).unwrap();
+    }
+    let to = tmp.path().join("moved");
+    let copying_b = to.join("sub/b.txt");
+    let mut swapped = false;
+    let moved = move_by_copy(&from, &to, false, &mut |n| {
+        if n > 0 && copying_b.exists() && !swapped {
+            let aside = if linked {
+                from.join("aside")
+            } else {
+                fs::remove_dir(&elsewhere).unwrap();
+                elsewhere.clone()
+            };
+            fs::rename(from.join("sub"), &aside).unwrap();
+            let target = if linked { &elsewhere } else { &aside };
+            std::os::unix::fs::symlink(target, from.join("sub")).unwrap();
+            swapped = true;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(swapped);
+    assert_eq!(read(&elsewhere.join("b.txt")), "beta");
+    assert_eq!(read(&to.join("sub/b.txt")), "beta");
+    assert!(moved.left);
+}

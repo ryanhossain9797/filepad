@@ -345,6 +345,14 @@ fn move_by_copy(
 }
 
 fn retire(copied: &[(PathBuf, fs::Metadata)]) -> io::Result<bool> {
+    for (path, was) in copied.iter().rev() {
+        if was.is_dir()
+            && !fs::symlink_metadata(path)
+                .is_ok_and(|now| now.is_dir() && native::same_entry(was, &now))
+        {
+            return Ok(true);
+        }
+    }
     let mut left = false;
     for (path, was) in copied {
         let meta = match fs::symlink_metadata(path) {
