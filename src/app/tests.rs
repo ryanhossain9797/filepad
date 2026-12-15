@@ -37,12 +37,23 @@ impl Pad {
     }
 
     fn sized(size: [f32; 2], setup: impl FnOnce(&Path)) -> Self {
+        Self::built(Harness::builder().with_size(size), setup)
+    }
+
+    fn at_60_fps(setup: impl FnOnce(&Path)) -> Self {
+        let builder = Harness::builder()
+            .with_size([1280.0, 800.0])
+            .with_step_dt(1.0 / 60.0);
+        Self::built(builder, setup)
+    }
+
+    fn built(builder: egui_kittest::HarnessBuilder<Filepad>, setup: impl FnOnce(&Path)) -> Self {
         let home = tempfile::tempdir().unwrap();
         setup(home.path());
         let (buttons, events) = mpsc::channel();
         let dir = home.path().to_path_buf();
         let (settings, _) = Settings::load_from(dir.join(".config/filepad/settings.toml"));
-        let mut harness = Harness::builder().with_size(size).build_eframe(move |cc| {
+        let mut harness = builder.build_eframe(move |cc| {
             Filepad::with(cc, Gamepads::from_channel(events), dir, settings, false)
         });
         harness.state_mut().clipboard = crate::platform::clipboard::Clipboard::local();
@@ -1205,6 +1216,40 @@ fn a_click_on_the_folder_left_behind_does_nothing_while_another_opens() {
     pad.harness.run_steps(2);
     pad.settle();
     assert_eq!(pad.app().cwd, pad.path("beta"));
+}
+
+#[test]
+fn a_click_pressed_in_one_folder_and_released_in_the_next_does_nothing() {
+    let mut pad = Pad::at_60_fps(|home| {
+        folders(home);
+        fs::write(home.join("beta/note.txt"), "original").unwrap();
+    });
+    pad.presses(&[A, Start, Right, A]);
+    pad.presses(&[B, Right]);
+    assert_eq!(pad.selected_name(), "beta");
+    let at = pad.harness.get_by_label("Paste…").rect().center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    pad.harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(at));
+    pad.harness.input_mut().events.push(button(true));
+    pad.harness.step();
+    pad.press(A);
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert!(!pad.stage_popup_open());
+    pad.harness.input_mut().events.push(button(false));
+    pad.harness.step();
+    assert!(!pad.stage_popup_open());
+    pad.harness.run_steps(30);
+    pad.harness.get_by_label("Paste…").click();
+    pad.harness.run_steps(2);
+    assert!(pad.stage_popup_open());
 }
 
 #[rstest]

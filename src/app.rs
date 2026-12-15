@@ -93,7 +93,7 @@ enum View {
     Settings(Page),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Page {
     Main,
     Diagnostics,
