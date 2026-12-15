@@ -1515,6 +1515,8 @@ fn skip_this_version_hides_the_dot_until_a_newer_release() {
 #[test]
 fn an_installed_update_offers_a_restart_and_keeps_the_dot() {
     let mut pad = Pad::new(folders);
+    let (inhibit, held) = crate::platform::inhibit::Inhibitor::recording();
+    pad.harness.state_mut().inhibit = Some(inhibit);
     pad.harness.state_mut().update =
         crate::update::Update::with(crate::update::Checked::Newer(crate::update::Release {
             version: "9.9.9".to_owned(),
@@ -1539,9 +1541,11 @@ fn an_installed_update_offers_a_restart_and_keeps_the_dot() {
         bytes: (0, 0),
         stopping: false,
     };
+    std::thread::sleep(Duration::from_millis(200));
     pad.until("the update to finish", |app| {
         matches!(app.app(), Some(EmbeddedApp::Updater(u)) if matches!(u.phase, Phase::Installed))
     });
+    assert_eq!(held.try_iter().collect::<Vec<_>>(), [false; 0]);
     assert_eq!(pad.app().settings.ignore_until, None);
     let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
         panic!("the updater closed");

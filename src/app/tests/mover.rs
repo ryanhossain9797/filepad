@@ -96,14 +96,14 @@ fn cancel_asks_first_and_then_shows_what_wasnt_done() {
     let mut pad = Pad::new(slow_tar);
     let (inhibit, held) = Inhibitor::recording();
     pad.harness.state_mut().inhibit = Some(inhibit);
-    let browsing = (pad.app().focus, pad.app().grid_sel);
+    let browsing = (pad.app().focus, pad.selected_name());
     extract(&mut pad, "slow.tar");
     until_shown(&mut pad);
     assert_eq!(held.try_iter().collect::<Vec<_>>(), [true]);
     assert_eq!(mover(&pad).unwrap().title, "Extracting slow.tar");
 
     pad.presses(&[Down, Right, Left]);
-    assert_eq!((pad.app().focus, pad.app().grid_sel), browsing);
+    assert_eq!((pad.app().focus, pad.selected_name()), browsing);
     pad.press(B);
     assert!(matches!(mover(&pad).unwrap().phase, Phase::Confirming));
     assert_eq!(
