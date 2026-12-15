@@ -7,8 +7,8 @@ use std::path::Path;
 use rstest::rstest;
 
 use super::{
-    Clash, IntoItself, Left, Moved, NameError, available, check_name, copy, create, free_name,
-    is_inside, is_script, move_by_copy, move_to, rename, replace_via_part,
+    Clash, IntoItself, Moved, NameError, available, check_name, copy, create, free_name, is_inside,
+    is_script, move_by_copy, move_to, rename, replace_via_part,
 };
 
 fn write(path: &Path, text: &str) {
@@ -469,13 +469,7 @@ fn a_file_added_to_the_source_during_a_move_across_drives_is_kept() {
         .filter_map(|path| fs::read_to_string(path).ok())
         .collect();
     assert_eq!(kept, ["arrived late"]);
-    assert_eq!(
-        moved.left,
-        Left {
-            count: 0,
-            more: late.exists()
-        }
-    );
+    assert_eq!(moved.left, late.exists());
     assert_eq!(read(&to.join("a.txt")), "alpha");
     assert!(!from.join("a.txt").exists());
 }
@@ -491,67 +485,12 @@ fn a_special_file_skipped_by_a_move_across_drives_stays_where_it_was() {
         move_by_copy(&from, &to, false, &mut no_progress()).unwrap(),
         Moved {
             skipped: 1,
-            left: Left::default()
+            left: true
         }
     );
     assert!(fs::symlink_metadata(&socket).is_ok());
     assert!(!from.join("a.txt").exists() && !from.join("sub/b.txt").exists());
     assert_eq!(read(&to.join("sub/b.txt")), "beta");
-}
-
-#[test]
-fn a_move_across_drives_never_deletes_through_a_folder_swapped_for_a_link() {
-    let tmp = tempfile::tempdir().unwrap();
-    let from = tree(tmp.path());
-    let elsewhere = tmp.path().join("elsewhere");
-    fs::create_dir(&elsewhere).unwrap();
-    write(&elsewhere.join("b.txt"), "unrelated");
-    let to = tmp.path().join("moved");
-    let copying_b = to.join("sub/b.txt");
-    let mut swapped = false;
-    let moved = move_by_copy(&from, &to, false, &mut |n| {
-        if n > 0 && copying_b.exists() && !swapped {
-            fs::rename(from.join("sub"), from.join("aside")).unwrap();
-            std::os::unix::fs::symlink(&elsewhere, from.join("sub")).unwrap();
-            swapped = true;
-        }
-        Ok(())
-    })
-    .unwrap();
-    assert!(swapped);
-    assert_eq!(read(&elsewhere.join("b.txt")), "unrelated");
-    assert_eq!(read(&from.join("aside/b.txt")), "beta");
-    assert_eq!(read(&to.join("sub/b.txt")), "beta");
-    assert!(moved.left.any());
-}
-
-#[test]
-fn a_file_replaced_in_the_source_during_a_move_across_drives_is_kept() {
-    let tmp = tempfile::tempdir().unwrap();
-    let from = tree(tmp.path());
-    let to = tmp.path().join("moved");
-    let b = from.join("sub/b.txt");
-    let copying_b = to.join("sub/b.txt");
-    let mut replaced = false;
-    let moved = move_by_copy(&from, &to, false, &mut |n| {
-        if n > 0 && copying_b.exists() && !replaced {
-            write(&from.join("sub/b.new"), "edited");
-            fs::rename(from.join("sub/b.new"), &b).unwrap();
-            replaced = true;
-        }
-        Ok(())
-    })
-    .unwrap();
-    assert!(replaced);
-    assert_eq!(read(&b), "edited");
-    assert_eq!(read(&to.join("sub/b.txt")), "beta");
-    assert_eq!(
-        moved.left,
-        Left {
-            count: 1,
-            more: false
-        }
-    );
 }
 
 #[test]
@@ -576,63 +515,18 @@ fn a_merge_that_leaves_the_source_behind_fails() {
 }
 
 #[test]
-fn a_file_edited_in_place_during_a_move_across_drives_is_kept() {
+fn a_move_across_drives_moves_hard_links_to_one_file() {
     let tmp = tempfile::tempdir().unwrap();
-    let from = tree(tmp.path());
-    let b = from.join("sub/b.txt");
-    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
-    fs::File::options()
-        .write(true)
-        .open(&b)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
-    let to = tmp.path().join("moved");
-    let copying_b = to.join("sub/b.txt");
-    let mut edited = false;
-    let moved = move_by_copy(&from, &to, false, &mut |n| {
-        if n > 0 && copying_b.exists() && !edited {
-            fs::write(&b, "BETA").unwrap();
-            edited = true;
-        }
-        Ok(())
-    })
-    .unwrap();
-    assert!(edited);
-    assert_eq!(read(&b), "BETA");
-    assert_eq!(moved.left.count, 1);
-}
-
-#[test]
-fn a_move_across_drives_keeps_a_source_whose_copy_was_replaced() {
-    let tmp = tempfile::tempdir().unwrap();
-    let from = tmp.path().join("pair");
+    let from = tmp.path().join("links");
     fs::create_dir(&from).unwrap();
-    write(&from.join("x"), "ex");
-    write(&from.join("y"), "why");
+    write(&from.join("one"), "shared");
+    fs::hard_link(from.join("one"), from.join("two")).unwrap();
     let to = tmp.path().join("moved");
-    let mut replaced = None;
-    let moved = move_by_copy(&from, &to, false, &mut |n| {
-        if n == 0
-            && replaced.is_none()
-            && let Some(name) = ["x", "y"].into_iter().find(|n| to.join(n).exists())
-        {
-            write(&to.join("swap"), "someone else's");
-            fs::rename(to.join("swap"), to.join(name)).unwrap();
-            replaced = Some(name);
-        }
-        Ok(())
-    })
-    .unwrap();
-    let name = replaced.unwrap();
-    let original = if name == "x" { "ex" } else { "why" };
-    assert_eq!(read(&from.join(name)), original);
-    assert_eq!(read(&to.join(name)), "someone else's");
     assert_eq!(
-        moved.left,
-        Left {
-            count: 1,
-            more: false
-        }
+        move_by_copy(&from, &to, false, &mut no_progress()).unwrap(),
+        Moved::default()
     );
+    assert!(!from.exists());
+    assert_eq!(read(&to.join("one")), "shared");
+    assert_eq!(read(&to.join("two")), "shared");
 }

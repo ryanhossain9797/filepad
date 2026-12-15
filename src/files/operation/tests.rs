@@ -511,17 +511,7 @@ fn a_special_file_skipped_on_its_own_is_never_done() {
 }
 
 #[test]
-fn what_stayed_behind_is_counted_only_when_known() {
-    use crate::files::ops::Left;
-    assert_eq!(super::left_note(Left::default()), "");
-    let two = Left {
-        count: 2,
-        more: false,
-    };
-    assert_eq!(super::left_note(two), " (2 items stayed behind)");
-    let unknown = Left {
-        count: 1,
-        more: true,
-    };
-    assert_eq!(super::left_note(unknown), " (some items stayed behind)");
+fn what_stayed_behind_is_noted() {
+    assert_eq!(super::left_note(false), "");
+    assert_eq!(super::left_note(true), " (some items stayed behind)");
 }

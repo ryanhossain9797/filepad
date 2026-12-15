@@ -391,7 +391,7 @@ fn transfer(
             .sum()
     };
     let mut total = copy.then(|| sizes(pairs));
-    let (mut done, mut skipped, mut left, mut renamed) = (0, 0, ops::Left::default(), Vec::new());
+    let (mut done, mut skipped, mut left, mut renamed) = (0, 0, false, Vec::new());
     let mut special = 0;
     for (i, (from, wanted)) in pairs.iter().enumerate() {
         go_on(report)?;
@@ -407,7 +407,7 @@ fn transfer(
                 ops::copy(from, &to, conflict.overwrites(), &mut progress).map(|skipped| {
                     ops::Moved {
                         skipped,
-                        left: ops::Left::default(),
+                        left: false,
                     }
                 })
             } else {
@@ -417,14 +417,14 @@ fn transfer(
         match result {
             Ok(moved) => {
                 skipped += moved.skipped;
-                left.add(moved.left);
+                left |= moved.left;
                 let state = if moved.skipped > 0
                     && fs::symlink_metadata(from).is_ok_and(|meta| ops::is_special(&meta))
                 {
                     special += 1;
                     State::Skipped("it's a special file".to_owned())
-                } else if moved.left.any() {
-                    State::Partly(format!("{} stayed behind", stayed(moved.left)))
+                } else if moved.left {
+                    State::Partly("some items stayed behind".to_owned())
                 } else if to == *wanted {
                     State::Done
                 } else {
@@ -619,19 +619,11 @@ fn destination(to: &Path, conflict: Conflict, renamed: &mut Vec<PathBuf>) -> Pat
     free
 }
 
-fn left_note(left: ops::Left) -> String {
-    if left.any() {
-        format!(" ({} stayed behind)", stayed(left))
+fn left_note(left: bool) -> String {
+    if left {
+        " (some items stayed behind)".to_owned()
     } else {
         String::new()
-    }
-}
-
-fn stayed(left: ops::Left) -> String {
-    if left.more {
-        "some items".to_owned()
-    } else {
-        entries::items(left.count)
     }
 }
 

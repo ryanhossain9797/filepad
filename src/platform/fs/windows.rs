@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::fs::{self, Metadata, Permissions};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -6,8 +5,6 @@ use std::os::windows::fs::{MetadataExt, symlink_dir, symlink_file};
 use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, MoveFileExW};
-
-use super::Id;
 
 const RUNNABLE: [&str; 4] = ["exe", "bat", "cmd", "com"];
 
@@ -74,30 +71,4 @@ pub fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
         String::from_utf8(bytes)
             .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
     )
-}
-
-pub fn id(_meta: &Metadata) -> Option<Id> {
-    None
-}
-
-pub struct Dir;
-
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "Linux opens a handle that can fail"
-)]
-pub fn open_dir(_path: &Path) -> io::Result<Dir> {
-    Ok(Dir)
-}
-
-pub fn entry_id(_dir: &Dir, _name: &OsStr) -> io::Result<Option<Id>> {
-    Err(io::ErrorKind::Unsupported.into())
-}
-
-pub fn open_folder(_dir: &Dir, _name: &OsStr) -> io::Result<Option<(Dir, Id)>> {
-    Err(io::ErrorKind::Unsupported.into())
-}
-
-pub fn remove(_dir: &Dir, _name: &OsStr, _folder: bool) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
 }
