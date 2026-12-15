@@ -30,7 +30,7 @@ use crate::embedded::EmbeddedApp;
 use crate::embedded::player::{Video, engine::Event};
 use crate::embedded::terminal::Terminal;
 use crate::files::entries::{Entry, Kind};
-use crate::files::listing::{self, Listed, Lister};
+use crate::files::listing::{Listed, Lister};
 use crate::files::trash;
 use crate::files::watch::Watch;
 use crate::input::Mapper;
@@ -403,6 +403,9 @@ impl Filepad {
         keep: Option<Keep>,
         trash: bool,
     ) {
+        if keep.is_none() {
+            self.watch_place(&dir, trash);
+        }
         self.listings += 1;
         if trash {
             self.lister.request_trash(self.listings);
@@ -419,6 +422,14 @@ impl Filepad {
             trash,
         });
         self.refresh_again = false;
+    }
+
+    fn watch_place(&mut self, dir: &Path, trash: bool) {
+        self.watch.follow(&if trash {
+            dir.join("info")
+        } else {
+            dir.to_owned()
+        });
     }
 
     fn navigating(&self) -> Option<&Listing> {
@@ -485,6 +496,7 @@ impl Filepad {
             Ok(folder) => folder,
             Err(err) => {
                 self.show_error(format!("Can't open {}: {err}", dir.display()));
+                self.watch_place(&self.cwd.clone(), self.in_trash());
                 return;
             }
         };
@@ -512,10 +524,6 @@ impl Filepad {
             self.leave_select_mode();
             self.landing = true;
         }
-        let armed = self
-            .watch
-            .follow(&if trash { dir.join("info") } else { dir.clone() });
-        let missed = armed && !trash && listing::stamp(&dir) != folder.stamp;
         let view = if trash {
             View::Trash(folder.trashed)
         } else {
@@ -535,9 +543,6 @@ impl Filepad {
                 self.select(keep.sel);
             }
             self.focus = keep.focus;
-        }
-        if missed {
-            self.reload();
         }
     }
 
@@ -731,7 +736,7 @@ impl eframe::App for Filepad {
         self.poll_updater();
         self.hold_suspend(working);
         self.poll_listing(ctx);
-        if self.watch.take_changed() {
+        if self.navigating().is_none() && self.watch.take_changed() {
             self.reload();
         }
         self.poll_storage();

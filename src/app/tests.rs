@@ -1818,6 +1818,8 @@ fn listing_then_a_change(dir: &Path) -> std::io::Result<Vec<crate::files::entrie
     let late = dir.join("late.txt");
     if dir.ends_with("alpha") && !late.exists() {
         fs::write(late, "late\n").unwrap();
+        fs::write(dir.join("note.txt"), "hello, edited later\n").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
     }
     entries
 }
@@ -1831,6 +1833,31 @@ fn a_change_between_listing_and_watching_still_shows() {
     pad.press(A);
     assert_eq!(pad.app().cwd, pad.path("alpha"));
     pad.until("the late file to show", |app| {
+        app.entries.iter().any(|e| e.name == "late.txt")
+    });
+    pad.until("the edit to show", |app| {
+        app.entries
+            .iter()
+            .any(|e| e.name == "note.txt" && e.size == 20)
+    });
+}
+
+fn beta_fails(dir: &Path) -> std::io::Result<Vec<crate::files::entries::Entry>> {
+    if dir.ends_with("beta") {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    crate::files::entries::load_dir(dir)
+}
+
+#[test]
+fn a_folder_that_fails_to_open_leaves_the_shown_one_watched() {
+    let mut pad = Pad::new(folders);
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, beta_fails);
+    pad.presses(&[Right, A]);
+    assert_eq!(pad.app().cwd, pad.home.path());
+    fs::write(pad.path("late.txt"), "late\n").unwrap();
+    pad.until("the new file to show", |app| {
         app.entries.iter().any(|e| e.name == "late.txt")
     });
 }

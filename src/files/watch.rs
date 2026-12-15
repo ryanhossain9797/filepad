@@ -41,16 +41,15 @@ impl Watch {
         }
     }
 
-    pub fn follow(&mut self, folder: &Path) -> bool {
+    pub fn follow(&mut self, folder: &Path) {
         if self.folder.as_deref() == Some(folder) {
-            return false;
+            return;
         }
         let Some(watcher) = &self.watcher else {
-            return false;
+            return;
         };
         self.folder = watcher.watch(folder).is_ok().then(|| folder.to_path_buf());
         self.changed.store(false, Ordering::Relaxed);
-        self.folder.is_some()
     }
 
     pub fn take_changed(&self) -> bool {
