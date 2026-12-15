@@ -2,6 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::SystemTime;
 
 use ::trash::TrashItem;
 
@@ -19,6 +20,11 @@ pub struct Folder {
     pub entries: Vec<Entry>,
     pub resolved: PathBuf,
     pub trashed: Vec<TrashItem>,
+    pub stamp: Option<SystemTime>,
+}
+
+pub fn stamp(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir).and_then(|meta| meta.modified()).ok()
 }
 
 enum Request {
@@ -48,16 +54,22 @@ impl Lister {
                     }
                     let (id, request) = request;
                     let result = match request {
-                        Request::Folder(dir) => list(&dir).map(|entries| Folder {
-                            entries,
-                            resolved: std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone()),
-                            trashed: Vec::new(),
-                        }),
+                        Request::Folder(dir) => {
+                            let stamp = stamp(&dir);
+                            list(&dir).map(|entries| Folder {
+                                entries,
+                                resolved: std::fs::canonicalize(&dir)
+                                    .unwrap_or_else(|_| dir.clone()),
+                                trashed: Vec::new(),
+                                stamp,
+                            })
+                        }
                         Request::Trash => trash::list()
                             .map(|(entries, trashed)| Folder {
                                 entries,
                                 resolved: trash::home(),
                                 trashed,
+                                stamp: None,
                             })
                             .map_err(io::Error::other),
                     };

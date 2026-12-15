@@ -30,7 +30,7 @@ use crate::embedded::EmbeddedApp;
 use crate::embedded::player::{Video, engine::Event};
 use crate::embedded::terminal::Terminal;
 use crate::files::entries::{Entry, Kind};
-use crate::files::listing::{Listed, Lister};
+use crate::files::listing::{self, Listed, Lister};
 use crate::files::trash;
 use crate::files::watch::Watch;
 use crate::input::Mapper;
@@ -512,8 +512,10 @@ impl Filepad {
             self.leave_select_mode();
             self.landing = true;
         }
-        self.watch
+        let armed = self
+            .watch
             .follow(&if trash { dir.join("info") } else { dir.clone() });
+        let missed = armed && !trash && listing::stamp(&dir) != folder.stamp;
         let view = if trash {
             View::Trash(folder.trashed)
         } else {
@@ -533,6 +535,9 @@ impl Filepad {
                 self.select(keep.sel);
             }
             self.focus = keep.focus;
+        }
+        if missed {
+            self.reload();
         }
     }
 
