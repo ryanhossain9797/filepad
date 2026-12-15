@@ -530,3 +530,65 @@ fn a_move_across_drives_moves_hard_links_to_one_file() {
     assert_eq!(read(&to.join("one")), "shared");
     assert_eq!(read(&to.join("two")), "shared");
 }
+
+#[test]
+fn a_move_across_drives_never_deletes_through_a_folder_swapped_for_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    write(&elsewhere.join("b.txt"), "unrelated");
+    let to = tmp.path().join("moved");
+    let copying_b = to.join("sub/b.txt");
+    let mut swapped = false;
+    let moved = move_by_copy(&from, &to, false, &mut |n| {
+        if n > 0 && copying_b.exists() && !swapped {
+            fs::rename(from.join("sub"), from.join("aside")).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, from.join("sub")).unwrap();
+            swapped = true;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(swapped);
+    assert_eq!(read(&elsewhere.join("b.txt")), "unrelated");
+    assert_eq!(read(&from.join("aside/b.txt")), "beta");
+    assert_eq!(read(&to.join("sub/b.txt")), "beta");
+    assert!(moved.left);
+}
+
+#[rstest]
+#[case::edited_in_place(false)]
+#[case::replaced(true)]
+fn a_file_changed_during_a_move_across_drives_is_kept(#[case] replace: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tree(tmp.path());
+    let b = from.join("sub/b.txt");
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&b)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let to = tmp.path().join("moved");
+    let copying_b = to.join("sub/b.txt");
+    let mut changed = false;
+    let moved = move_by_copy(&from, &to, false, &mut |n| {
+        if n > 0 && copying_b.exists() && !changed {
+            if replace {
+                write(&from.join("sub/b.new"), "BETA");
+                fs::rename(from.join("sub/b.new"), &b).unwrap();
+            } else {
+                fs::write(&b, "BETA").unwrap();
+            }
+            changed = true;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(changed);
+    assert_eq!(read(&b), "BETA");
+    assert_eq!(read(&to.join("sub/b.txt")), "beta");
+    assert!(moved.left);
+}

@@ -267,7 +267,7 @@ fn copy_checked(
     to: &Path,
     overwrite: bool,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
-    copied: Option<&mut Vec<PathBuf>>,
+    copied: Option<&mut Vec<(PathBuf, fs::Metadata)>>,
 ) -> io::Result<usize> {
     if is_inside(to, from) {
         return Err(IntoItself.into());
@@ -344,13 +344,17 @@ fn move_by_copy(
     Ok(Moved { skipped, left })
 }
 
-fn retire(copied: &[PathBuf]) -> io::Result<bool> {
+fn retire(copied: &[(PathBuf, fs::Metadata)]) -> io::Result<bool> {
     let mut left = false;
-    for path in copied {
+    for (path, was) in copied {
         let meta = match fs::symlink_metadata(path) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
             result => result?,
         };
+        if !unchanged(was, &meta) {
+            left = true;
+            continue;
+        }
         let removed = if meta.is_dir() {
             fs::remove_dir(path)
         } else {
@@ -363,6 +367,12 @@ fn retire(copied: &[PathBuf]) -> io::Result<bool> {
         }
     }
     Ok(left)
+}
+
+fn unchanged(was: &fs::Metadata, now: &fs::Metadata) -> bool {
+    native::same_entry(was, now)
+        && (!now.is_file()
+            || (was.len() == now.len() && was.modified().ok() == now.modified().ok()))
 }
 
 fn check_replaceable(source: &fs::Metadata, existing: &fs::Metadata) -> io::Result<()> {
@@ -378,7 +388,7 @@ fn copy_tree(
     to: &Path,
     overwrite: bool,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
-    mut copied: Option<&mut Vec<PathBuf>>,
+    mut copied: Option<&mut Vec<(PathBuf, fs::Metadata)>>,
 ) -> io::Result<usize> {
     progress(0)?;
     let meta = fs::symlink_metadata(from)?;
@@ -423,7 +433,7 @@ fn copy_tree(
         0
     };
     if let Some(copied) = copied {
-        copied.push(from.to_owned());
+        copied.push((from.to_owned(), meta));
     }
     Ok(skipped)
 }
