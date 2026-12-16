@@ -1,5 +1,6 @@
 mod actions;
 mod apps;
+mod browser;
 mod input;
 mod item_menu;
 mod keyboard;
@@ -13,13 +14,16 @@ mod updates;
 mod view;
 
 use std::collections::HashSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ::trash::TrashItem;
+
 use egui::{Ui, ViewportCommand};
 
 use self::actions::{Action, Tile};
+use self::browser::{Browser, Cursor, Keep, Page, Refresh, Request, Restore, Up, View};
 use self::item_menu::ItemMenu;
 use self::message::Message;
 use self::sidebar::FolderAction;
@@ -30,7 +34,7 @@ use crate::embedded::EmbeddedApp;
 use crate::embedded::player::{Video, engine::Event};
 use crate::embedded::terminal::Terminal;
 use crate::files::entries::{Entry, Kind};
-use crate::files::listing::{Listed, Lister};
+use crate::files::listing::{Folder, Lister};
 use crate::files::trash;
 use crate::files::watch::Watch;
 use crate::input::Mapper;
@@ -38,7 +42,7 @@ use crate::input::gamepad::Gamepads;
 use crate::platform::clipboard::Clipboard;
 use crate::platform::inhibit::{Hold, Inhibitor};
 use crate::platform::steam_client::{self, Steam};
-use crate::platform::storage::{MountRequest, Storage};
+use crate::platform::storage::Storage;
 use crate::settings::{Settings, SidebarFolder};
 use crate::ui::keyboard::{Keyboard, Press};
 use crate::ui::layout::Layout;
@@ -50,30 +54,12 @@ use crate::update::{Release, Update};
 pub const VERSION: &str = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
 const GAP: f32 = 12.0;
 const SIDEBAR_WIDTH: f32 = 240.0;
+const SPINNER_AFTER: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
     Sidebar,
     Grid,
-}
-
-const SPINNER_AFTER: Duration = Duration::from_millis(150);
-
-struct Listing {
-    id: u64,
-    dir: PathBuf,
-    select: Option<PathBuf>,
-    keep: Option<Keep>,
-    since: Instant,
-    focus: Focus,
-    trash: bool,
-}
-
-#[derive(Clone, Copy)]
-struct Keep {
-    sel: usize,
-    focus: Focus,
-    scroll: bool,
 }
 
 enum PlaceKind {
@@ -85,18 +71,6 @@ enum PlaceKind {
 struct Place {
     label: &'static str,
     kind: PlaceKind,
-}
-
-enum View {
-    Folder,
-    Trash(Vec<TrashItem>),
-    Settings(Page),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Page {
-    Main,
-    Diagnostics,
 }
 
 enum Screen {
@@ -129,15 +103,11 @@ struct Session {
 
 pub struct Filepad {
     gamepads: Gamepads,
-    cwd: PathBuf,
-    resolved_cwd: PathBuf,
-    entries: Vec<Entry>,
-    view: View,
+    browser: Browser,
     notice: Option<Notice>,
     places: Vec<Place>,
     home: PathBuf,
     storage: Storage,
-    volume_open: Option<MountRequest>,
     focus: Focus,
     grid_sel: usize,
     sidebar_sel: usize,
@@ -161,11 +131,6 @@ pub struct Filepad {
     steam: Option<Steam>,
     update: Update,
     installed: Option<Release>,
-    listing: Option<Listing>,
-    listings: u64,
-    refresh_again: bool,
-    shown: bool,
-    drive_here: Option<String>,
     keyboard: Keyboard,
     clipboard: Clipboard,
     terminal: Terminal,
@@ -247,12 +212,8 @@ impl Filepad {
             places: places(&home),
             home: home.clone(),
             storage: Storage::default(),
-            volume_open: None,
-            cwd: home.clone(),
-            resolved_cwd: home.clone(),
+            browser: Browser::new(home.clone()),
             focus: Focus::Sidebar,
-            entries: Vec::new(),
-            view: View::Folder,
             notice: None,
             grid_sel: 0,
             sidebar_sel: 0,
@@ -276,11 +237,6 @@ impl Filepad {
             steam: steam_client::steam().cloned(),
             update: Update::default(),
             installed: None,
-            listing: None,
-            listings: 0,
-            refresh_again: false,
-            shown: false,
-            drive_here: None,
             keyboard: Keyboard::new(),
             clipboard: Clipboard::new(cc),
             terminal: Terminal::new(),
@@ -333,19 +289,22 @@ impl Filepad {
     }
 
     fn open(&mut self, dir: PathBuf, select: Option<&Path>) {
-        self.volume_open = None;
         self.close_overlay();
-        self.load_folder(dir, select);
-    }
-
-    fn load_folder(&mut self, dir: PathBuf, select: Option<&Path>) {
-        self.request_listing(dir, select.map(Path::to_owned), None, false);
+        self.browser.open(
+            dir,
+            false,
+            select.map(Path::to_owned),
+            self.focus,
+            Instant::now(),
+        );
+        self.send_listing();
     }
 
     fn open_trash(&mut self) {
-        self.volume_open = None;
         self.close_overlay();
-        self.request_listing(trash::home(), None, None, true);
+        self.browser
+            .open(trash::home(), true, None, self.focus, Instant::now());
+        self.send_listing();
     }
 
     fn open_settings(&mut self) {
@@ -353,18 +312,11 @@ impl Filepad {
     }
 
     fn open_settings_page(&mut self, page: Page, select: Option<Action>) {
-        self.volume_open = None;
         self.close_overlay();
-        self.listing = None;
-        self.refresh_again = false;
         self.leave_select_mode();
         self.landing = true;
-        let home = self.home.clone();
-        let entries = match page {
-            Page::Main => Vec::new(),
-            Page::Diagnostics => vec![Entry::parent(PathBuf::from("Settings"))],
-        };
-        self.show_view(View::Settings(page), home.clone(), home, entries);
+        self.browser.show_settings(page, self.home.clone());
+        self.scroll_to_sel = true;
         self.grid_sel = self.first_action()
             + select
                 .and_then(|action| self.actions().iter().position(|a| *a == action))
@@ -372,54 +324,25 @@ impl Filepad {
         self.focus = Focus::Grid;
     }
 
-    fn show_view(&mut self, view: View, dir: PathBuf, resolved: PathBuf, entries: Vec<Entry>) {
-        self.entries = entries;
-        self.cwd = dir;
-        self.resolved_cwd = resolved;
-        self.view = view;
-        self.drive_here = match self.view {
-            View::Folder => self.current_volume().map(|volume| volume.id.clone()),
-            View::Trash(_) | View::Settings(_) => None,
-        };
-        self.shown = true;
-        self.scroll_to_sel = true;
-    }
-
     fn in_trash(&self) -> bool {
-        matches!(self.view, View::Trash(_))
+        self.browser.in_trash()
     }
 
     fn trashed(&self) -> &[TrashItem] {
-        match &self.view {
-            View::Trash(items) => items,
-            View::Folder | View::Settings(_) => &[],
-        }
+        self.browser.trashed()
     }
 
-    fn request_listing(
-        &mut self,
-        dir: PathBuf,
-        select: Option<PathBuf>,
-        keep: Option<Keep>,
-        trash: bool,
-    ) {
+    fn send_listing(&mut self) {
+        let Some(request) = self.browser.pending() else {
+            return;
+        };
+        let (id, dir, trash) = (request.id, request.dir.clone(), request.trash);
         self.watch_place(&dir, trash);
-        self.listings += 1;
         if trash {
-            self.lister.request_trash(self.listings);
+            self.lister.request_trash(id);
         } else {
-            self.lister.request(self.listings, dir.clone());
+            self.lister.request(id, dir);
         }
-        self.listing = Some(Listing {
-            id: self.listings,
-            dir,
-            select,
-            keep,
-            since: Instant::now(),
-            focus: self.focus,
-            trash,
-        });
-        self.refresh_again = false;
     }
 
     fn watch_place(&mut self, dir: &Path, trash: bool) {
@@ -430,144 +353,108 @@ impl Filepad {
         });
     }
 
-    fn navigating(&self) -> Option<&Listing> {
-        self.listing.as_ref().filter(|l| l.keep.is_none())
+    fn cursor(&self) -> Cursor {
+        Cursor {
+            keep: Keep {
+                sel: self.grid_sel,
+                focus: self.focus,
+                scroll: self.scroll_to_sel,
+            },
+            highlighted: self.entry_at(self.grid_sel).map(|e| e.path.clone()),
+        }
     }
 
-    fn loading_listing(&self) -> Option<&Listing> {
-        self.navigating()
-            .filter(|l| !self.shown || l.since.elapsed() >= SPINNER_AFTER)
+    fn opening(&self) -> bool {
+        self.browser.opening().is_some()
+    }
+
+    fn loading_request(&self) -> Option<&Request> {
+        self.browser
+            .opening()
+            .filter(|request| !self.browser.shown() || request.since.elapsed() >= SPINNER_AFTER)
     }
 
     fn loading(&self) -> Option<&Path> {
-        self.loading_listing().map(|l| l.dir.as_path())
+        self.loading_request().map(|request| request.dir.as_path())
     }
 
     fn shown_path(&self) -> &Path {
-        self.loading().unwrap_or(&self.cwd)
+        self.loading().unwrap_or(self.browser.cwd())
     }
 
     fn shows_trash(&self) -> bool {
-        self.loading_listing().map_or(self.in_trash(), |l| l.trash)
+        self.loading_request()
+            .map_or(self.in_trash(), |request| request.trash)
     }
 
     fn shows_settings(&self) -> bool {
-        self.loading_listing().is_none() && matches!(self.view, View::Settings(_))
+        self.loading().is_none() && self.browser.in_settings()
     }
 
     fn poll_listing(&mut self, ctx: &egui::Context) {
         if let Some(listed) = self.lister.poll()
-            && let Some(listing) = self.listing.take_if(|l| l.id == listed.id)
+            && let Some(request) = self.browser.accept(listed.id)
         {
-            self.apply_listing(listing, listed);
-            if std::mem::take(&mut self.refresh_again) {
+            self.apply_listing(request, listed.result);
+            if self.browser.take_again() {
                 self.reload();
             }
         }
-        if let Some(listing) = &self.listing
-            && listing.keep.is_none()
-            && let Some(left) = SPINNER_AFTER.checked_sub(listing.since.elapsed())
+        if let Some(request) = self.browser.opening()
+            && let Some(left) = SPINNER_AFTER.checked_sub(request.since.elapsed())
         {
             ctx.request_repaint_after(left);
         }
     }
 
-    fn apply_listing(&mut self, listing: Listing, listed: Listed) {
-        let Listing {
-            dir,
-            mut select,
-            mut keep,
-            focus,
-            trash,
-            ..
-        } = listing;
-        if keep.is_some() && dir == self.cwd {
-            select = self.entry_at(self.grid_sel).map(|e| e.path.clone());
-            keep = Some(Keep {
-                sel: self.grid_sel,
-                focus: self.focus,
-                scroll: self.scroll_to_sel,
-            });
-        }
-        let moved_meanwhile = self.focus != focus;
-        let folder = match listed.result {
+    fn apply_listing(&mut self, request: Request, result: io::Result<Folder>) {
+        let folder = match result {
             Ok(folder) => folder,
             Err(err) => {
-                self.show_error(format!("Can't open {}: {err}", dir.display()));
-                self.watch_place(&self.cwd.clone(), self.in_trash());
-                if keep.is_none()
-                    && !matches!(self.view, View::Settings(_))
-                    && (self.in_trash() || self.cwd.is_dir())
-                {
+                self.show_error(format!("Can't open {}: {err}", request.dir.display()));
+                let (cwd, trash) = (self.browser.cwd().to_owned(), self.in_trash());
+                self.watch_place(&cwd, trash);
+                if self.browser.recovers(&request, Path::is_dir) {
                     self.reload();
                 }
                 return;
             }
         };
-        let mut entries = folder.entries;
-        if !self.settings.show_hidden && !trash {
-            entries.retain(|e| !e.hidden);
-        }
-        let position = select
-            .as_ref()
-            .and_then(|path| {
-                entries
-                    .iter()
-                    .position(|e| e.kind != Kind::Parent && &e.path == path)
-            })
-            .or_else(|| entries.iter().position(|e| e.kind != Kind::Parent));
-        let same_view = match self.view {
-            View::Folder => !trash,
-            View::Trash(_) => trash,
-            View::Settings(_) => false,
-        };
-        if dir == self.cwd && same_view {
-            let listed: HashSet<&PathBuf> = entries.iter().map(|e| &e.path).collect();
-            self.selected.retain(|path| listed.contains(path));
-        } else {
+        let drive = self
+            .volume_of(&request.dir, &folder.resolved)
+            .map(|volume| volume.id.clone());
+        let cursor = self.cursor();
+        let arrival =
+            self.browser
+                .arrive(request, folder, drive, self.settings.show_hidden, cursor);
+        if arrival.fresh {
             self.leave_select_mode();
             self.landing = true;
+        } else if !self.selected.is_empty() {
+            let listed: HashSet<&PathBuf> =
+                self.browser.entries().iter().map(|e| &e.path).collect();
+            self.selected.retain(|path| listed.contains(path));
         }
-        let view = if trash {
-            View::Trash(folder.trashed)
-        } else {
-            View::Folder
-        };
-        self.show_view(view, dir, folder.resolved, entries);
-        self.grid_sel = position.map_or_else(|| self.first_action(), |i| self.tile_of_entry(i));
-        if !moved_meanwhile {
-            self.focus = Focus::Grid;
+        self.scroll_to_sel = true;
+        self.grid_sel = arrival
+            .entry
+            .map_or_else(|| self.first_action(), |i| self.tile_of_entry(i));
+        match arrival.restore {
+            Restore::Nothing => {}
+            Restore::Scroll(scroll) => self.scroll_to_sel = scroll,
+            Restore::Tile(sel) => self.select(sel),
         }
-        if let Some(keep) = keep {
-            let kept = select
-                .is_some_and(|path| self.entry_at(self.grid_sel).is_some_and(|e| e.path == path));
-            if kept {
-                self.scroll_to_sel = keep.scroll;
-            } else {
-                self.select(keep.sel);
-            }
-            self.focus = keep.focus;
+        if let Some(focus) = arrival.focus {
+            self.focus = focus;
         }
     }
 
     fn go_up(&mut self) {
-        let here = match self.navigating() {
-            Some(listing) if listing.trash => return,
-            Some(listing) => listing.dir.clone(),
-            None => match self.view {
-                View::Settings(Page::Diagnostics) => {
-                    self.open_settings_page(Page::Main, Some(Action::Diagnostics));
-                    return;
-                }
-                View::Settings(Page::Main) | View::Trash(_) => return,
-                View::Folder => self.cwd.clone(),
-            },
-        };
-        let Some(parent) = here.parent().map(Path::to_owned) else {
-            return;
-        };
-        let came_from = here;
-        self.open(parent, Some(&came_from));
+        match self.browser.up() {
+            Up::Stay => {}
+            Up::Settings => self.open_settings_page(Page::Main, Some(Action::Diagnostics)),
+            Up::Folder { parent, came_from } => self.open(parent, Some(&came_from)),
+        }
     }
 
     fn activate(&mut self, index: usize, ctx: &egui::Context) {
@@ -705,30 +592,11 @@ impl Filepad {
     }
 
     fn reload(&mut self) {
-        if self.listing.is_none() && matches!(self.view, View::Settings(_)) {
-            return;
+        match self.browser.refresh(Instant::now(), Path::is_dir) {
+            Refresh::Skip => {}
+            Refresh::Climb(dir) => self.open(dir, None),
+            Refresh::List => self.send_listing(),
         }
-        match &self.listing {
-            Some(listing) if listing.keep.is_none() => return,
-            Some(_) => {
-                self.refresh_again = true;
-                return;
-            }
-            None => {}
-        }
-        if !self.in_trash() && !self.cwd.is_dir() {
-            let mut dir = self.cwd.clone();
-            while !dir.is_dir() && dir.pop() {}
-            self.open(dir, None);
-            return;
-        }
-        let keep = Keep {
-            sel: self.grid_sel,
-            focus: self.focus,
-            scroll: self.scroll_to_sel,
-        };
-        let current = self.entry_at(self.grid_sel).map(|e| e.path.clone());
-        self.request_listing(self.cwd.clone(), current, Some(keep), self.in_trash());
     }
 }
 
@@ -740,7 +608,7 @@ impl eframe::App for Filepad {
         self.poll_updater();
         self.hold_suspend(working);
         self.poll_listing(ctx);
-        if self.navigating().is_none() && self.watch.take_changed() {
+        if !self.opening() && self.watch.take_changed() {
             self.reload();
         }
         self.poll_storage();

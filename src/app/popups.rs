@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -19,7 +20,8 @@ use crate::ui::popup::{Header, Outcome, Popup};
 impl Filepad {
     pub(super) fn popup_targets(&self) -> Vec<PathBuf> {
         let ticked = self
-            .entries
+            .browser
+            .entries()
             .iter()
             .filter(|e| self.selected.contains(&e.path));
         let highlighted = self.entry_at(self.grid_sel).into_iter();
@@ -40,7 +42,7 @@ impl Filepad {
         if targets.is_empty() {
             return;
         }
-        let entries = entries_at(&self.entries, &targets);
+        let entries = entries_at(self.browser.entries(), &targets);
         if self.in_trash() {
             self.show_overlay(Overlay::Item(ItemMenu::trashed(targets)));
             return;
@@ -75,15 +77,31 @@ impl Filepad {
         }
     }
 
+    pub(super) fn menu_entries(&self, targets: &[PathBuf]) -> Vec<usize> {
+        let entries = self.browser.entries();
+        if let [one] = targets
+            && let Some(i) = self.entry_index(self.grid_sel)
+            && entries[i].path == *one
+        {
+            return vec![i];
+        }
+        let wanted: HashSet<&PathBuf> = targets.iter().collect();
+        (0..entries.len())
+            .filter(|i| wanted.contains(&entries[*i].path))
+            .collect()
+    }
+
     pub(super) fn item_popup(&mut self, ui: &Ui) {
         let Screen::Browser(Overlay::Item(menu)) = &self.screen else {
             return;
         };
-        let targets = entries_at(&self.entries, &menu.targets);
-        if targets.len() != menu.targets.len() {
+        let found = self.menu_entries(&menu.targets);
+        if found.len() != menu.targets.len() {
             self.close_overlay();
             return;
         }
+        let listed = self.browser.entries();
+        let targets: Vec<&Entry> = found.iter().map(|i| &listed[*i]).collect();
         let detail = match targets.as_slice() {
             [one] => self.detail(one),
             many => entries::summary(many.iter().copied()),
@@ -91,7 +109,6 @@ impl Filepad {
         let Screen::Browser(Overlay::Item(menu)) = &mut self.screen else {
             return;
         };
-        let targets = entries_at(&self.entries, &menu.targets);
         let header = match targets.as_slice() {
             [one] => Header::One(one, detail, self.thumbnails.get(one)),
             many => Header::Many(many.len(), detail),
@@ -105,7 +122,9 @@ impl Filepad {
             Outcome::Stay => {}
             Outcome::Close => self.close_overlay(),
             Outcome::Run(action) => {
-                if let Overlay::Item(menu) = self.take_overlay() {
+                if let Overlay::Item(menu) = self.take_overlay()
+                    && self.menu_entries(&menu.targets).len() == menu.targets.len()
+                {
                     self.run(action, menu.targets);
                 }
             }
@@ -128,7 +147,8 @@ impl Filepad {
 
     fn open_viewer(&mut self, path: &Path) {
         let images: Vec<viewer::Image> = self
-            .entries
+            .browser
+            .entries()
             .iter()
             .filter(|e| e.viewable() || e.path == path)
             .map(|e| viewer::Image {
@@ -148,7 +168,7 @@ impl Filepad {
             self.run_in_trash(action, &targets);
             return;
         }
-        let entries: Vec<Entry> = entries_at(&self.entries, &targets)
+        let entries: Vec<Entry> = entries_at(self.browser.entries(), &targets)
             .into_iter()
             .cloned()
             .collect();
@@ -161,7 +181,7 @@ impl Filepad {
                 };
                 let staged = Staged {
                     op,
-                    from_dir: self.cwd.clone(),
+                    from_dir: self.browser.cwd().to_owned(),
                     items: entries,
                 };
                 self.show_info(staged.notice());
@@ -175,7 +195,8 @@ impl Filepad {
                     [one] => (one.name.clone(), one.kind == Kind::File),
                     many => (entries::items(many.len()), false),
                 };
-                let app = NameApp::compress(self.cwd.clone(), targets, title, single_file);
+                let app =
+                    NameApp::compress(self.browser.cwd().to_owned(), targets, title, single_file);
                 self.open_app(EmbeddedApp::Name(app));
             }
             (ItemAction::Restore, _) => {}
@@ -287,7 +308,7 @@ impl Filepad {
         };
         let operation = Operation::Extract {
             archives: staged.items.iter().map(|e| e.path.clone()).collect(),
-            into: self.cwd.clone(),
+            into: self.browser.cwd().to_owned(),
             conflict,
         };
         self.unstage();
@@ -300,7 +321,7 @@ impl Filepad {
             return;
         };
         let is_copy = staged.op == StageOp::Copy;
-        if ops::same_folder(&staged.from_dir, &self.cwd)
+        if ops::same_folder(&staged.from_dir, self.browser.cwd())
             && !(is_copy && conflict == Conflict::Rename)
         {
             self.show_info(format!("{} already here", staged.title()));
@@ -311,7 +332,7 @@ impl Filepad {
             .iter()
             .map(|item| {
                 let name = item.path.file_name().unwrap_or_default();
-                (item.path.clone(), self.cwd.join(name))
+                (item.path.clone(), self.browser.cwd().join(name))
             })
             .collect();
         if let Some((outer, _)) = pairs.iter().find(|(from, to)| ops::is_inside(to, from)) {

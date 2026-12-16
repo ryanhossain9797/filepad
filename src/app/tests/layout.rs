@@ -126,7 +126,7 @@ fn an_outside_change_keeps_a_folder_scrolled_by_the_mouse_wheel() {
     assert!(pad.harness.query_by_label("New file").is_none());
     fs::write(pad.path("zz.txt"), "made elsewhere").unwrap();
     pad.until("the folder to refresh", |app| {
-        app.entries.iter().any(|e| e.name == "zz.txt")
+        app.browser.entries().iter().any(|e| e.name == "zz.txt")
     });
     pad.harness.run_steps(10);
     pad.settle();

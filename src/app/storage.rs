@@ -20,8 +20,10 @@ impl Filepad {
             self.open(path.clone(), None);
             return;
         }
-        self.volume_open = self.storage.mount(volume.id.clone());
-        if self.volume_open.is_some() {
+        let request = self.storage.mount(volume.id.clone());
+        let requested = request.is_some();
+        self.browser.set_mount(request);
+        if requested {
             self.notice = None;
         } else {
             self.show_error("The disk service is unavailable");
@@ -29,19 +31,24 @@ impl Filepad {
     }
 
     pub(super) fn current_volume(&self) -> Option<&Volume> {
+        self.volume_of(self.browser.cwd(), self.browser.resolved())
+    }
+
+    pub(super) fn volume_of(&self, dir: &Path, resolved: &Path) -> Option<&Volume> {
         self.storage.volumes().iter().find(|volume| {
-            volume.mount.as_ref().is_some_and(|mount| {
-                self.cwd.starts_with(mount) || self.resolved_cwd.starts_with(mount)
-            })
+            volume
+                .mount
+                .as_ref()
+                .is_some_and(|mount| dir.starts_with(mount) || resolved.starts_with(mount))
         })
     }
 
     pub(super) fn here_volume(&self) -> Option<&Volume> {
-        let id = self.drive_here.as_ref()?;
+        let id = self.browser.drive()?;
         self.storage
             .volumes()
             .iter()
-            .find(|volume| &volume.id == id && volume.mount.is_some())
+            .find(|volume| volume.id == id && volume.mount.is_some())
     }
 
     fn drive_mates<'a>(&'a self, volume: &'a Volume) -> impl Iterator<Item = &'a Volume> {
@@ -192,19 +199,20 @@ impl Filepad {
             self.sidebar_sel = self.sidebar_index(row);
             let volumes = self.storage.volumes();
             if self
-                .volume_open
-                .as_ref()
+                .browser
+                .mount()
                 .is_some_and(|request| !volumes.iter().any(|volume| volume.id == request.id))
             {
-                self.volume_open = None;
+                self.browser.forget_mount();
             }
-            if update.removed.iter().any(|path| match &self.listing {
-                Some(listing) if listing.keep.is_none() => listing.dir.starts_with(path),
-                _ => self.cwd.starts_with(path) || self.resolved_cwd.starts_with(path),
-            }) {
-                let pending = self.volume_open.take();
+            if update
+                .removed
+                .iter()
+                .any(|path| self.browser.affected_by_removal(path))
+            {
+                let pending = self.browser.take_mount();
                 self.open(self.home.clone(), None);
-                self.volume_open = pending;
+                self.browser.set_mount(pending);
                 self.show_error("The drive was removed or unmounted; returned to Home");
             }
             if let Some((label, result)) = update.released {
@@ -217,9 +225,8 @@ impl Filepad {
                 self.show_error(problem);
             }
             if let Some((request, result)) = update.completed
-                && self.volume_open.as_ref() == Some(&request)
+                && self.browser.mount_finished(&request)
             {
-                self.volume_open = None;
                 match result {
                     Ok(path) => {
                         self.notice = None;

@@ -74,24 +74,29 @@ pub(super) enum Tile<'a> {
 
 impl Filepad {
     fn parents(&self) -> usize {
-        usize::from(self.entries.first().is_some_and(|e| e.kind == Kind::Parent))
+        usize::from(
+            self.browser
+                .entries()
+                .first()
+                .is_some_and(|e| e.kind == Kind::Parent),
+        )
     }
 
     pub(super) fn actions(&self) -> &'static [Action] {
-        match self.view {
+        match self.browser.view() {
             View::Trash(_) => &TRASH_ACTIONS,
             View::Settings(Page::Main) if !self.settings.run_warning => {
                 &SETTINGS_WITH_RUN_WARNING_TILE
             }
             View::Settings(Page::Main) => &SETTINGS_ACTIONS,
             View::Settings(Page::Diagnostics) => &DIAGNOSTICS_ACTIONS,
-            View::Folder if self.drive_here.is_some() => &DRIVE_ACTIONS,
+            View::Folder if self.browser.drive().is_some() => &DRIVE_ACTIONS,
             View::Folder => &FOLDER_ACTIONS,
         }
     }
 
     pub(super) fn tile_count(&self) -> usize {
-        self.entries.len() + self.actions().len()
+        self.browser.entries().len() + self.actions().len()
     }
 
     pub(super) fn special_count(&self) -> usize {
@@ -100,13 +105,22 @@ impl Filepad {
 
     pub(super) fn tile(&self, index: usize) -> Option<Tile<'_>> {
         let (parents, actions) = (self.parents(), self.actions());
-        if index < parents {
-            self.entries.first().map(Tile::Entry)
-        } else if index < parents + actions.len() {
+        if (parents..parents + actions.len()).contains(&index) {
             Some(Tile::Action(actions[index - parents]))
         } else {
-            self.entries.get(index - actions.len()).map(Tile::Entry)
+            self.entry_index(index)
+                .map(|i| Tile::Entry(&self.browser.entries()[i]))
         }
+    }
+
+    pub(super) fn entry_index(&self, index: usize) -> Option<usize> {
+        let (parents, actions) = (self.parents(), self.actions().len());
+        let entry = if index < parents {
+            index
+        } else {
+            index.checked_sub(actions).filter(|i| *i >= parents)?
+        };
+        (entry < self.browser.entries().len()).then_some(entry)
     }
 
     pub(super) fn entry_at(&self, index: usize) -> Option<&Entry> {
@@ -142,7 +156,7 @@ impl Filepad {
             Action::EmptyTrash => (
                 Icon::EmptyTrash,
                 "Empty trash".to_owned(),
-                !self.entries.is_empty(),
+                !self.browser.entries().is_empty(),
             ),
             Action::Zoom(zoom) => {
                 let label = match zoom {
@@ -225,7 +239,7 @@ impl Filepad {
                     ),
                 };
             }
-            Action::EmptyTrash if self.entries.is_empty() => "The Trash is empty",
+            Action::EmptyTrash if self.browser.entries().is_empty() => "The Trash is empty",
             Action::EmptyTrash => "Delete everything in the Trash forever",
             Action::Clipboard => match &self.staged {
                 Some(staged) => return (staged.title(), staged.detail()),
@@ -255,7 +269,10 @@ impl Filepad {
             Action::NewFile | Action::NewFolder => {
                 self.leave_select_mode();
                 let folder = action == Action::NewFolder;
-                self.open_app(EmbeddedApp::Name(NameApp::create(self.cwd.clone(), folder)));
+                self.open_app(EmbeddedApp::Name(NameApp::create(
+                    self.browser.cwd().to_owned(),
+                    folder,
+                )));
             }
             Action::Terminal => self.open_terminal(ctx),
             Action::Select => self.toggle_select_mode(),
@@ -279,8 +296,12 @@ impl Filepad {
                 self.show_info("Nothing to paste yet: Cut, Copy or Extract something first");
             }
             Action::EmptyTrash => {
-                let everything: Vec<PathBuf> =
-                    self.entries.iter().map(|e| e.path.clone()).collect();
+                let everything: Vec<PathBuf> = self
+                    .browser
+                    .entries()
+                    .iter()
+                    .map(|e| e.path.clone())
+                    .collect();
                 if everything.is_empty() {
                     self.show_info("The Trash is already empty");
                 } else {
