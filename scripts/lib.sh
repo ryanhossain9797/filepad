@@ -6,7 +6,14 @@ TEST_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8
 DEBIAN_SNAPSHOT=20261210T000000Z
 
 toolchain() {
-    sed -n 's/^channel = "\(.*\)"$/\1/p' "$root/rust-toolchain.toml"
+    local channel minimum
+    channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$root/rust-toolchain.toml")
+    minimum=$(sed -n '/^\[package\]/,/^\[/s/^rust-version = "\(.*\)"$/\1/p' "$root/Cargo.toml")
+    if [[ $minimum != "$channel" ]]; then
+        echo "rust-version in Cargo.toml is ${minimum:-missing} but rust-toolchain.toml pins $channel; set rust-version = \"$channel\"" >&2
+        return 1
+    fi
+    echo "$channel"
 }
 
 build_image() {
