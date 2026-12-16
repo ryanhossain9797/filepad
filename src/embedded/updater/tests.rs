@@ -82,6 +82,7 @@ fn a_real_failure_reads_once() {
     let ctx = egui::Context::default();
     let mut updater = updater(APP, false, Phase::Offer);
     updater.start(&ctx);
+    updater.cancel();
     let started = std::time::Instant::now();
     while updater.updating() {
         assert!(

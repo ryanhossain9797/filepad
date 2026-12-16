@@ -38,17 +38,7 @@ impl Task {
         };
         thread::Builder::new()
             .name("file-operation".into())
-            .spawn(move || {
-                let (verb, count) = (operation.verb(), operation.items().len());
-                let items = if count == 1 { "item" } else { "items" };
-                log::info!("{verb} {count} {items}");
-                let result = guarded(&operation.subject(), || operation.run(&mut worker));
-                match &result {
-                    Ok(_) => log::info!("{verb} finished"),
-                    Err(why) => log::warn!("{verb} failed: {}", why.nameless()),
-                }
-                worker.send(Event::Finished(result));
-            })
+            .spawn(move || work(&operation, &mut worker))
             .expect("failed to spawn the file operation thread");
         Self {
             events,
@@ -121,6 +111,18 @@ impl Report for Worker {
     fn stopped(&self) -> bool {
         self.cancelled()
     }
+}
+
+fn work(operation: &Operation, worker: &mut Worker) {
+    let (verb, count) = (operation.verb(), operation.items().len());
+    let items = if count == 1 { "item" } else { "items" };
+    log::info!("{verb} {count} {items}");
+    let result = guarded(&operation.subject(), || operation.run(worker));
+    match &result {
+        Ok(_) => log::info!("{verb} finished"),
+        Err(why) => log::warn!("{verb} failed: {}", why.nameless()),
+    }
+    worker.send(Event::Finished(result));
 }
 
 pub(super) fn guarded(

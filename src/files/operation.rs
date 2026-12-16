@@ -323,9 +323,7 @@ impl Error {
     pub fn is_cancelled(&self) -> bool {
         match self {
             Error::Cancelled(_) => true,
-            Error::Delete { source, .. }
-            | Error::Copy { source, .. }
-            | Error::Move { source, .. } => ops::is_cancelled(source),
+            Error::Copy { source, .. } | Error::Move { source, .. } => ops::is_cancelled(source),
             Error::Compress { source, .. } | Error::Extract { source, .. } => source.is_cancelled(),
             _ => false,
         }

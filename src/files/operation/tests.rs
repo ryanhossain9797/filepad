@@ -720,3 +720,105 @@ fn a_stopped_download_is_a_stop() {
     assert!(result.is_err_and(|err| err.is_cancelled()));
     assert_eq!(report.log, ["0 Waiting"]);
 }
+
+#[test]
+fn stop_while_asked_for_a_password_ends_the_extract() {
+    let tmp = tempfile::tempdir().unwrap();
+    let task = Task::start(locked_and_open(tmp.path()), egui::Context::default());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut states = vec![State::Waiting; 2];
+    let result = 'finished: loop {
+        for event in task.poll() {
+            match event {
+                Event::Item(index, state) => states[index] = state,
+                Event::Password { .. } => task.cancel(),
+                Event::Finished(result) => break 'finished result,
+                Event::Bytes { .. } => {}
+            }
+        }
+        assert!(Instant::now() < deadline, "the prompt never let go");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let Err(err @ Error::Cancelled(_)) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(err.to_string(), "Cancelled extracting 2 items");
+    assert_eq!(states[1], State::As("open".to_owned()));
+    assert!(!tmp.path().join("locked").exists());
+}
+
+#[test]
+fn stopping_a_compress_is_a_stop_and_leaves_no_zip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a.txt");
+    fs::write(&a, "alpha").unwrap();
+    let to = tmp.path().join("a.zip");
+    let mut report = stops_when(|_, state| *state == State::Working);
+    let result = Operation::Compress {
+        items: vec![a],
+        to: to.clone(),
+    }
+    .run(&mut report);
+    let Err(err @ Error::Cancelled(_)) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(err.to_string(), "Cancelled compressing a.txt");
+    assert_eq!(report.log, ["0 Working", "0 Waiting"]);
+    assert!(!to.exists());
+}
+
+struct StopsAfterChecks {
+    checks: std::cell::Cell<usize>,
+    after: usize,
+}
+
+impl super::Report for StopsAfterChecks {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn item(&mut self, _: usize, _: State) {}
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.checks.set(self.checks.get() + 1);
+        self.checks.get() > self.after
+    }
+}
+
+#[test]
+fn a_merge_stopped_partway_keeps_what_moved_and_says_it_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("source/other");
+    fs::create_dir_all(&from).unwrap();
+    for i in 0..20 {
+        fs::write(from.join(format!("{i}.txt")), i.to_string()).unwrap();
+    }
+    let to = tmp.path().join("target/other");
+    fs::create_dir_all(&to).unwrap();
+    let mut report = StopsAfterChecks {
+        checks: std::cell::Cell::new(0),
+        after: 6,
+    };
+    let result = Operation::Move {
+        pairs: vec![(from.clone(), to.clone())],
+        conflict: Conflict::Overwrite,
+    }
+    .run(&mut report);
+    assert!(matches!(&result, Err(Error::Cancelled(_))), "{result:?}");
+    let names = |dir: &Path| -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    let (moved, left) = (names(&to), names(&from));
+    assert_eq!((moved.len(), left.len()), (5, 15));
+    for name in moved {
+        assert!(!left.contains(&name));
+        assert_eq!(read(&to.join(&name)), name.trim_end_matches(".txt"));
+    }
+}
