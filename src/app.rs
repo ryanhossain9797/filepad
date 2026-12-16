@@ -30,9 +30,9 @@ use self::sidebar::FolderAction;
 use self::staging::StageAction;
 use self::staging::Staged;
 use crate::dev::Tools;
-use crate::embedded::EmbeddedApp;
 use crate::embedded::player::{Video, engine::Event};
 use crate::embedded::terminal::Terminal;
+use crate::embedded::{EmbeddedApp, Quit};
 use crate::files::entries::{Entry, Kind};
 use crate::files::listing::{Folder, Lister};
 use crate::files::trash;
@@ -98,7 +98,6 @@ struct Session {
     control: usize,
     keys_focused: bool,
     pending_press: Option<Press>,
-    quit_after_close: bool,
 }
 
 pub struct Filepad {
@@ -540,14 +539,12 @@ impl Filepad {
         }
     }
 
-    fn poll_mover(&mut self) -> bool {
+    fn poll_mover(&mut self) {
         let mut finished = None;
-        let mut working = false;
         if let Some(session) = self.session_mut()
             && let EmbeddedApp::Mover(mover) = &mut session.app
         {
             finished = mover.poll();
-            working = mover.working() && finished.is_none();
             let last = mover.controls().len().saturating_sub(1);
             session.control = session.control.min(last);
         }
@@ -557,12 +554,10 @@ impl Filepad {
                 self.show_info(text);
             }
         }
-        working
     }
 
-    fn hold_suspend(&mut self, mover_working: bool) {
-        let working = mover_working
-            || matches!(self.app(), Some(EmbeddedApp::Updater(updater)) if updater.updating());
+    fn hold_suspend(&mut self) {
+        let working = self.app().is_some_and(EmbeddedApp::holds_suspend);
         if let Some(inhibit) = &mut self.inhibit {
             inhibit.set_active(working);
         }
@@ -572,23 +567,19 @@ impl Filepad {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        if let Some(session) = self.session_mut()
-            && let EmbeddedApp::Editor(editor) = &mut session.app
-            && editor.is_dirty()
-        {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            editor.confirming_close = true;
-            let why = format!(
-                "Save or discard the changes to {} before quitting",
-                editor.name
-            );
-            session.control = 0;
-            session.quit_after_close = true;
-            self.show_error(why);
-        } else if matches!(self.app(), Some(EmbeddedApp::Mover(mover)) if mover.working()) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.show_error("Wait for this to finish, or cancel it, before quitting");
-        }
+        let Some(session) = self.session_mut() else {
+            return;
+        };
+        let why = match session.app.quit() {
+            Quit::Allowed => return,
+            Quit::Asked(why) => {
+                session.control = 0;
+                why
+            }
+            Quit::Refused(why) => why.to_owned(),
+        };
+        ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        self.show_error(why);
     }
 
     fn reload(&mut self) {
@@ -604,9 +595,9 @@ impl eframe::App for Filepad {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.scale
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
-        let working = self.poll_mover();
+        self.poll_mover();
         self.poll_updater();
-        self.hold_suspend(working);
+        self.hold_suspend();
         self.poll_listing(ctx);
         if !self.opening() && self.watch.take_changed() {
             self.reload();

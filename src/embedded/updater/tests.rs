@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
-use super::{Phase, Updater, amount, progress};
-use crate::embedded::Control;
+use super::{Control, Outcome, Phase, Updater, amount, progress};
 use crate::update::Release;
 
 fn updater(target: Option<&str>, skipped: bool, phase: Phase) -> Updater {
@@ -101,4 +100,35 @@ fn a_real_failure_reads_once() {
         notes[0],
         "Couldn't update: this release has no AppImage for this computer"
     );
+}
+
+#[test]
+fn back_cancels_a_running_update_and_otherwise_closes() {
+    let ctx = egui::Context::default();
+    assert_eq!(updater(APP, false, Phase::Offer).back(), Outcome::Close);
+    assert_eq!(updater(APP, false, Phase::Installed).back(), Outcome::Close);
+    let mut updating = updater(APP, false, Phase::Offer);
+    assert_eq!(updating.run(Control::Update, &ctx), Outcome::Focus);
+    assert!(updating.updating());
+    assert_eq!(updating.back(), Outcome::Stay);
+    assert!(matches!(
+        updating.phase,
+        Phase::Updating { stopping: true, .. }
+    ));
+}
+
+#[test]
+fn the_controls_skip_restart_or_close() {
+    let ctx = egui::Context::default();
+    let mut updater = updater(APP, false, Phase::Offer);
+    assert_eq!(
+        updater.run(Control::SkipVersion, &ctx),
+        Outcome::Skip(Some("9.9.9".into()))
+    );
+    assert!(updater.skipped);
+    assert_eq!(updater.run(Control::Unskip, &ctx), Outcome::Skip(None));
+    assert!(!updater.skipped);
+    assert_eq!(updater.run(Control::Close, &ctx), Outcome::Close);
+    assert_eq!(updater.run(Control::Later, &ctx), Outcome::Close);
+    assert_eq!(updater.run(Control::Restart, &ctx), Outcome::Restart);
 }

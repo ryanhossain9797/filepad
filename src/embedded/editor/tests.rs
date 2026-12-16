@@ -2,7 +2,8 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 
-use super::{Editor, Error, MAX_SIZE};
+use super::{Closing, Control, Editor, Error, MAX_SIZE, Outcome};
+use crate::embedded::Quit;
 
 fn open(path: &Path) -> Editor {
     Editor::open(path, "file".into()).unwrap()
@@ -84,4 +85,147 @@ fn binary_and_oversized_files_are_refused() {
     assert!(matches!(refused(&binary), Error::NotText(_)));
     assert!(matches!(refused(&big), Error::TooLarge(_)));
     assert!(matches!(refused(tmp.path()), Error::NotAFile(_)));
+}
+
+fn edited(dir: &Path) -> Editor {
+    let path = dir.join("notes.txt");
+    fs::write(&path, "saved").unwrap();
+    let mut editor = open(&path);
+    editor.text.push_str(" and more");
+    editor
+}
+
+#[test]
+fn closing_a_clean_editor_or_quitting_it_needs_no_question() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.txt");
+    fs::write(&path, "saved").unwrap();
+    let mut editor = open(&path);
+    assert!(matches!(editor.quit(), Quit::Allowed));
+    assert!(editor.typing());
+    assert_eq!(
+        editor.run(Control::Close),
+        Outcome::Close {
+            closing: Closing::Screen,
+            saved: None
+        }
+    );
+    assert_eq!(
+        editor.back(),
+        Outcome::Close {
+            closing: Closing::Screen,
+            saved: None
+        }
+    );
+}
+
+#[test]
+fn close_asks_about_unsaved_changes_and_cancel_goes_back_to_editing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut editor = edited(tmp.path());
+    assert_eq!(editor.back(), Outcome::Asked);
+    assert!(!editor.typing());
+    assert_eq!(
+        editor.controls(),
+        [Control::Save, Control::Discard, Control::Cancel]
+    );
+    assert_eq!(
+        editor.question().as_deref(),
+        Some("Save the changes to file?")
+    );
+    assert_eq!(editor.back(), Outcome::Resumed);
+    assert!(editor.typing());
+    assert_eq!(
+        editor.controls(),
+        [Control::Save, Control::Close, Control::Keyboard]
+    );
+    assert_eq!(editor.question(), None);
+    assert_eq!(editor.text, "saved and more");
+    assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    assert_eq!(editor.run(Control::Cancel), Outcome::Resumed);
+    assert!(editor.is_dirty());
+}
+
+#[test]
+fn save_and_discard_finish_the_close_or_the_quit_that_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut editor = edited(tmp.path());
+    let Quit::Asked(why) = editor.quit() else {
+        panic!("quitting with unsaved changes didn't ask");
+    };
+    assert_eq!(why, "Save or discard the changes to file before quitting");
+    assert_eq!(
+        editor.run(Control::Discard),
+        Outcome::Close {
+            closing: Closing::Quit,
+            saved: None
+        }
+    );
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("notes.txt")).unwrap(),
+        "saved"
+    );
+
+    let mut editor = edited(tmp.path());
+    assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    assert_eq!(
+        editor.run(Control::Save),
+        Outcome::Close {
+            closing: Closing::Screen,
+            saved: Some("Saved file".into())
+        }
+    );
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("notes.txt")).unwrap(),
+        "saved and more"
+    );
+
+    let mut editor = edited(tmp.path());
+    assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    assert!(matches!(editor.quit(), Quit::Asked(_)));
+    assert_eq!(
+        editor.run(Control::Save),
+        Outcome::Close {
+            closing: Closing::Quit,
+            saved: Some("Saved file".into())
+        }
+    );
+}
+
+#[test]
+fn saving_while_editing_stays_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut editor = edited(tmp.path());
+    assert_eq!(
+        editor.run(Control::Save),
+        Outcome::Saved("Saved file".into())
+    );
+    assert!(editor.typing());
+    assert!(!editor.is_dirty());
+}
+
+#[test]
+fn a_failed_save_keeps_the_draft_and_the_question() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut editor = edited(tmp.path());
+    assert!(matches!(editor.quit(), Quit::Asked(_)));
+    fs::set_permissions(
+        tmp.path().join("notes.txt"),
+        fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
+    assert_eq!(
+        editor.run(Control::Save),
+        Outcome::Failed("file is read-only".into())
+    );
+    assert!(!editor.typing());
+    assert_eq!(editor.text, "saved and more");
+    assert!(editor.is_dirty());
+    assert_eq!(
+        editor.run(Control::Discard),
+        Outcome::Close {
+            closing: Closing::Quit,
+            saved: None
+        }
+    );
 }

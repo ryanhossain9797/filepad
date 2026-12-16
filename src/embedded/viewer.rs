@@ -3,15 +3,40 @@ use std::path::PathBuf;
 
 use egui::{Color32, ColorImage, Sense, TextureHandle, TextureOptions, Ui, Vec2, vec2};
 
-use super::Control;
+use super::{Button, CLOSE};
 use crate::files::entries::format_size;
 use crate::files::picture;
 use crate::files::render::Renderer;
 use crate::input::Input;
 use crate::ui::autohide::AutoHide;
 use crate::ui::viewport::{Space, Viewport, ZOOM_STEP};
+use crate::ui::widgets::Icon;
 
 const PAN_STEP: f32 = 0.15;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Previous,
+    Next,
+    Fit,
+    Actual,
+    Rotate,
+    Close,
+}
+
+impl Control {
+    pub fn button(self) -> Button {
+        match self {
+            Control::Previous => (Icon::Previous, "Previous"),
+            Control::Next => (Icon::Next, "Next"),
+            Control::Fit => (Icon::ZoomOut, "Fit"),
+            Control::Actual => (Icon::ZoomReset, "100%"),
+            Control::Rotate => (Icon::Rotate, "Rotate"),
+            Control::Close => CLOSE,
+        }
+    }
+}
+
 const AT_FIT: [Control; 5] = [
     Control::Previous,
     Control::Next,
@@ -200,6 +225,7 @@ impl Viewer {
 
     pub fn run(&mut self, control: Control, now: f64) -> bool {
         self.strip.touch(now);
+        self.edge = None;
         match control {
             Control::Previous => self.step(false, now),
             Control::Next => self.step(true, now),
@@ -213,7 +239,6 @@ impl Viewer {
                 self.viewport.rotate();
             }
             Control::Close => return true,
-            _ => {}
         }
         self.control = self.control.min(self.controls().len() - 1);
         false
@@ -310,3 +335,6 @@ impl Viewer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
