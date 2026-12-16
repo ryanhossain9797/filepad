@@ -69,9 +69,15 @@ fn paste_runs_in_the_mover_and_comes_back_with_the_message_and_selection() {
     });
     pad.settle();
     assert_eq!(pad.notice().as_deref(), Some("Copied note.txt"));
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     assert_eq!(pad.app().grid_sel, tile);
-    assert!(pad.app().entries.iter().any(|e| e.name == "note.txt"));
+    assert!(
+        pad.app()
+            .browser
+            .entries()
+            .iter()
+            .any(|e| e.name == "note.txt")
+    );
 }
 
 #[test]

@@ -16,6 +16,16 @@ pub struct MountRequest {
     token: u64,
 }
 
+#[cfg(test)]
+impl MountRequest {
+    pub(crate) fn fake(id: &str, token: u64) -> Self {
+        Self {
+            id: id.to_owned(),
+            token,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum Event {
     Changed(Vec<Volume>),

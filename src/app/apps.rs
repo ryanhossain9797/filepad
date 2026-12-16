@@ -21,11 +21,11 @@ impl Filepad {
 
     pub(super) fn start_terminal(&mut self, ctx: &egui::Context) -> bool {
         self.leave_select_mode();
-        if let Err(why) = self.terminal.open(ctx, &self.cwd) {
+        if let Err(why) = self.terminal.open(ctx, self.browser.cwd()) {
             self.show_error(why);
             return false;
         }
-        if let Err(stayed) = self.terminal.cd(&self.cwd) {
+        if let Err(stayed) = self.terminal.cd(self.browser.cwd()) {
             let dir = self.terminal.cwd().unwrap_or_default();
             let reason = match stayed {
                 Stayed::Busy => "A program is running in the terminal",
@@ -42,7 +42,7 @@ impl Filepad {
     }
 
     pub(super) fn open_app(&mut self, app: EmbeddedApp) {
-        self.volume_open = None;
+        self.browser.forget_mount();
         self.keyboard.reset();
         self.keyboard.set_meta(match &app {
             EmbeddedApp::Terminal => Meta::TERMINAL,
@@ -74,11 +74,11 @@ impl Filepad {
         match session.app {
             EmbeddedApp::Editor(editor) => {
                 let notice = self.notice.take();
-                self.open(self.cwd.clone(), Some(&editor.path));
+                self.open(self.browser.cwd().to_owned(), Some(&editor.path));
                 self.notice = self.notice.take().or(notice);
             }
             EmbeddedApp::Terminal => {
-                if let Some(dir) = self.terminal.moved_from(&self.cwd) {
+                if let Some(dir) = self.terminal.moved_from(self.browser.cwd()) {
                     self.open(dir, None);
                 }
             }
@@ -88,7 +88,7 @@ impl Filepad {
                     .send_viewport_cmd(ViewportCommand::Fullscreen(false));
                 self.video.release();
                 let notice = self.notice.take();
-                self.open(self.cwd.clone(), Some(&player.path));
+                self.open(self.browser.cwd().to_owned(), Some(&player.path));
                 self.notice = self.notice.take().or(notice);
             }
             EmbeddedApp::Mover(_) => self.reload(),
@@ -96,7 +96,7 @@ impl Filepad {
             EmbeddedApp::Viewer(viewer) => {
                 if let Some(path) = viewer.path() {
                     let notice = self.notice.take();
-                    self.open(self.cwd.clone(), Some(path));
+                    self.open(self.browser.cwd().to_owned(), Some(path));
                     self.notice = self.notice.take().or(notice);
                 }
             }
@@ -349,7 +349,7 @@ impl Filepad {
             Ok((path, text)) => {
                 self.close_app();
                 self.leave_select_mode();
-                self.open(self.cwd.clone(), Some(&path));
+                self.open(self.browser.cwd().to_owned(), Some(&path));
                 self.show_info(text);
             }
             Err(why) => app.error = Some(why.to_string()),
@@ -428,7 +428,8 @@ impl Filepad {
         let keys_focused = shown && session.keys_focused;
         let app = &mut session.app;
         let controls = app.controls();
-        let (title, hint, question) = chrome(app, &self.terminal, &self.cwd, shown, keys_focused);
+        let (title, hint, question) =
+            chrome(app, &self.terminal, self.browser.cwd(), shown, keys_focused);
         let strip = Strip {
             controls,
             selected: (!keys_focused).then_some(session.control),

@@ -1,3 +1,4 @@
+mod item_popup;
 mod layout;
 mod mover;
 mod sidebar;
@@ -68,7 +69,7 @@ impl Pad {
     }
 
     fn settle(&mut self) {
-        self.until("the folder listing", |app| app.listing.is_none());
+        self.until("the folder listing", |app| app.browser.pending().is_none());
         self.harness.run_steps(2);
     }
 
@@ -120,7 +121,8 @@ impl Pad {
     fn go_to_first_entry(&mut self) {
         let app = self.app();
         let first = app
-            .entries
+            .browser
+            .entries()
             .iter()
             .position(|e| e.kind != crate::files::entries::Kind::Parent)
             .expect("the folder has entries");
@@ -200,7 +202,7 @@ fn a_refresh_that_lands_after_a_move_keeps_the_move() {
 #[test]
 fn starts_in_home_on_the_first_item() {
     let pad = Pad::new(folders);
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     assert_eq!(pad.app().focus, Focus::Grid);
     assert_eq!(pad.selected_name(), "alpha");
     let version = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
@@ -213,9 +215,9 @@ fn a_opens_a_folder_and_b_comes_back_to_it() {
     pad.press(Right);
     assert_eq!(pad.selected_name(), "beta");
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     pad.press(B);
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     assert_eq!(pad.selected_name(), "beta");
 }
 
@@ -227,7 +229,7 @@ fn copy_and_paste_through_the_popup_and_the_clipboard_tile() {
     assert!(pad.item_popup().is_none());
 
     pad.presses(&[B, Right, A]);
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     pad.presses(&[Right, Right, Right, A]);
     assert!(pad.stage_popup_open());
     pad.press(A);
@@ -262,7 +264,7 @@ fn delete_asks_first_and_cancel_keeps_the_folder() {
     );
     pad.press(B);
     assert!(pad.item_popup().is_none());
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     assert!(pad.path("alpha").exists());
 
     pad.press(Start);
@@ -291,7 +293,7 @@ fn select_mode_ticks_items_and_b_leaves_it() {
     pad.press(B);
     assert!(!pad.app().select_mode);
     assert!(pad.app().selected.is_empty());
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
 }
 
 #[test]
@@ -473,14 +475,23 @@ fn hidden_files_can_be_hidden_and_the_choice_is_saved() {
         folders(home);
         fs::write(home.join(".dotfile"), "").unwrap();
     });
-    let dotfile = |pad: &Pad| pad.app().entries.iter().any(|e| e.name == ".dotfile");
+    let dotfile = |pad: &Pad| {
+        pad.app()
+            .browser
+            .entries()
+            .iter()
+            .any(|e| e.name == ".dotfile")
+    };
     assert!(dotfile(&pad));
     let home = pad.home.path().to_path_buf();
     pad.go_to_sidebar_row(0);
     pad.press(A);
     pad.go_to_action(Action::Hidden);
     pad.press(A);
-    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
+    assert!(matches!(
+        pad.app().browser.view(),
+        View::Settings(Page::Main)
+    ));
     let saved = fs::read_to_string(pad.path(".config/filepad/settings.toml")).unwrap();
     assert!(saved.contains("show_hidden = false"));
     pad.harness.state_mut().open(home.clone(), None);
@@ -537,14 +548,20 @@ fn a_refresh_after_the_highlighted_file_goes_keeps_the_position() {
 fn a_refresh_after_this_folder_is_gone_goes_up_to_one_that_exists() {
     let mut pad = Pad::new(folders);
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     fs::remove_dir_all(pad.path("alpha")).unwrap();
     pad.harness.state_mut().show_info("Deleted alpha");
     pad.harness.state_mut().reload();
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     assert_eq!(pad.notice().as_deref(), Some("Deleted alpha"));
-    assert!(pad.app().entries.iter().all(|e| e.name != "alpha"));
+    assert!(
+        pad.app()
+            .browser
+            .entries()
+            .iter()
+            .all(|e| e.name != "alpha")
+    );
 }
 
 fn one_file(name: &'static str) -> impl FnOnce(&Path) {
@@ -584,7 +601,10 @@ fn the_settings_folder_zooms_live_reflows_and_saves() {
     let cols = pad.app().cols;
     pad.go_to_sidebar_row(0);
     pad.press(A);
-    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
+    assert!(matches!(
+        pad.app().browser.view(),
+        View::Settings(Page::Main)
+    ));
     assert_eq!(pad.app().focus, Focus::Grid);
     assert_eq!(pad.app().tile_count(), 6);
     assert!(pad.harness.query_by_label("Settings").is_some());
@@ -605,11 +625,14 @@ fn the_settings_folder_zooms_live_reflows_and_saves() {
     pad.presses(&[Right, A]);
     assert_eq!(pad.app().scale.percent(), 100);
     pad.press(B);
-    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
+    assert!(matches!(
+        pad.app().browser.view(),
+        View::Settings(Page::Main)
+    ));
     pad.presses(&[Left, Left, Left, Down, A]);
     pad.settle();
-    assert!(matches!(pad.app().view, View::Folder));
-    assert_eq!(pad.app().cwd, Path::new("/"));
+    assert!(matches!(pad.app().browser.view(), View::Folder));
+    assert_eq!(pad.app().browser.cwd(), Path::new("/"));
 }
 
 #[test]
@@ -1123,7 +1146,10 @@ fn a_file_made_outside_filepad_appears_and_the_selection_stays() {
     assert_eq!(pad.selected_name(), "beta");
     fs::write(pad.path("aardvark.txt"), "made elsewhere").unwrap();
     pad.until("the folder to refresh", |app| {
-        app.entries.iter().any(|e| e.name == "aardvark.txt")
+        app.browser
+            .entries()
+            .iter()
+            .any(|e| e.name == "aardvark.txt")
     });
     assert_eq!(pad.selected_name(), "beta");
 }
@@ -1138,9 +1164,12 @@ fn settings_ignore_start_and_folder_changes() {
     fs::write(pad.path("new.txt"), "").unwrap();
     pad.harness.state_mut().reload();
     pad.settle();
-    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
-    assert!(pad.app().entries.is_empty());
-    assert!(pad.app().listing.is_none());
+    assert!(matches!(
+        pad.app().browser.view(),
+        View::Settings(Page::Main)
+    ));
+    assert!(pad.app().browser.entries().is_empty());
+    assert!(pad.app().browser.pending().is_none());
     assert_eq!(pad.app().tile_count(), 6);
 }
 
@@ -1180,7 +1209,7 @@ fn a_slow_folder_keeps_the_old_one_then_shows_a_spinner_in_both_bars_together() 
     }
     assert_eq!(pad.app().shown_path(), pad.home.path());
     assert!(pad.harness.query_by_label("beta").is_some());
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
 
     std::thread::sleep(Duration::from_millis(200));
     pad.harness.run_steps(2);
@@ -1189,7 +1218,7 @@ fn a_slow_folder_keeps_the_old_one_then_shows_a_spinner_in_both_bars_together() 
     assert!(pad.harness.query_by_label("beta").is_none());
 
     pad.settle();
-    assert_eq!(pad.app().cwd, alpha);
+    assert_eq!(pad.app().browser.cwd(), alpha);
     assert!(pad.harness.query_by_label("note.txt").is_some());
     assert_eq!(pad.app().shown_path(), alpha);
 }
@@ -1214,7 +1243,7 @@ fn presses_queued_while_a_folder_opens_never_reach_the_folder_left_behind() {
     pad.harness.step();
     assert!(!pad.stage_popup_open());
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     assert!(!pad.stage_popup_open());
     pad.press(A);
     std::thread::sleep(Duration::from_millis(300));
@@ -1237,7 +1266,7 @@ fn a_click_on_the_folder_left_behind_does_nothing_while_another_opens() {
     pad.harness.get_by_label("alpha").click();
     pad.harness.run_steps(2);
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
 }
 
 #[test]
@@ -1263,7 +1292,7 @@ fn a_click_pressed_in_one_folder_and_released_in_the_next_does_nothing() {
     pad.harness.input_mut().events.push(button(true));
     pad.harness.step();
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     assert!(!pad.stage_popup_open());
     pad.harness.input_mut().events.push(button(false));
     pad.harness.step();
@@ -1280,7 +1309,7 @@ fn a_click_pressed_in_one_folder_and_released_in_the_next_does_nothing() {
 fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded(#[case] wait: u64) {
     let mut pad = Pad::new(folders);
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     let ctx = pad.harness.ctx.clone();
     pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, slow_listing);
     pad.harness
@@ -1288,9 +1317,9 @@ fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded(#[case] wait: 
         .open(pad.home.path().join("beta"), None);
     std::thread::sleep(Duration::from_millis(wait));
     pad.harness.run_steps(2);
-    assert!(pad.app().navigating().is_some());
+    assert!(pad.app().opening());
     pad.press(B);
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     assert_eq!(pad.selected_name(), "beta");
 }
 
@@ -1306,7 +1335,7 @@ fn moving_to_the_sidebar_while_a_folder_loads_keeps_the_sidebar() {
     pad.harness.run_steps(2);
     assert!(pad.app().loading().is_some());
     pad.press(Left);
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     assert_eq!(pad.app().focus, Focus::Sidebar);
 }
 
@@ -1314,7 +1343,7 @@ fn moving_to_the_sidebar_while_a_folder_loads_keeps_the_sidebar() {
 fn the_old_folder_vanishing_doesnt_cancel_a_navigation_in_flight() {
     let mut pad = Pad::new(folders);
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     let ctx = pad.harness.ctx.clone();
     pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, slow_listing);
     pad.harness
@@ -1323,7 +1352,7 @@ fn the_old_folder_vanishing_doesnt_cancel_a_navigation_in_flight() {
     fs::remove_dir_all(pad.path("alpha")).unwrap();
     pad.harness.state_mut().reload();
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
 }
 
 fn fake_steam(home: &Path) -> crate::platform::steam_client::Steam {
@@ -1431,7 +1460,12 @@ fn the_top_bar_says_when_a_runnable_file_is_already_executable() {
     });
     let detail = |pad: &Pad, name: &str| {
         let app = pad.app();
-        let entry = app.entries.iter().find(|e| e.name == name).unwrap();
+        let entry = app
+            .browser
+            .entries()
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap();
         app.detail(entry)
     };
     assert_eq!(detail(&pad, "ready.sh"), "10 B · executable");
@@ -1459,7 +1493,10 @@ fn settings_and_its_updates_file_carry_a_dot_when_a_release_is_out() {
     pad.go_to_sidebar_row(0);
     assert!(pad.app().highlighted().1.contains("9.9.9 is out"));
     pad.press(A);
-    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
+    assert!(matches!(
+        pad.app().browser.view(),
+        View::Settings(Page::Main)
+    ));
     pad.go_to_action(Action::Updates);
     assert!(pad.harness.query_by_label("Updates").is_some());
     assert!(pad.app().action_dot(Action::Updates));
@@ -1604,7 +1641,10 @@ fn diagnostics_is_a_folder_in_settings_with_the_log_and_back() {
     pad.go_to_action(Action::Diagnostics);
     assert_eq!(pad.app().highlighted().0, "Diagnostics");
     pad.press(A);
-    assert!(matches!(pad.app().view, View::Settings(Page::Diagnostics)));
+    assert!(matches!(
+        pad.app().browser.view(),
+        View::Settings(Page::Diagnostics)
+    ));
     assert!(matches!(
         pad.app().tile(pad.app().grid_sel),
         Some(Tile::Action(Action::Log))
@@ -1615,9 +1655,15 @@ fn diagnostics_is_a_folder_in_settings_with_the_log_and_back() {
         "Filepad couldn't write its log this time"
     );
     pad.press(A);
-    assert!(matches!(pad.app().view, View::Settings(Page::Diagnostics)));
+    assert!(matches!(
+        pad.app().browser.view(),
+        View::Settings(Page::Diagnostics)
+    ));
     pad.press(B);
-    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
+    assert!(matches!(
+        pad.app().browser.view(),
+        View::Settings(Page::Main)
+    ));
     assert!(matches!(
         pad.app().tile(pad.app().grid_sel),
         Some(Tile::Action(Action::Diagnostics))
@@ -1626,9 +1672,15 @@ fn diagnostics_is_a_folder_in_settings_with_the_log_and_back() {
     pad.press(Left);
     assert_eq!(pad.app().grid_sel, 0);
     pad.press(A);
-    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
+    assert!(matches!(
+        pad.app().browser.view(),
+        View::Settings(Page::Main)
+    ));
     pad.press(B);
-    assert!(matches!(pad.app().view, View::Settings(Page::Main)));
+    assert!(matches!(
+        pad.app().browser.view(),
+        View::Settings(Page::Main)
+    ));
 }
 
 #[test]
@@ -1831,12 +1883,13 @@ fn a_change_between_listing_and_watching_still_shows() {
     pad.harness.state_mut().lister =
         crate::files::listing::Lister::spawn_with(ctx, listing_then_a_change);
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     pad.until("the late file to show", |app| {
-        app.entries.iter().any(|e| e.name == "late.txt")
+        app.browser.entries().iter().any(|e| e.name == "late.txt")
     });
     pad.until("the edit to show", |app| {
-        app.entries
+        app.browser
+            .entries()
             .iter()
             .any(|e| e.name == "note.txt" && e.size == 20)
     });
@@ -1855,10 +1908,10 @@ fn a_folder_that_fails_to_open_leaves_the_shown_one_watched() {
     let ctx = pad.harness.ctx.clone();
     pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, beta_fails);
     pad.presses(&[Right, A]);
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     fs::write(pad.path("late.txt"), "late\n").unwrap();
     pad.until("the new file to show", |app| {
-        app.entries.iter().any(|e| e.name == "late.txt")
+        app.browser.entries().iter().any(|e| e.name == "late.txt")
     });
 }
 
@@ -1875,7 +1928,7 @@ fn pasting_a_folder_back_through_a_link_to_its_own_folder_keeps_it() {
     pad.press(A);
     assert!(pad.app().staged.is_some());
     pad.presses(&[B, Right, A]);
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     pad.go_to_action(Action::Clipboard);
     pad.press(A);
     assert!(pad.stage_popup_open());
@@ -1923,16 +1976,16 @@ fn a_folder_replaced_while_open_keeps_updating() {
     let mut pad = Pad::new(folders);
     pad.press(Right);
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     fs::rename(pad.path("beta"), pad.path("old")).unwrap();
     fs::create_dir(pad.path("beta")).unwrap();
     fs::write(pad.path("beta/one"), "1").unwrap();
     pad.until("the replacement's file to show", |app| {
-        app.entries.iter().any(|e| e.name == "one")
+        app.browser.entries().iter().any(|e| e.name == "one")
     });
     fs::write(pad.path("beta/two"), "2").unwrap();
     pad.until("a later file to show", |app| {
-        app.entries.iter().any(|e| e.name == "two")
+        app.browser.entries().iter().any(|e| e.name == "two")
     });
 }
 
@@ -1951,9 +2004,9 @@ fn a_folder_that_fails_to_open_refreshes_the_one_still_shown() {
     pad.harness.state_mut().lister =
         crate::files::listing::Lister::spawn_with(ctx, beta_fails_after_a_change);
     pad.presses(&[Right, A]);
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     pad.until("the file made meanwhile to show", |app| {
-        app.entries.iter().any(|e| e.name == "during.txt")
+        app.browser.entries().iter().any(|e| e.name == "during.txt")
     });
     assert!(pad.notice().unwrap().starts_with("Can't open"));
 }
@@ -1969,18 +2022,18 @@ fn home_fails(dir: &Path) -> std::io::Result<Vec<crate::files::entries::Entry>> 
 fn a_gone_folder_whose_parent_cant_be_listed_doesnt_retry_forever() {
     let mut pad = Pad::new(folders);
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     let ctx = pad.harness.ctx.clone();
     pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, home_fails);
     fs::remove_dir_all(pad.path("alpha")).unwrap();
-    let before = pad.app().listings;
+    let before = pad.app().browser.issued();
     for _ in 0..100 {
         pad.harness.step();
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(
-        pad.app().listings - before <= 2,
+        pad.app().browser.issued() - before <= 2,
         "{}",
-        pad.app().listings - before
+        pad.app().browser.issued() - before
     );
 }

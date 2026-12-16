@@ -39,13 +39,13 @@ fn sidebar_lists_and_opens_mounted_usb_and_sd_volumes() {
         SidebarRow::Volume(0)
     );
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     pad.press(Left);
     pad.press(Down);
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     update(&mut pad, vec![usb]);
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     assert!(pad.notice().unwrap().contains("removed or unmounted"));
     assert!(pad.harness.query_by_label("SD Card").is_none());
     assert!(pad.harness.query_by_label("USB Games").is_some());
@@ -94,15 +94,15 @@ fn selecting_an_unmounted_volume_mounts_once_then_opens_it() {
     let request = requests.try_recv().unwrap();
     assert_eq!(request.id, "usb");
     assert!(requests.try_recv().is_err());
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     let path = pad.path("alpha");
     events
         .send(Event::Mounted(request, Ok(path.clone())))
         .unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, path);
-    assert!(pad.app().volume_open.is_none());
+    assert_eq!(pad.app().browser.cwd(), path);
+    assert!(pad.app().browser.mount().is_none());
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn mount_failure_is_visible_and_late_mount_doesnt_override_navigation() {
     pad.harness.run_steps(3);
     pad.settle();
     assert!(pad.notice().unwrap().contains("Access denied"));
-    assert!(pad.app().volume_open.is_none());
+    assert!(pad.app().browser.mount().is_none());
     pad.harness.state_mut().open_volume(0);
     let request = requests.try_recv().unwrap();
     let target = pad.path("beta");
@@ -129,7 +129,7 @@ fn mount_failure_is_visible_and_late_mount_doesnt_override_navigation() {
         .unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, target);
+    assert_eq!(pad.app().browser.cwd(), target);
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn unplugging_a_volume_cancels_pending_open_and_doesnt_close_the_editor() {
         .unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     let mount = pad.path("alpha");
     update(&mut pad, vec![volume("usb", "USB Games", Some(mount))]);
     pad.presses(&[A, Start]);
@@ -157,7 +157,7 @@ fn unplugging_a_volume_cancels_pending_open_and_doesnt_close_the_editor() {
     pad.harness.run_steps(3);
     pad.settle();
     update(&mut pad, vec![]);
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     let Some(EmbeddedApp::Editor(editor)) = pad.app().app() else {
         panic!("removing the drive closed the editor");
     };
@@ -215,7 +215,7 @@ fn a_mount_reply_closes_the_old_folders_item_and_paste_popups(#[case] paste: boo
         .unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.path("beta"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     assert!(!pad.stage_popup_open());
     assert!(pad.item_popup().is_none());
     assert!(pad.app().staged.is_some());
@@ -232,16 +232,16 @@ fn refresh_preserves_pending_mount_navigation() {
     assert_eq!(request.id, "usb");
     pad.harness.state_mut().reload();
     pad.harness.state_mut().toggle_hidden();
-    assert_eq!(pad.app().volume_open.as_ref(), Some(&request));
+    assert_eq!(pad.app().browser.mount(), Some(&request));
     pad.settle();
-    assert_eq!(pad.app().volume_open.as_ref(), Some(&request));
+    assert_eq!(pad.app().browser.mount(), Some(&request));
     events
         .send(Event::Mounted(request, Ok(pad.path("beta"))))
         .unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.path("beta"));
-    assert!(pad.app().volume_open.is_none());
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
+    assert!(pad.app().browser.mount().is_none());
 }
 
 #[test]
@@ -259,8 +259,8 @@ fn explicit_navigation_to_the_same_folder_cancels_pending_mount_navigation() {
         .unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.home.path());
-    assert!(pad.app().volume_open.is_none());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
+    assert!(pad.app().browser.mount().is_none());
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn opening_and_canceling_an_embedded_app_cancels_pending_mount_navigation() {
         .unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
 }
 
 #[rstest]
@@ -297,12 +297,12 @@ fn removal_returns_home_through_symlinks_even_after_the_target_disappears(
     let mount = pad.path("alpha");
     update(&mut pad, vec![volume("usb", "USB", Some(mount.clone()))]);
     pad.presses(&[Right, Right, A]);
-    assert_eq!(pad.app().cwd, pad.path("sd-link"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("sd-link"));
     if remove_target {
         fs::remove_dir_all(mount).unwrap();
     }
     update(&mut pad, vec![]);
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     assert!(pad.notice().unwrap().contains("removed or unmounted"));
 }
 
@@ -316,13 +316,13 @@ fn revisiting_a_mounting_drive_reuses_the_operation_and_current_open_intent() {
     let first = requests.try_recv().unwrap();
     let home = pad.home.path().to_owned();
     pad.harness.state_mut().open(home, None);
-    assert!(pad.app().volume_open.is_none());
+    assert!(pad.app().browser.mount().is_none());
     assert!(pad.app().storage.is_mounting("usb"));
     pad.harness.run_steps(3);
     pad.settle();
     assert!(pad.harness.query_by_label("USB · Mounting…").is_some());
     pad.harness.state_mut().open_volume(0);
-    assert_eq!(pad.app().volume_open.as_ref(), Some(&first));
+    assert_eq!(pad.app().browser.mount(), Some(&first));
     assert!(requests.try_recv().is_err());
     let target = pad.path("beta");
     events
@@ -330,10 +330,10 @@ fn revisiting_a_mounting_drive_reuses_the_operation_and_current_open_intent() {
         .unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, target);
+    assert_eq!(pad.app().browser.cwd(), target);
     assert_eq!(pad.app().storage.volumes()[0].mount, Some(target));
     assert!(!pad.app().storage.is_mounting("usb"));
-    assert!(pad.app().volume_open.is_none());
+    assert!(pad.app().browser.mount().is_none());
 }
 
 #[rstest]
@@ -363,12 +363,12 @@ fn mount_completion_clears_status_and_preserves_directory_errors(#[case] accessi
         .unwrap();
     pad.harness.run_steps(30);
     pad.settle();
-    assert!(pad.app().volume_open.is_none());
+    assert!(pad.app().browser.mount().is_none());
     if accessible {
-        assert_eq!(pad.app().cwd, path);
+        assert_eq!(pad.app().browser.cwd(), path);
         assert!(pad.app().notice.is_none());
     } else {
-        assert_eq!(pad.app().cwd, pad.home.path());
+        assert_eq!(pad.app().browser.cwd(), pad.home.path());
         let notice = pad.app().notice.as_ref().unwrap();
         assert!(notice.is_error);
         assert!(notice.text.starts_with("Can't open "));
@@ -390,12 +390,12 @@ fn removal_after_mount_before_discovery_returns_home() {
         .unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, mount);
+    assert_eq!(pad.app().browser.cwd(), mount);
     fs::remove_dir(&mount).unwrap();
     events.send(Event::Changed(vec![])).unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn selecting_another_unmounted_drive_replaces_open_intent() {
     pad.harness.run_steps(3);
     pad.settle();
     assert_eq!(
-        pad.app().cwd,
+        pad.app().browser.cwd(),
         pad.home.path(),
         "the superseded USB open stole navigation from SD"
     );
@@ -432,8 +432,8 @@ fn selecting_another_unmounted_drive_replaces_open_intent() {
         .unwrap();
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.path("beta"));
-    assert!(pad.app().volume_open.is_none());
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
+    assert!(pad.app().browser.mount().is_none());
 }
 
 #[test]
@@ -455,8 +455,8 @@ fn discovering_an_already_mounted_drive_finishes_the_latest_open() {
             volume("sd", "SD", Some(target.clone())),
         ],
     );
-    assert_eq!(pad.app().cwd, target);
-    assert!(pad.app().volume_open.is_none());
+    assert_eq!(pad.app().browser.cwd(), target);
+    assert!(pad.app().browser.mount().is_none());
     assert!(pad.app().storage.is_mounting("usb"));
 }
 
@@ -484,16 +484,16 @@ fn recovering_from_one_drive_preserves_another_drives_pending_open(
     }
     update(&mut pad, volumes);
     if !simultaneous {
-        assert_eq!(pad.app().cwd, pad.home.path());
-        assert_eq!(pad.app().volume_open.as_ref(), Some(&request));
+        assert_eq!(pad.app().browser.cwd(), pad.home.path());
+        assert_eq!(pad.app().browser.mount(), Some(&request));
         events
             .send(Event::Mounted(request, Ok(target.clone())))
             .unwrap();
         pad.harness.run_steps(3);
         pad.settle();
     }
-    assert_eq!(pad.app().cwd, target);
-    assert!(pad.app().volume_open.is_none());
+    assert_eq!(pad.app().browser.cwd(), target);
+    assert!(pad.app().browser.mount().is_none());
 }
 
 #[test]
@@ -537,7 +537,7 @@ fn a_drive_pulled_while_opening_it_returns_home_instead_of_landing_inside() {
         .inject(Event::Changed(Vec::new()));
     pad.harness.run_steps(3);
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
 }
 
 fn has_remove_tile(pad: &Pad) -> bool {
@@ -565,7 +565,7 @@ fn start_on_a_drive_removes_it_safely_after_leaving_it() {
         pad.press(Down);
     }
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     assert_eq!(pad.selected_name(), "note.txt");
     assert!(has_remove_tile(&pad));
 
@@ -576,7 +576,7 @@ fn start_on_a_drive_removes_it_safely_after_leaving_it() {
     ));
     pad.press(A);
     assert_eq!(releases.try_recv().unwrap(), "usb");
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     assert!(pad.app().storage.is_releasing("usb"));
     assert!(
         pad.harness
@@ -585,7 +585,7 @@ fn start_on_a_drive_removes_it_safely_after_leaving_it() {
     );
 
     update(&mut pad, vec![volume("usb", "USB Games", None)]);
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     assert!(
         pad.notice()
             .is_none_or(|notice| !notice.contains("removed or unmounted"))
@@ -665,7 +665,7 @@ fn removing_a_drive_leaves_any_of_its_partitions_and_waits_to_reopen() {
     pad.harness.state_mut().remove_safely("p1");
     assert_eq!(releases.try_recv().unwrap(), "p1");
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     pad.harness.state_mut().open_volume(0);
     assert!(requests.try_recv().is_err());
     assert_eq!(pad.notice().as_deref(), Some("Removing GAMES…"));
@@ -682,14 +682,14 @@ fn leaving_a_drive_to_remove_it_isnt_reported_as_it_vanishing() {
     pad.settle();
     let app = pad.harness.state_mut();
     app.remove_safely("usb");
-    assert!(app.listing.is_some());
+    assert!(app.browser.pending().is_some());
     app.storage
         .inject(Event::Changed(vec![volume("usb", "USB Games", None)]));
     app.poll_storage();
     assert_eq!(releases.try_recv().unwrap(), "usb");
     assert_eq!(pad.notice().as_deref(), Some("Removing USB Games safely…"));
     pad.settle();
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
 }
 
 #[test]
@@ -710,7 +710,7 @@ fn a_drive_still_mounting_isnt_removed_and_still_opens() {
     events
         .send(Event::Mounted(request, Ok(alpha.clone())))
         .unwrap();
-    pad.until("the drive to open", |app| app.cwd == alpha);
+    pad.until("the drive to open", |app| app.browser.cwd() == alpha);
 }
 
 #[test]

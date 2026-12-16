@@ -21,7 +21,7 @@ impl Filepad {
                 let path = if self.shows_trash() {
                     "Trash".to_owned()
                 } else if self.shows_settings()
-                    && matches!(self.view, View::Settings(Page::Diagnostics))
+                    && matches!(self.browser.view(), View::Settings(Page::Diagnostics))
                 {
                     "Settings › Diagnostics".to_owned()
                 } else if self.shows_settings() {
@@ -82,7 +82,7 @@ impl Filepad {
             return;
         }
         if self.click_drops_move(clicked.or(double_clicked).or(right_clicked).is_some())
-            || self.navigating().is_some()
+            || self.opening()
         {
             return;
         }
@@ -115,7 +115,7 @@ impl Filepad {
                     ui.centered_and_justified(|ui| ui.add(egui::Spinner::new().size(32.0)));
                     return;
                 }
-                self.thumbnails.begin(&self.cwd);
+                self.thumbnails.begin(self.browser.cwd());
                 ui.spacing_mut().item_spacing = vec2(GAP, GAP);
                 let width = ui.available_width() - ui.spacing().scroll.bar_width;
                 let (cols, tile_width) = layout::columns(width, widgets::TILE_MIN_WIDTH, GAP);
@@ -194,11 +194,11 @@ impl Filepad {
 
 impl Filepad {
     fn place(&self) -> (&std::path::Path, Option<Page>, bool) {
-        let page = match self.view {
-            View::Settings(page) => Some(page),
+        let page = match self.browser.view() {
+            View::Settings(page) => Some(*page),
             View::Folder | View::Trash(_) => None,
         };
-        (&self.cwd, page, self.in_trash())
+        (self.browser.cwd(), page, self.in_trash())
     }
 
     fn grid_tile(&self, ui: &mut Ui, i: usize, width: f32) -> Option<egui::Response> {

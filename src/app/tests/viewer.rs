@@ -169,7 +169,8 @@ fn thumbnails_replace_the_icons_of_images_it_can_read() {
     let mut pad = Pad::new(gallery);
     let entry = |pad: &Pad, name: &str| {
         pad.app()
-            .entries
+            .browser
+            .entries()
             .iter()
             .find(|e| e.name == name)
             .cloned()
@@ -196,7 +197,8 @@ fn a_pipe_named_like_an_image_doesnt_hold_up_the_other_thumbnails() {
     });
     let b = pad
         .app()
-        .entries
+        .browser
+        .entries()
         .iter()
         .find(|e| e.name == "b.png")
         .cloned()
@@ -213,7 +215,8 @@ fn a_video_gets_a_thumbnail_from_one_of_its_frames() {
     });
     let entry = |pad: &Pad, name: &str| {
         pad.app()
-            .entries
+            .browser
+            .entries()
             .iter()
             .find(|e| e.name == name)
             .cloned()

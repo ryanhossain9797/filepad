@@ -18,7 +18,12 @@ fn open_trash(pad: &mut Pad) {
 }
 
 fn names(pad: &Pad) -> Vec<String> {
-    pad.app().entries.iter().map(|e| e.name.clone()).collect()
+    pad.app()
+        .browser
+        .entries()
+        .iter()
+        .map(|e| e.name.clone())
+        .collect()
 }
 
 #[test]
@@ -57,12 +62,12 @@ fn trash_lists_restores_and_empties() {
             pad.press(A);
             assert_eq!(pad.item_popup().unwrap().labels(), ["Restore", "Delete"]);
             pad.press(A);
-            pad.until("the restore", |app| app.entries.is_empty());
+            pad.until("the restore", |app| app.browser.entries().is_empty());
             assert_eq!(fs::read_to_string(pad.path("note.txt")).unwrap(), "hello");
 
             ::trash::delete(pad.path("keep.txt")).unwrap();
             pad.until("the trash to refresh itself", |app| {
-                app.entries.iter().any(|e| e.name == "keep.txt")
+                app.browser.entries().iter().any(|e| e.name == "keep.txt")
             });
 
             pad.go_to_action(Action::EmptyTrash);
@@ -73,7 +78,7 @@ fn trash_lists_restores_and_empties() {
             assert_eq!(names(&pad), ["keep.txt"]);
 
             pad.presses(&[A, Right, A]);
-            pad.until("the trash to empty", |app| app.entries.is_empty());
+            pad.until("the trash to empty", |app| app.browser.entries().is_empty());
             assert!(!pad.path("keep.txt").exists());
             assert_eq!(pad.notice().as_deref(), Some("Deleted keep.txt"));
         },
@@ -87,7 +92,7 @@ fn trash_refreshes_when_drives_change() {
         |_| {
             let mut pad = Pad::new(|home| fs::write(home.join("late.txt"), "late").unwrap());
             open_trash(&mut pad);
-            assert!(pad.app().shows_trash() && pad.app().entries.is_empty());
+            assert!(pad.app().shows_trash() && pad.app().browser.entries().is_empty());
 
             ::trash::delete(pad.path("late.txt")).unwrap();
             pad.harness
@@ -100,7 +105,7 @@ fn trash_refreshes_when_drives_change() {
                     drive: "sd".into(),
                 }]));
             pad.until("the trash to list it", |app| {
-                app.entries.iter().any(|e| e.name == "late.txt")
+                app.browser.entries().iter().any(|e| e.name == "late.txt")
             });
         },
     );

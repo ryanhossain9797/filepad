@@ -94,7 +94,7 @@ fn a_sidebar_folder_opens_with_a_and_start_removes_it() {
     to_first_folder(&mut pad);
     assert_eq!(pad.app().sidebar_highlighted().0, "alpha");
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     to_sidebar(&mut pad);
     assert_eq!(row(&pad), SidebarRow::Folder(0));
     pad.press(Start);
@@ -116,7 +116,7 @@ fn a_missing_folder_stays_listed_and_says_why_it_cant_open() {
     fs::remove_dir(pad.path("alpha")).unwrap();
     to_first_folder(&mut pad);
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.home.path());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
     assert!(
         pad.notice().is_some_and(|n| n.contains("alpha")),
         "{:?}",
@@ -157,7 +157,11 @@ fn b_puts_a_moved_folder_back() {
     assert!(pad.app().moving.is_none());
     assert_eq!(live(&pad), [pad.path("alpha"), pad.path("beta")]);
     assert_eq!(row(&pad), SidebarRow::Folder(0));
-    assert_eq!(pad.app().cwd, pad.home.path(), "B didn't also go up");
+    assert_eq!(
+        pad.app().browser.cwd(),
+        pad.home.path(),
+        "B didn't also go up"
+    );
 }
 
 const MANY: &[&str] = &[
@@ -186,7 +190,7 @@ fn folders_that_dont_fit_end_in_more_which_lists_them_all() {
     }
     assert_eq!(row(&pad), SidebarRow::Folder(MANY.len() - 1));
     pad.press(A);
-    assert_eq!(pad.app().cwd, pad.path("f10"));
+    assert_eq!(pad.app().browser.cwd(), pad.path("f10"));
     to_sidebar(&mut pad);
     assert!(pad.app().more);
     assert_eq!(row(&pad), SidebarRow::Folder(MANY.len() - 1));
@@ -194,7 +198,7 @@ fn folders_that_dont_fit_end_in_more_which_lists_them_all() {
     assert!(!pad.app().more);
     assert_eq!(row(&pad), SidebarRow::More);
     assert_eq!(
-        pad.app().cwd,
+        pad.app().browser.cwd(),
         pad.path("f10"),
         "B left More without going up"
     );
