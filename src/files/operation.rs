@@ -399,6 +399,13 @@ fn transfer(
         let to = destination(wanted, conflict, &mut renamed);
         let result = {
             let mut progress = |n: u64| {
+                if n == 0 {
+                    return if report.stopped() {
+                        Err(io::Error::other(ops::Cancelled))
+                    } else {
+                        Ok(())
+                    };
+                }
                 let total = *total.get_or_insert_with(|| done + sizes(&pairs[i..]));
                 done += n;
                 report.bytes(done, total)

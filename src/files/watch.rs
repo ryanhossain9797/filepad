@@ -1,3 +1,4 @@
+use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -5,13 +6,14 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use crate::platform::fs::same_entry;
 use crate::platform::watch::Watcher;
 
 const SETTLE: Duration = Duration::from_millis(250);
 
 pub struct Watch {
     watcher: Option<Watcher>,
-    folder: Option<PathBuf>,
+    folder: Option<(PathBuf, Metadata)>,
     changed: Arc<AtomicBool>,
 }
 
@@ -42,13 +44,19 @@ impl Watch {
     }
 
     pub fn follow(&mut self, folder: &Path) {
-        if self.folder.as_deref() == Some(folder) {
-            return;
-        }
         let Some(watcher) = &self.watcher else {
             return;
         };
-        self.folder = watcher.watch(folder).is_ok().then(|| folder.to_path_buf());
+        let now = fs::metadata(folder).ok();
+        if let (Some((path, was)), Some(now)) = (&self.folder, &now)
+            && path == folder
+            && same_entry(was, now)
+        {
+            return;
+        }
+        self.folder = now
+            .filter(|_| watcher.watch(folder).is_ok())
+            .map(|now| (folder.to_path_buf(), now));
         self.changed.store(false, Ordering::Relaxed);
     }
 

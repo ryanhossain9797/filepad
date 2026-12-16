@@ -71,3 +71,20 @@ fn a_dropped_watch_lets_go_of_its_inotify_instance() {
     fs::write(tmp.path().join("a.txt"), "x").unwrap();
     assert!(changed_within(&watch, Duration::from_secs(5)));
 }
+
+#[test]
+fn a_replaced_folder_is_watched_again_and_the_old_one_no_longer_counts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (folder, old) = (tmp.path().join("alpha"), tmp.path().join("old"));
+    fs::create_dir(&folder).unwrap();
+    let mut watch = Watch::new(egui::Context::default());
+    watch.follow(&folder);
+    fs::rename(&folder, &old).unwrap();
+    fs::create_dir(&folder).unwrap();
+    assert!(changed_within(&watch, Duration::from_secs(5)));
+    watch.follow(&folder);
+    fs::write(old.join("a.txt"), "x").unwrap();
+    assert!(!changed_within(&watch, Duration::from_millis(600)));
+    fs::write(folder.join("b.txt"), "x").unwrap();
+    assert!(changed_within(&watch, Duration::from_secs(5)));
+}

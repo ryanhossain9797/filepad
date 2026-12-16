@@ -403,9 +403,7 @@ impl Filepad {
         keep: Option<Keep>,
         trash: bool,
     ) {
-        if keep.is_none() {
-            self.watch_place(&dir, trash);
-        }
+        self.watch_place(&dir, trash);
         self.listings += 1;
         if trash {
             self.lister.request_trash(self.listings);
@@ -497,6 +495,9 @@ impl Filepad {
             Err(err) => {
                 self.show_error(format!("Can't open {}: {err}", dir.display()));
                 self.watch_place(&self.cwd.clone(), self.in_trash());
+                if keep.is_none() && !matches!(self.view, View::Settings(_)) {
+                    self.reload();
+                }
                 return;
             }
         };

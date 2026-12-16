@@ -229,6 +229,64 @@ fn a_cancelled_merge_never_deletes_a_file_renamed_over_its_partial_copy() {
 }
 
 #[test]
+fn moving_a_folder_onto_itself_through_a_link_keeps_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let alpha = tmp.path().join("alpha");
+    fs::create_dir_all(alpha.join("tree/inner/empty")).unwrap();
+    symlink(&alpha, tmp.path().join("beta")).unwrap();
+    let moved = move_to(
+        &alpha.join("tree"),
+        &tmp.path().join("beta/tree"),
+        true,
+        &mut no_progress(),
+    )
+    .unwrap();
+    assert_eq!(moved, Moved::default());
+    assert!(alpha.join("tree/inner/empty").is_dir());
+}
+
+#[test]
+fn a_folder_merge_stops_between_children_once_cancelled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("from");
+    fs::create_dir_all(from.join("sub")).unwrap();
+    for name in ["a", "b", "c", "sub/d", "sub/e"] {
+        write(&from.join(name), name);
+    }
+    let to = tmp.path().join("to");
+    fs::create_dir_all(to.join("sub")).unwrap();
+    let mut checks = 0;
+    let err = move_to(&from, &to, true, &mut |n| {
+        if n == 0 {
+            checks += 1;
+            if checks > 3 {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    let names = |dir: &Path| walk(dir);
+    let (moved, kept) = (names(&to), names(&from));
+    assert_eq!(moved.len() + kept.len(), 5);
+    assert!(!moved.is_empty() && !kept.is_empty());
+}
+
+fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+#[test]
 fn copy_skips_special_files() {
     let tmp = tempfile::tempdir().unwrap();
     let from = tree(tmp.path());
