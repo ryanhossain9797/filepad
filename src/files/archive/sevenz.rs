@@ -2,7 +2,7 @@ use std::fs::File;
 use std::path::Path;
 use std::time::SystemTime;
 
-use sevenz_rust2::{Archive, ArchiveReader, Password};
+use sevenz_rust2::{Archive, ArchiveReader, EntryDecision, Password};
 
 use super::{Error, Sink, Watched, enclosed};
 
@@ -41,10 +41,7 @@ pub(super) fn extract(
     let mut reader = ArchiveReader::new(File::open(archive)?, password_of(password))
         .map_err(|err| failure(err, password))?;
     let mut stopped = None;
-    let walked = reader.for_each_entries(|entry, data| {
-        if stopped.is_some() {
-            return Ok(false);
-        }
+    let walked = reader.for_each_entries_with_decision(|entry, data| {
         let step = (|| {
             sink.check()?;
             if entry.is_anti_item() {
@@ -70,10 +67,10 @@ pub(super) fn extract(
             Ok(())
         })();
         match step {
-            Ok(()) => Ok(true),
+            Ok(()) => Ok(EntryDecision::Continue),
             Err(err) => {
                 stopped = Some(err);
-                Ok(false)
+                Ok(EntryDecision::Stop)
             }
         }
     });
