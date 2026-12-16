@@ -1901,12 +1901,15 @@ fn a_named_pipe_named_like_a_program_is_never_run() {
     pad.press(B);
     let pipe = pad.path("pipe.run");
     let unblock = pipe.clone();
+    let (done, finished) = mpsc::channel::<()>();
     let watchdog = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(2));
-        let _ = fs::OpenOptions::new().read(true).write(true).open(unblock);
+        if finished.recv_timeout(Duration::from_secs(2)).is_err() {
+            let _ = fs::OpenOptions::new().read(true).write(true).open(unblock);
+        }
     });
     let started = Instant::now();
     pad.harness.state_mut().run_program(pipe, "pipe.run");
+    done.send(()).unwrap();
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(
         pad.notice().as_deref(),
@@ -1953,4 +1956,31 @@ fn a_folder_that_fails_to_open_refreshes_the_one_still_shown() {
         app.entries.iter().any(|e| e.name == "during.txt")
     });
     assert!(pad.notice().unwrap().starts_with("Can't open"));
+}
+
+fn home_fails(dir: &Path) -> std::io::Result<Vec<crate::files::entries::Entry>> {
+    if !dir.ends_with("alpha") {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    crate::files::entries::load_dir(dir)
+}
+
+#[test]
+fn a_gone_folder_whose_parent_cant_be_listed_doesnt_retry_forever() {
+    let mut pad = Pad::new(folders);
+    pad.press(A);
+    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, home_fails);
+    fs::remove_dir_all(pad.path("alpha")).unwrap();
+    let before = pad.app().listings;
+    for _ in 0..100 {
+        pad.harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        pad.app().listings - before <= 2,
+        "{}",
+        pad.app().listings - before
+    );
 }

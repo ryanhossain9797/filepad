@@ -495,7 +495,10 @@ impl Filepad {
             Err(err) => {
                 self.show_error(format!("Can't open {}: {err}", dir.display()));
                 self.watch_place(&self.cwd.clone(), self.in_trash());
-                if keep.is_none() && !matches!(self.view, View::Settings(_)) {
+                if keep.is_none()
+                    && !matches!(self.view, View::Settings(_))
+                    && (self.in_trash() || self.cwd.is_dir())
+                {
                     self.reload();
                 }
                 return;
