@@ -230,15 +230,16 @@ fn cancel_stops_a_copy_and_removes_what_it_partly_wrote() {
         conflict: Conflict::Fail,
     }
     .run(&mut report);
-    let Err(Error::Copy { source, .. }) = &result else {
+    let Err(err @ Error::Cancelled(_)) = &result else {
         panic!("{result:?}");
     };
-    assert_eq!(source.to_string(), "cancelled");
-    let [working, bytes, failed] = report.log.as_slice() else {
+    assert_eq!(err.to_string(), "Cancelled copying photos");
+    let [working, bytes, unfinished] = report.log.as_slice() else {
         panic!("{:?}", report.log);
     };
     assert_eq!(working, "0 Working");
-    assert!(bytes.ends_with(" bytes") && failed.starts_with("0 Failed"));
+    assert!(bytes.ends_with(" bytes"));
+    assert_eq!(unfinished, "0 Waiting");
     assert!(!to.exists(), "the partial copy was left behind");
     assert_eq!(read(&from.join("a.jpg")), "alpha");
 }
@@ -553,10 +554,344 @@ fn stop_takes_effect_inside_a_folder_merge() {
         conflict: Conflict::Overwrite,
     }
     .run(&mut StopWhileWorking { stopped: false });
-    assert!(
-        matches!(&result, Err(Error::Move { source, .. }) if source.get_ref().is_some_and(|e| e.downcast_ref::<crate::files::ops::Cancelled>().is_some())),
-        "{result:?}"
-    );
+    assert!(matches!(&result, Err(Error::Cancelled(_))), "{result:?}");
     assert_eq!(fs::read_dir(&from).unwrap().count(), 100);
     assert_eq!(fs::read_dir(&to).unwrap().count(), 0);
+}
+
+struct StopsWhen<F> {
+    when: F,
+    stopped: bool,
+    log: Vec<String>,
+}
+
+impl<F: FnMut(usize, &State) -> bool> super::Report for StopsWhen<F> {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        if self.stopped {
+            return Err(std::io::Error::other(crate::files::ops::Cancelled));
+        }
+        Ok(())
+    }
+
+    fn item(&mut self, index: usize, state: State) {
+        self.log.push(format!("{index} {state:?}"));
+        self.stopped |= (self.when)(index, &state);
+    }
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopped
+    }
+}
+
+fn stops_when<F: FnMut(usize, &State) -> bool>(when: F) -> StopsWhen<F> {
+    StopsWhen {
+        when,
+        stopped: false,
+        log: Vec::new(),
+    }
+}
+
+fn open_zip(path: &Path) {
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    zip.start_file("a.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    std::io::Write::write_all(&mut zip, b"alpha").unwrap();
+    zip.finish().unwrap();
+}
+
+#[test]
+fn a_failure_followed_by_stop_stays_a_failure_with_its_reason() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a.txt"), tmp.path().join("b.txt"));
+    fs::write(&a, "alpha").unwrap();
+    fs::write(&b, "beta").unwrap();
+    fs::create_dir(tmp.path().join("to")).unwrap();
+    fs::write(tmp.path().join("to/b.txt"), "taken").unwrap();
+    let mut report = stops_when(|_, state| matches!(state, State::Failed(_)));
+    let result = Operation::Copy {
+        pairs: vec![
+            (a, tmp.path().join("to/a.txt")),
+            (b, tmp.path().join("to/b.txt")),
+        ],
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    let Err(Error::Copy { source, .. }) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(source.kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(report.stopped);
+    assert_eq!(report.log[..3], ["0 Working", "0 Done", "1 Working"]);
+    assert!(report.log[3].starts_with("1 Failed("), "{:?}", report.log);
+    assert_eq!(read(&tmp.path().join("to/a.txt")), "alpha");
+    assert_eq!(read(&tmp.path().join("to/b.txt")), "taken");
+}
+
+#[test]
+fn a_success_followed_by_stop_stays_a_success() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a.txt");
+    fs::write(&a, "alpha").unwrap();
+    let mut report = stops_when(|_, state| *state == State::Done);
+    let result = Operation::Copy {
+        pairs: vec![(a, tmp.path().join("b.txt"))],
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    assert_eq!(result.unwrap(), "Copied a.txt");
+    assert!(report.stopped);
+}
+
+#[test]
+fn a_stop_after_another_archive_failed_is_still_a_stop() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("bad.zip"), "not a zip").unwrap();
+    open_zip(&tmp.path().join("open.zip"));
+    let mut report = stops_when(|index, state| index == 1 && *state == State::Working);
+    let result = Operation::Extract {
+        archives: vec![tmp.path().join("bad.zip"), tmp.path().join("open.zip")],
+        into: tmp.path().to_path_buf(),
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    let Err(err @ Error::Cancelled(_)) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(err.to_string(), "Cancelled extracting 2 items");
+    assert_eq!(
+        report.log,
+        [
+            "0 Working",
+            "0 Failed(\"not an archive Filepad can extract\")",
+            "1 Working",
+            "1 Waiting",
+        ]
+    );
+    let mut left: Vec<_> = fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["bad.zip", "open.zip"]);
+}
+
+fn release() -> crate::update::Release {
+    crate::update::Release {
+        version: "9.9.9".to_owned(),
+        appimage: None,
+        sums: None,
+        signature: None,
+        highlights: Vec::new(),
+    }
+}
+
+#[test]
+fn a_failed_update_shows_its_failure_even_after_stop() {
+    let mut report = stops_when(|_, _| false);
+    report.stopped = true;
+    let result = super::updated(
+        &release(),
+        Err(crate::update::install::Error::BadChecksum),
+        &mut report,
+    );
+    let Err(Error::Update(why)) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(why, "the download doesn't match its signed checksum");
+    assert_eq!(
+        report.log,
+        ["0 Failed(\"the download doesn't match its signed checksum\")"]
+    );
+}
+
+#[test]
+fn a_stopped_download_is_a_stop() {
+    let mut report = stops_when(|_, _| false);
+    let stopped = std::io::Error::other(crate::files::ops::Cancelled);
+    let result = super::updated(
+        &release(),
+        Err(crate::update::install::Error::Io(stopped)),
+        &mut report,
+    );
+    assert!(result.is_err_and(|err| err.is_cancelled()));
+    assert_eq!(report.log, ["0 Waiting"]);
+}
+
+#[test]
+fn stop_while_asked_for_a_password_ends_the_extract() {
+    let tmp = tempfile::tempdir().unwrap();
+    let task = Task::start(locked_and_open(tmp.path()), egui::Context::default());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut states = vec![State::Waiting; 2];
+    let result = 'finished: loop {
+        for event in task.poll() {
+            match event {
+                Event::Item(index, state) => states[index] = state,
+                Event::Password { .. } => task.cancel(),
+                Event::Finished(result) => break 'finished result,
+                Event::Bytes { .. } => {}
+            }
+        }
+        assert!(Instant::now() < deadline, "the prompt never let go");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let Err(err @ Error::Cancelled(_)) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(err.to_string(), "Cancelled extracting 2 items");
+    assert_eq!(states[1], State::As("open".to_owned()));
+    assert!(!tmp.path().join("locked").exists());
+}
+
+#[test]
+fn stopping_a_compress_is_a_stop_and_leaves_no_zip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a.txt");
+    fs::write(&a, "alpha").unwrap();
+    let to = tmp.path().join("a.zip");
+    let mut report = stops_when(|_, state| *state == State::Working);
+    let result = Operation::Compress {
+        items: vec![a],
+        to: to.clone(),
+    }
+    .run(&mut report);
+    let Err(err @ Error::Cancelled(_)) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(err.to_string(), "Cancelled compressing a.txt");
+    assert_eq!(report.log, ["0 Working", "0 Waiting"]);
+    assert!(!to.exists());
+}
+
+struct StopsAfterChecks {
+    checks: std::cell::Cell<usize>,
+    after: usize,
+}
+
+impl super::Report for StopsAfterChecks {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn item(&mut self, _: usize, _: State) {}
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.checks.set(self.checks.get() + 1);
+        self.checks.get() > self.after
+    }
+}
+
+#[test]
+fn a_merge_stopped_partway_keeps_what_moved_and_says_it_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("source/other");
+    fs::create_dir_all(&from).unwrap();
+    for i in 0..20 {
+        fs::write(from.join(format!("{i}.txt")), i.to_string()).unwrap();
+    }
+    let to = tmp.path().join("target/other");
+    fs::create_dir_all(&to).unwrap();
+    let mut report = StopsAfterChecks {
+        checks: std::cell::Cell::new(0),
+        after: 6,
+    };
+    let result = Operation::Move {
+        pairs: vec![(from.clone(), to.clone())],
+        conflict: Conflict::Overwrite,
+    }
+    .run(&mut report);
+    assert!(matches!(&result, Err(Error::Cancelled(_))), "{result:?}");
+    let names = |dir: &Path| -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    let (moved, left) = (names(&to), names(&from));
+    assert_eq!((moved.len(), left.len()), (5, 15));
+    for name in moved {
+        assert!(!left.contains(&name));
+        assert_eq!(read(&to.join(&name)), name.trim_end_matches(".txt"));
+    }
+}
+
+struct StopsAfterCalls {
+    calls: usize,
+    after: usize,
+    log: Vec<String>,
+}
+
+impl super::Report for StopsAfterCalls {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        self.calls += 1;
+        if self.calls > self.after {
+            return Err(std::io::Error::other(crate::files::ops::Cancelled));
+        }
+        Ok(())
+    }
+
+    fn item(&mut self, index: usize, state: State) {
+        self.log.push(format!("{index} {state:?}"));
+    }
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.calls > self.after
+    }
+}
+
+fn tar_with_a_broken_second_header(path: &Path) {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (name, text) in [("a.txt", "alpha"), ("b.txt", "beta")] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(text.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, name, text.as_bytes())
+            .unwrap();
+    }
+    let mut bytes = builder.into_inner().unwrap();
+    bytes[1024] ^= 0xff;
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn a_broken_tar_header_read_before_stop_stays_a_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("broken.tar");
+    tar_with_a_broken_second_header(&archive);
+    let mut report = StopsAfterCalls {
+        calls: 0,
+        after: 2,
+        log: Vec::new(),
+    };
+    let result = Operation::Extract {
+        archives: vec![archive],
+        into: tmp.path().to_path_buf(),
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    let Err(Error::Extract { source, .. }) = &result else {
+        panic!("{result:?}");
+    };
+    let why = source.to_string();
+    assert!(why.contains("checksum"), "{why}");
+    assert_eq!(
+        report.log,
+        ["0 Working".to_owned(), format!("0 Failed({why:?})")]
+    );
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert_eq!(left.len(), 1);
 }

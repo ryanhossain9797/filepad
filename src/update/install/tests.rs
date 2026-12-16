@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use super::{Error, Fetch, checksum, install, is_appimage, self_check, verified};
 use crate::files::operation::{Report, State};
+use crate::files::ops;
 use crate::update::{Asset, Release, appimage_name};
 
 struct Served(HashMap<String, Vec<u8>>);
@@ -35,7 +36,7 @@ impl Report for Seen {
     fn bytes(&mut self, done: u64, total: u64) -> io::Result<()> {
         self.bytes.push((done, total));
         if self.stop {
-            return Err(io::Error::other("stopped"));
+            return Err(io::Error::other(ops::Cancelled));
         }
         Ok(())
     }
@@ -229,7 +230,7 @@ fn stopping_removes_the_partial_download() {
         ..Seen::default()
     };
     let (result, dir) = installed(&served(b"app", sums, signature), &signer, &mut seen);
-    assert!(matches!(result, Err(Error::Io(_))), "{result:?}");
+    assert!(result.is_err_and(|err| err.is_cancelled()));
     untouched(dir.path());
 }
 

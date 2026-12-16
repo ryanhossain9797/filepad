@@ -174,6 +174,13 @@ impl Operation {
     }
 
     pub fn run(&self, report: &mut dyn Report) -> Result<String, Error> {
+        match self.written(report) {
+            Err(err) if err.is_cancelled() => Err(self.cancelled()),
+            result => result,
+        }
+    }
+
+    fn written(&self, report: &mut dyn Report) -> Result<String, Error> {
         let result = self.work(report);
         let Some(folder) = self.writes_into() else {
             return result;
@@ -270,7 +277,7 @@ impl Operation {
                         ))
                     }
                     Err(source) => {
-                        report.item(0, State::Failed(source.to_string()));
+                        report.item(0, failed(source.is_cancelled(), source.to_string()));
                         Err(Error::Compress { subject, source })
                     }
                 }
@@ -284,23 +291,44 @@ impl Operation {
                     update::install::KEYS,
                     report,
                 );
-                match installed {
-                    Ok(()) => {
-                        report.item(0, State::Done);
-                        Ok(format!("Updated to Filepad {}", release.version))
-                    }
-                    Err(_) if report.stopped() => Err(self.cancelled()),
-                    Err(why) => {
-                        report.item(0, State::Failed(why.to_string()));
-                        Err(Error::Update(why.to_string()))
-                    }
-                }
+                updated(release, installed, report)
             }
         }
     }
 }
 
+fn updated(
+    release: &Release,
+    installed: Result<(), update::install::Error>,
+    report: &mut dyn Report,
+) -> Result<String, Error> {
+    match installed {
+        Ok(()) => {
+            report.item(0, State::Done);
+            Ok(format!("Updated to Filepad {}", release.version))
+        }
+        Err(why) => {
+            let cancelled = why.is_cancelled();
+            report.item(0, failed(cancelled, why.to_string()));
+            Err(if cancelled {
+                Error::Cancelled(String::new())
+            } else {
+                Error::Update(why.to_string())
+            })
+        }
+    }
+}
+
 impl Error {
+    pub fn is_cancelled(&self) -> bool {
+        match self {
+            Error::Cancelled(_) => true,
+            Error::Copy { source, .. } | Error::Move { source, .. } => ops::is_cancelled(source),
+            Error::Compress { source, .. } | Error::Extract { source, .. } => source.is_cancelled(),
+            _ => false,
+        }
+    }
+
     pub fn reason(&self) -> String {
         match self {
             Error::Trash { source, .. } => source.to_string(),
@@ -363,12 +391,20 @@ fn one_by_one<T>(
         match act(item) {
             Ok(()) => report.item(i, State::Done),
             Err(err) => {
-                report.item(i, State::Failed(err.reason()));
+                report.item(i, failed(err.is_cancelled(), err.reason()));
                 return Err(err);
             }
         }
     }
     Ok(())
+}
+
+fn failed(cancelled: bool, reason: String) -> State {
+    if cancelled {
+        State::Waiting
+    } else {
+        State::Failed(reason)
+    }
 }
 
 fn go_on(report: &dyn Report) -> Result<(), Error> {
@@ -440,7 +476,7 @@ fn transfer(
                 report.item(i, state);
             }
             Err(source) => {
-                report.item(i, State::Failed(source.to_string()));
+                report.item(i, failed(ops::is_cancelled(&source), source.to_string()));
                 let name = name(from);
                 return Err(if copy {
                     Error::Copy { name, source }
@@ -489,13 +525,17 @@ impl<'a> Extracted<'a> {
         path: &'a Path,
         result: Result<archive::Extracted, archive::Error>,
         report: &mut dyn Report,
-    ) {
+    ) -> Result<(), Error> {
         match result {
             Ok(out) => {
                 self.links += out.skipped_links;
                 self.special += out.skipped_special;
                 report.item(index, State::As(name(&out.output)));
                 self.outputs.push((path, out.output));
+            }
+            Err(source) if source.is_cancelled() => {
+                report.item(index, State::Waiting);
+                return Err(Error::Cancelled(String::new()));
             }
             Err(source) => {
                 report.item(index, State::Failed(source.to_string()));
@@ -505,6 +545,7 @@ impl<'a> Extracted<'a> {
                 });
             }
         }
+        Ok(())
     }
 
     fn finish(self) -> Result<String, Error> {
@@ -567,7 +608,7 @@ fn extract_all(
                 report.item(i, State::Locked);
                 locked.push(i);
             }
-            result => outcome.record(i, path, result, report),
+            result => outcome.record(i, path, result, report)?,
         }
     }
     for i in locked {
@@ -588,7 +629,7 @@ fn extract_all(
                     wrong = true;
                 }
                 result => {
-                    outcome.record(i, path, result, report);
+                    outcome.record(i, path, result, report)?;
                     break;
                 }
             }

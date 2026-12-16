@@ -38,21 +38,7 @@ impl Task {
         };
         thread::Builder::new()
             .name("file-operation".into())
-            .spawn(move || {
-                let (verb, count) = (operation.verb(), operation.items().len());
-                let items = if count == 1 { "item" } else { "items" };
-                log::info!("{verb} {count} {items}");
-                let result = guarded(&operation.subject(), || operation.run(&mut worker));
-                let result = match result {
-                    Err(_) if worker.cancelled() => Err(operation.cancelled()),
-                    result => result,
-                };
-                match &result {
-                    Ok(_) => log::info!("{verb} finished"),
-                    Err(why) => log::warn!("{verb} failed: {}", why.nameless()),
-                }
-                worker.send(Event::Finished(result));
-            })
+            .spawn(move || work(&operation, &mut worker))
             .expect("failed to spawn the file operation thread");
         Self {
             events,
@@ -110,10 +96,6 @@ impl Report for Worker {
     }
 
     fn item(&mut self, index: usize, state: State) {
-        let state = match state {
-            State::Failed(_) if self.cancelled() => State::Waiting,
-            state => state,
-        };
         self.send(Event::Item(index, state));
     }
 
@@ -131,6 +113,18 @@ impl Report for Worker {
     }
 }
 
+fn work(operation: &Operation, worker: &mut Worker) {
+    let (verb, count) = (operation.verb(), operation.items().len());
+    let items = if count == 1 { "item" } else { "items" };
+    log::info!("{verb} {count} {items}");
+    let result = guarded(&operation.subject(), || operation.run(worker));
+    match &result {
+        Ok(_) => log::info!("{verb} finished"),
+        Err(why) => log::warn!("{verb} failed: {}", why.nameless()),
+    }
+    worker.send(Event::Finished(result));
+}
+
 pub(super) fn guarded(
     subject: &str,
     run: impl FnOnce() -> Result<String, Error>,
@@ -141,3 +135,6 @@ pub(super) fn guarded(
         })
     })
 }
+
+#[cfg(test)]
+mod tests;
