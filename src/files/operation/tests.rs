@@ -515,3 +515,48 @@ fn what_stayed_behind_is_noted() {
     assert_eq!(super::left_note(false), "");
     assert_eq!(super::left_note(true), " (some items stayed behind)");
 }
+
+struct StopWhileWorking {
+    stopped: bool,
+}
+
+impl super::Report for StopWhileWorking {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn item(&mut self, _: usize, state: State) {
+        self.stopped |= matches!(state, State::Working);
+    }
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopped
+    }
+}
+
+#[test]
+fn stop_takes_effect_inside_a_folder_merge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("source/other");
+    fs::create_dir_all(&from).unwrap();
+    for i in 0..100 {
+        fs::write(from.join(format!("{i}.txt")), "x").unwrap();
+    }
+    let to = tmp.path().join("target/other");
+    fs::create_dir_all(&to).unwrap();
+    let result = Operation::Move {
+        pairs: vec![(from.clone(), to.clone())],
+        conflict: Conflict::Overwrite,
+    }
+    .run(&mut StopWhileWorking { stopped: false });
+    assert!(
+        matches!(&result, Err(Error::Move { source, .. }) if source.get_ref().is_some_and(|e| e.downcast_ref::<crate::files::ops::Cancelled>().is_some())),
+        "{result:?}"
+    );
+    assert_eq!(fs::read_dir(&from).unwrap().count(), 100);
+    assert_eq!(fs::read_dir(&to).unwrap().count(), 0);
+}

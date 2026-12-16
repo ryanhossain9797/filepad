@@ -300,7 +300,9 @@ impl Filepad {
             return;
         };
         let is_copy = staged.op == StageOp::Copy;
-        if staged.from_dir == self.cwd && !(is_copy && conflict == Conflict::Rename) {
+        if ops::same_folder(&staged.from_dir, &self.cwd)
+            && !(is_copy && conflict == Conflict::Rename)
+        {
             self.show_info(format!("{} already here", staged.title()));
             return;
         }

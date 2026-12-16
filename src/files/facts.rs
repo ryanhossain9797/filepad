@@ -62,7 +62,8 @@ impl Facts {
                 || has_extension(path, &["ts"]),
             archive: archive::named_like_archive(path),
             viewable: entry.viewable(),
-            program: entry.runnable || file_type::names_program(path),
+            program: entry.runnable
+                || (entry.executable != Some(true) && file_type::names_program(path)),
             executable: entry.executable,
             launcher: has_extension(path, &LAUNCHERS),
         }

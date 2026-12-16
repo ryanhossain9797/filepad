@@ -20,6 +20,7 @@ const CHANGES: WatchFlags = WatchFlags::ATTRIB
     .union(WatchFlags::MOVE_SELF)
     .union(WatchFlags::ONLYDIR);
 const NONE: i32 = -1;
+const GONE: ReadFlags = ReadFlags::DELETE_SELF.union(ReadFlags::IGNORED);
 
 pub struct Watcher {
     fd: Arc<OwnedFd>,
@@ -55,6 +56,10 @@ impl Watcher {
         self.current.store(wd, Ordering::Relaxed);
         Ok(())
     }
+
+    pub fn watching(&self) -> bool {
+        self.current.load(Ordering::Relaxed) != NONE
+    }
 }
 
 impl Drop for Watcher {
@@ -85,7 +90,16 @@ fn read_events(events: &OwnedFd, stop: &OwnedFd, watched: &AtomicI32, on_change:
         loop {
             match reader.next() {
                 Ok(event) => {
-                    if counts(event.wd(), event.events(), watched.load(Ordering::Relaxed)) {
+                    let current = watched.load(Ordering::Relaxed);
+                    if event.wd() == current && event.events().intersects(GONE) {
+                        let _ = watched.compare_exchange(
+                            current,
+                            NONE,
+                            Ordering::Relaxed,
+                            Ordering::Relaxed,
+                        );
+                    }
+                    if counts(event.wd(), event.events(), current) {
                         on_change();
                     }
                 }
@@ -101,3 +115,6 @@ fn counts(wd: i32, flags: ReadFlags, current: i32) -> bool {
     flags.contains(ReadFlags::QUEUE_OVERFLOW)
         || (wd == current && !flags.contains(ReadFlags::IGNORED))
 }
+
+#[cfg(test)]
+mod tests;

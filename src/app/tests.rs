@@ -1861,3 +1861,126 @@ fn a_folder_that_fails_to_open_leaves_the_shown_one_watched() {
         app.entries.iter().any(|e| e.name == "late.txt")
     });
 }
+
+#[test]
+fn pasting_a_folder_back_through_a_link_to_its_own_folder_keeps_it() {
+    let mut pad = Pad::new(|home| {
+        fs::create_dir_all(home.join("alpha/empty")).unwrap();
+        std::os::unix::fs::symlink("alpha", home.join("beta")).unwrap();
+    });
+    pad.press(A);
+    assert_eq!(pad.selected_name(), "empty");
+    pad.press(Start);
+    pad.pick("Cut");
+    pad.press(A);
+    assert!(pad.app().staged.is_some());
+    pad.presses(&[B, Right, A]);
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+    pad.go_to_action(Action::Clipboard);
+    pad.press(A);
+    assert!(pad.stage_popup_open());
+    pad.press(A);
+    pad.settle();
+    assert!(pad.path("alpha/empty").is_dir());
+    assert_eq!(pad.notice().as_deref(), Some("empty already here"));
+}
+
+#[test]
+fn a_named_pipe_named_like_a_program_is_never_run() {
+    let mut pad = Pad::new(|home| {
+        let made = std::process::Command::new("mkfifo")
+            .args(["-m", "700"])
+            .arg(home.join("pipe.run"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+    });
+    assert_eq!(pad.selected_name(), "pipe.run");
+    pad.press(Start);
+    assert!(!pad.item_popup().unwrap().enabled_labels().contains(&"Run"));
+    pad.press(B);
+    let pipe = pad.path("pipe.run");
+    let unblock = pipe.clone();
+    let (done, finished) = mpsc::channel::<()>();
+    let watchdog = std::thread::spawn(move || {
+        if finished.recv_timeout(Duration::from_secs(2)).is_err() {
+            let _ = fs::OpenOptions::new().read(true).write(true).open(unblock);
+        }
+    });
+    let started = Instant::now();
+    pad.harness.state_mut().run_program(pipe, "pipe.run");
+    done.send(()).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Couldn't run pipe.run: it isn't a regular file")
+    );
+    watchdog.join().unwrap();
+}
+
+#[test]
+fn a_folder_replaced_while_open_keeps_updating() {
+    let mut pad = Pad::new(folders);
+    pad.press(Right);
+    pad.press(A);
+    assert_eq!(pad.app().cwd, pad.path("beta"));
+    fs::rename(pad.path("beta"), pad.path("old")).unwrap();
+    fs::create_dir(pad.path("beta")).unwrap();
+    fs::write(pad.path("beta/one"), "1").unwrap();
+    pad.until("the replacement's file to show", |app| {
+        app.entries.iter().any(|e| e.name == "one")
+    });
+    fs::write(pad.path("beta/two"), "2").unwrap();
+    pad.until("a later file to show", |app| {
+        app.entries.iter().any(|e| e.name == "two")
+    });
+}
+
+fn beta_fails_after_a_change(dir: &Path) -> std::io::Result<Vec<crate::files::entries::Entry>> {
+    if dir.ends_with("beta") {
+        fs::write(dir.parent().unwrap().join("during.txt"), "x").unwrap();
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    crate::files::entries::load_dir(dir)
+}
+
+#[test]
+fn a_folder_that_fails_to_open_refreshes_the_one_still_shown() {
+    let mut pad = Pad::new(folders);
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister =
+        crate::files::listing::Lister::spawn_with(ctx, beta_fails_after_a_change);
+    pad.presses(&[Right, A]);
+    assert_eq!(pad.app().cwd, pad.home.path());
+    pad.until("the file made meanwhile to show", |app| {
+        app.entries.iter().any(|e| e.name == "during.txt")
+    });
+    assert!(pad.notice().unwrap().starts_with("Can't open"));
+}
+
+fn home_fails(dir: &Path) -> std::io::Result<Vec<crate::files::entries::Entry>> {
+    if !dir.ends_with("alpha") {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    crate::files::entries::load_dir(dir)
+}
+
+#[test]
+fn a_gone_folder_whose_parent_cant_be_listed_doesnt_retry_forever() {
+    let mut pad = Pad::new(folders);
+    pad.press(A);
+    assert_eq!(pad.app().cwd, pad.path("alpha"));
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, home_fails);
+    fs::remove_dir_all(pad.path("alpha")).unwrap();
+    let before = pad.app().listings;
+    for _ in 0..100 {
+        pad.harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        pad.app().listings - before <= 2,
+        "{}",
+        pad.app().listings - before
+    );
+}

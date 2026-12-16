@@ -65,6 +65,11 @@ impl From<IntoItself> for io::Error {
     }
 }
 
+pub fn same_folder(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!((fs::metadata(a), fs::metadata(b)), (Ok(a), Ok(b)) if a.is_dir() && native::same_entry(&a, &b))
+}
+
 pub fn is_inside(path: &Path, folder: &Path) -> bool {
     if !fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir()) {
         return false;
@@ -212,6 +217,9 @@ pub struct NoPermissions;
 
 pub fn is_script(path: &Path) -> bool {
     let mut start = [0u8; 2];
+    if !fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
+        return false;
+    }
     file_type::names_shell_script(path)
         || File::open(path)
             .and_then(|mut f| f.read_exact(&mut start))
@@ -296,11 +304,15 @@ pub fn move_to(
     if overwrite {
         let source = fs::symlink_metadata(from)?;
         if let Ok(existing) = fs::symlink_metadata(to) {
+            if existing.is_dir() && native::same_entry(&source, &existing) {
+                return Ok(Moved::default());
+            }
             check_replaceable(&source, &existing)?;
             if existing.is_dir() {
                 let mut moved = Moved::default();
                 for entry in fs::read_dir(from)? {
                     let entry = entry?;
+                    progress(0)?;
                     let child =
                         move_to(&entry.path(), &to.join(entry.file_name()), true, progress)?;
                     moved.skipped += child.skipped;

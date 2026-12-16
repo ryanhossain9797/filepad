@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::message::{Answer, Message, Pending};
@@ -27,6 +28,10 @@ fn warning(program: PathBuf, name: &str) -> Message {
 impl Filepad {
     pub(super) fn run_program(&mut self, program: PathBuf, name: &str) {
         self.leave_select_mode();
+        if !fs::metadata(&program).is_ok_and(|meta| meta.is_file()) {
+            self.show_error(format!("Couldn't run {name}: it isn't a regular file"));
+            return;
+        }
         if ops::is_script(&program) {
             self.run_script(&program, name);
             return;
