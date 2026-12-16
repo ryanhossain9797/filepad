@@ -122,7 +122,9 @@ impl Filepad {
             Outcome::Stay => {}
             Outcome::Close => self.close_overlay(),
             Outcome::Run(action) => {
-                if let Overlay::Item(menu) = self.take_overlay() {
+                if let Overlay::Item(menu) = self.take_overlay()
+                    && self.menu_entries(&menu.targets).len() == menu.targets.len()
+                {
                     self.run(action, menu.targets);
                 }
             }

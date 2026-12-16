@@ -133,3 +133,43 @@ fn a_refresh_keeps_the_ticks_that_survive_and_drops_the_rest() {
     let ticked: Vec<&PathBuf> = pad.app().selected.iter().collect();
     assert_eq!(ticked, [&pad.path("c.txt")]);
 }
+
+fn staged_names(pad: &Pad) -> Vec<String> {
+    pad.app()
+        .staged
+        .as_ref()
+        .map(|staged| staged.items.iter().map(|e| e.name.clone()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn confirming_a_popup_whose_target_just_went_does_nothing_but_close_it() {
+    let mut pad = Pad::new(files);
+    highlight(&mut pad, "alpha");
+    pad.press(Start);
+    pad.pick("Copy");
+    pad.press(A);
+    assert_eq!(staged_names(&pad), ["alpha"]);
+    highlight(&mut pad, "beta");
+    pad.press(Start);
+    pad.pick("Copy");
+    fs::remove_dir(pad.path("beta")).unwrap();
+    pad.harness.state_mut().reload();
+    let ctx = pad.harness.ctx.clone();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while pad.app().browser.pending().is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the listing"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        pad.harness.state_mut().poll_listing(&ctx);
+    }
+    assert!(pad.item_popup().is_some());
+    for pressed in [true, false] {
+        pad.buttons.send(PadEvent { button: A, pressed }).unwrap();
+        pad.harness.step();
+    }
+    assert!(pad.item_popup().is_none());
+    assert_eq!(staged_names(&pad), ["alpha"]);
+}
