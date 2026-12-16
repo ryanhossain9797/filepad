@@ -27,20 +27,27 @@ pub(super) struct Keep {
     pub scroll: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Intent {
-    Open,
-    Refresh(Keep),
+    Open {
+        select: Option<PathBuf>,
+        focus: Focus,
+    },
+    Refresh,
 }
 
 pub(super) struct Request {
     pub id: u64,
     pub dir: PathBuf,
     pub trash: bool,
-    pub select: Option<PathBuf>,
     pub intent: Intent,
     pub since: Instant,
-    pub focus: Focus,
+}
+
+impl Request {
+    pub fn opens(&self) -> bool {
+        matches!(self.intent, Intent::Open { .. })
+    }
 }
 
 pub(super) struct Cursor {
@@ -146,7 +153,7 @@ impl Browser {
     }
 
     pub fn opening(&self) -> Option<&Request> {
-        self.pending.as_ref().filter(|r| r.intent == Intent::Open)
+        self.pending.as_ref().filter(|r| r.opens())
     }
 
     pub fn shown(&self) -> bool {
@@ -167,17 +174,12 @@ impl Browser {
         now: Instant,
     ) {
         self.mount = None;
-        self.issue(dir, trash, select, Intent::Open, focus, now);
+        self.issue(dir, trash, Intent::Open { select, focus }, now);
     }
 
-    pub fn refresh(
-        &mut self,
-        cursor: Cursor,
-        now: Instant,
-        mut exists: impl FnMut(&Path) -> bool,
-    ) -> Refresh {
+    pub fn refresh(&mut self, now: Instant, mut exists: impl FnMut(&Path) -> bool) -> Refresh {
         match &self.pending {
-            Some(request) if request.intent == Intent::Open => return Refresh::Skip,
+            Some(request) if request.opens() => return Refresh::Skip,
             Some(_) => {
                 self.again = true;
                 return Refresh::Skip;
@@ -193,36 +195,18 @@ impl Browser {
             while !exists(&dir) && dir.pop() {}
             return Refresh::Climb(dir);
         }
-        let focus = cursor.keep.focus;
-        self.issue(
-            self.dir.clone(),
-            trash,
-            cursor.highlighted,
-            Intent::Refresh(cursor.keep),
-            focus,
-            now,
-        );
+        self.issue(self.dir.clone(), trash, Intent::Refresh, now);
         Refresh::List
     }
 
-    fn issue(
-        &mut self,
-        dir: PathBuf,
-        trash: bool,
-        select: Option<PathBuf>,
-        intent: Intent,
-        focus: Focus,
-        now: Instant,
-    ) {
+    fn issue(&mut self, dir: PathBuf, trash: bool, intent: Intent, now: Instant) {
         self.issued += 1;
         self.pending = Some(Request {
             id: self.issued,
             dir,
             trash,
-            select,
             intent,
             since: now,
-            focus,
         });
         self.again = false;
     }
@@ -236,9 +220,7 @@ impl Browser {
     }
 
     pub fn recovers(&self, failed: &Request, exists: impl FnOnce(&Path) -> bool) -> bool {
-        failed.intent == Intent::Open
-            && !self.in_settings()
-            && (self.in_trash() || exists(&self.dir))
+        failed.opens() && !self.in_settings() && (self.in_trash() || exists(&self.dir))
     }
 
     pub fn arrive(
@@ -250,19 +232,13 @@ impl Browser {
         cursor: Cursor,
     ) -> Arrival {
         let Request {
-            dir,
-            trash,
-            mut select,
-            mut intent,
-            focus,
-            ..
+            dir, trash, intent, ..
         } = request;
-        if let Intent::Refresh(_) = intent
-            && dir == self.dir
-        {
-            select = cursor.highlighted;
-            intent = Intent::Refresh(cursor.keep);
-        }
+        let now = cursor.keep;
+        let (select, asked_from) = match intent {
+            Intent::Open { select, focus } => (select, Some(focus)),
+            Intent::Refresh => (cursor.highlighted, None),
+        };
         let same_place = dir == self.dir
             && match self.view {
                 View::Folder => !trash,
@@ -281,22 +257,21 @@ impl Browser {
                     .position(|e| e.kind != Kind::Parent && &e.path == path)
             })
             .or_else(|| entries.iter().position(|e| e.kind != Kind::Parent));
-        let (restore, focus) = match intent {
-            Intent::Refresh(keep) => {
-                let kept = entry
-                    .and_then(|i| entries.get(i))
-                    .is_some_and(|e| select.as_ref() == Some(&e.path));
-                let restore = if kept {
-                    Restore::Scroll(keep.scroll)
-                } else {
-                    Restore::Tile(keep.sel)
-                };
-                (restore, Some(keep.focus))
-            }
-            Intent::Open => (
+        let (restore, focus) = if let Some(asked) = asked_from {
+            (
                 Restore::Nothing,
-                (cursor.keep.focus == focus).then_some(Focus::Grid),
-            ),
+                (now.focus == asked).then_some(Focus::Grid),
+            )
+        } else {
+            let kept = entry
+                .and_then(|i| entries.get(i))
+                .is_some_and(|e| select.as_ref() == Some(&e.path));
+            let restore = if kept {
+                Restore::Scroll(now.scroll)
+            } else {
+                Restore::Tile(now.sel)
+            };
+            (restore, Some(now.focus))
         };
         self.view = if trash {
             View::Trash(folder.trashed)

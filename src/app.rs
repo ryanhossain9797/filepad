@@ -592,8 +592,7 @@ impl Filepad {
     }
 
     fn reload(&mut self) {
-        let cursor = self.cursor();
-        match self.browser.refresh(cursor, Instant::now(), Path::is_dir) {
+        match self.browser.refresh(Instant::now(), Path::is_dir) {
             Refresh::Skip => {}
             Refresh::Climb(dir) => self.open(dir, None),
             Refresh::List => self.send_listing(),
