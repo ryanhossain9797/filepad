@@ -31,12 +31,24 @@ fn extract(pad: &mut Pad, archive: &str) {
     pad.harness.state_mut().start(operation);
 }
 
-fn release(pad: &Pad) -> JoinHandle<()> {
+fn release(pad: &Pad, bytes: Vec<u8>) -> JoinHandle<()> {
     let fifo = pad.path("slow.tar");
     std::thread::spawn(move || {
         let mut writer = fs::OpenOptions::new().write(true).open(fifo).unwrap();
-        writer.write_all(&[1; 600]).unwrap();
+        writer.write_all(&bytes).unwrap();
     })
+}
+
+fn a_tar() -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(5);
+    header.set_mode(0o644);
+    header.set_cksum();
+    builder
+        .append_data(&mut header, "a.txt", &b"alpha"[..])
+        .unwrap();
+    builder.into_inner().unwrap()
 }
 
 fn until_shown(pad: &mut Pad) {
@@ -126,7 +138,7 @@ fn cancel_asks_first_and_then_shows_what_wasnt_done() {
     pad.presses(&[A, Right, A]);
     assert!(matches!(mover(&pad).unwrap().phase, Phase::Stopping));
 
-    let writer = release(&pad);
+    let writer = release(&pad, a_tar());
     until_ended(&mut pad);
     writer.join().unwrap();
     let mover = mover(&pad).unwrap();
@@ -146,7 +158,7 @@ fn a_failure_stays_on_the_mover_with_each_items_state() {
     pad.harness.state_mut().inhibit = Some(inhibit);
     extract(&mut pad, "slow.tar");
     until_shown(&mut pad);
-    let writer = release(&pad);
+    let writer = release(&pad, vec![1; 600]);
     until_ended(&mut pad);
     writer.join().unwrap();
     let mover = mover(&pad).unwrap();

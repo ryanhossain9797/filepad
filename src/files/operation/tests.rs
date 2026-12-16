@@ -822,3 +822,76 @@ fn a_merge_stopped_partway_keeps_what_moved_and_says_it_stopped() {
         assert_eq!(read(&to.join(&name)), name.trim_end_matches(".txt"));
     }
 }
+
+struct StopsAfterCalls {
+    calls: usize,
+    after: usize,
+    log: Vec<String>,
+}
+
+impl super::Report for StopsAfterCalls {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        self.calls += 1;
+        if self.calls > self.after {
+            return Err(std::io::Error::other(crate::files::ops::Cancelled));
+        }
+        Ok(())
+    }
+
+    fn item(&mut self, index: usize, state: State) {
+        self.log.push(format!("{index} {state:?}"));
+    }
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.calls > self.after
+    }
+}
+
+fn tar_with_a_broken_second_header(path: &Path) {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (name, text) in [("a.txt", "alpha"), ("b.txt", "beta")] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(text.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, name, text.as_bytes())
+            .unwrap();
+    }
+    let mut bytes = builder.into_inner().unwrap();
+    bytes[1024] ^= 0xff;
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn a_broken_tar_header_read_before_stop_stays_a_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("broken.tar");
+    tar_with_a_broken_second_header(&archive);
+    let mut report = StopsAfterCalls {
+        calls: 0,
+        after: 2,
+        log: Vec::new(),
+    };
+    let result = Operation::Extract {
+        archives: vec![archive],
+        into: tmp.path().to_path_buf(),
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    let Err(Error::Extract { source, .. }) = &result else {
+        panic!("{result:?}");
+    };
+    let why = source.to_string();
+    assert!(why.contains("checksum"), "{why}");
+    assert_eq!(
+        report.log,
+        ["0 Working".to_owned(), format!("0 Failed({why:?})")]
+    );
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert_eq!(left.len(), 1);
+}

@@ -18,8 +18,8 @@ pub(super) fn extract(
     let stream = compression.open(archive, position).map_err(&blame)?;
     let mut tar = Archive::new(stream);
     for entry in tar.entries().map_err(unreadable)? {
-        sink.check()?;
         let mut entry = entry.map_err(unreadable)?;
+        sink.check()?;
         let Some(relative) = entry.path().ok().as_deref().and_then(enclosed) else {
             continue;
         };
