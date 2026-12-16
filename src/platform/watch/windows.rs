@@ -11,4 +11,8 @@ impl Watcher {
     pub fn watch(&self, _folder: &Path) -> io::Result<()> {
         match *self {}
     }
+
+    pub fn watching(&self) -> bool {
+        match *self {}
+    }
 }

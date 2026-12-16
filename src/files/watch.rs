@@ -51,6 +51,7 @@ impl Watch {
         if let (Some((path, was)), Some(now)) = (&self.folder, &now)
             && path == folder
             && same_entry(was, now)
+            && watcher.watching()
         {
             return;
         }

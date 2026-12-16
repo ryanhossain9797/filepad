@@ -88,3 +88,20 @@ fn a_replaced_folder_is_watched_again_and_the_old_one_no_longer_counts() {
     fs::write(folder.join("b.txt"), "x").unwrap();
     assert!(changed_within(&watch, Duration::from_secs(5)));
 }
+
+#[test]
+fn a_deleted_folder_made_again_is_watched_again_even_with_the_same_identity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("alpha");
+    fs::create_dir(&folder).unwrap();
+    let mut watch = Watch::new(egui::Context::default());
+    watch.follow(&folder);
+    fs::remove_dir(&folder).unwrap();
+    assert!(changed_within(&watch, Duration::from_secs(5)));
+    assert!(!watch.watcher.as_ref().unwrap().watching());
+    fs::create_dir(&folder).unwrap();
+    watch.follow(&folder);
+    assert!(watch.watcher.as_ref().unwrap().watching());
+    fs::write(folder.join("a.txt"), "x").unwrap();
+    assert!(changed_within(&watch, Duration::from_secs(5)));
+}

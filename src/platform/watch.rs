@@ -21,4 +21,8 @@ impl Watcher {
     pub fn watch(&self, folder: &Path) -> io::Result<()> {
         self.0.watch(folder)
     }
+
+    pub fn watching(&self) -> bool {
+        self.0.watching()
+    }
 }
