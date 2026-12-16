@@ -180,7 +180,9 @@ fn password_prompt(pad: &Pad) -> Option<(bool, Option<String>)> {
 }
 
 fn type_password(pad: &mut Pad, text: &str) {
-    if let Some(name) = pad.harness.state_mut().name_app_mut() {
+    if let Some(EmbeddedApp::Mover(mover)) = pad.harness.state_mut().app_mut()
+        && let Some(name) = mover.asking()
+    {
         name.text = text.to_owned();
     }
 }

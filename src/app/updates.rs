@@ -2,7 +2,7 @@ use egui::{Context, ViewportCommand};
 
 use super::Filepad;
 use crate::embedded::EmbeddedApp;
-use crate::embedded::updater::{Outcome, Phase, Updater};
+use crate::embedded::updater::{Finished, Phase, Updater};
 use crate::update::{self, Checked, OWN, RELEASES, Release};
 
 pub(super) enum Offer<'a> {
@@ -105,16 +105,6 @@ impl Filepad {
         }));
     }
 
-    pub(super) fn start_update(&mut self) {
-        let ctx = self.egui_ctx.clone();
-        if let Some(EmbeddedApp::Updater(updater)) = self.app_mut() {
-            updater.start(&ctx);
-        }
-        if let Some(session) = self.session_mut() {
-            session.control = 0;
-        }
-    }
-
     pub(super) fn poll_updater(&mut self) {
         let Some(session) = self.session_mut() else {
             return;
@@ -127,7 +117,7 @@ impl Filepad {
         session.control = session
             .control
             .min(updater.controls().len().saturating_sub(1));
-        if let Some(Outcome::Installed) = outcome {
+        if let Some(Finished::Installed) = outcome {
             self.finish_update(release);
         }
     }
@@ -141,20 +131,6 @@ impl Filepad {
         self.installed = Some(release);
         if let Some(session) = self.session_mut() {
             session.control = 0;
-        }
-    }
-
-    pub(super) fn set_skip(&mut self, skip: bool) {
-        let Some(EmbeddedApp::Updater(updater)) = self.app_mut() else {
-            return;
-        };
-        updater.skipped = skip;
-        let version = skip.then(|| updater.release.version.clone());
-        if let Some(session) = self.session_mut() {
-            session.control = 0;
-        }
-        if let Err(why) = self.settings.set_ignore_until(version) {
-            self.show_error(why);
         }
     }
 

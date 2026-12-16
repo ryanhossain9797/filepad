@@ -7,7 +7,28 @@ use egui_term::{
     BackendCommand, BackendSettings, PtyEvent, TerminalBackend, TerminalMode, TerminalView,
 };
 
+use super::{Button, KEYBOARD};
 use crate::platform::shell;
+use crate::ui::widgets::Icon;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Hide,
+    Exit,
+    Keyboard,
+}
+
+pub const CONTROLS: &[Control] = &[Control::Hide, Control::Exit, Control::Keyboard];
+
+impl Control {
+    pub fn button(self) -> Button {
+        match self {
+            Control::Hide => (Icon::Back, "Hide"),
+            Control::Exit => (Icon::Clear, "Exit"),
+            Control::Keyboard => KEYBOARD,
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("The shell couldn't start: {0}")]
