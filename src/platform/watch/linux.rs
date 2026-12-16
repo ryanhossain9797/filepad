@@ -20,9 +20,7 @@ const CHANGES: WatchFlags = WatchFlags::ATTRIB
     .union(WatchFlags::MOVE_SELF)
     .union(WatchFlags::ONLYDIR);
 const NONE: i32 = -1;
-const GONE: ReadFlags = ReadFlags::DELETE_SELF
-    .union(ReadFlags::MOVE_SELF)
-    .union(ReadFlags::IGNORED);
+const GONE: ReadFlags = ReadFlags::DELETE_SELF.union(ReadFlags::IGNORED);
 
 pub struct Watcher {
     fd: Arc<OwnedFd>,
@@ -117,3 +115,6 @@ fn counts(wd: i32, flags: ReadFlags, current: i32) -> bool {
     flags.contains(ReadFlags::QUEUE_OVERFLOW)
         || (wd == current && !flags.contains(ReadFlags::IGNORED))
 }
+
+#[cfg(test)]
+mod tests;
