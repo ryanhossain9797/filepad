@@ -2,7 +2,7 @@
 name = "filepad"
 version = "0.1.59"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.99.1"
 license = "GPL-3.0-or-later"
 description = "A controller-driven file browser for the Steam Deck and couch PCs"
 repository = "https://github.com/ryanhossain9797/filepad"
@@ -37,7 +37,6 @@ rars = { version = "0.13.1", default-features = false, features = ["encryption"]
 rsmpv = { version = "=0.2.1", features = ["render"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
-rstest = { version = "0.29", default-features = false }
 serde_json = "1.0.157"
 sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd"] }
 tar = { version = "0.4.46", default-features = false }
@@ -87,3 +86,4 @@ serde = { version = "1.0.229", features = ["derive"] }
 tempfile = "3.27.0"
 zbus = { version = "6.0.0", default-features = false, features = ["service"] }
 minisign = "0.10.0"
+rstest = { version = "0.29", default-features = false }
