@@ -1162,3 +1162,28 @@ fn an_old_tar_without_ustar_named_tar_gz_still_extracts_as_a_folder() {
     assert_eq!(extracted.output, dest.join("photos"));
     assert_eq!(read(&dest.join("photos").join("b.txt")), "alpha");
 }
+
+#[test]
+fn a_7z_keeps_its_first_failure_when_stopped_afterwards() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("music.7z");
+    sevenz(&archive, None, false);
+    let mut failed = false;
+    let result = extract(&archive, tmp.path(), Conflict::Fail, None, &mut |n| {
+        if failed {
+            return Err(std::io::Error::other(crate::files::ops::Cancelled));
+        }
+        if n > 0 {
+            failed = true;
+            return Err(std::io::Error::other("disk full"));
+        }
+        Ok(())
+    });
+    let Err(err) = result else {
+        panic!("the 7z extracted");
+    };
+    assert!(!err.is_cancelled());
+    assert_eq!(err.to_string(), "disk full");
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert_eq!(left.len(), 1);
+}

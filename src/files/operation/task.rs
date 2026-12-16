@@ -43,10 +43,6 @@ impl Task {
                 let items = if count == 1 { "item" } else { "items" };
                 log::info!("{verb} {count} {items}");
                 let result = guarded(&operation.subject(), || operation.run(&mut worker));
-                let result = match result {
-                    Err(_) if worker.cancelled() => Err(operation.cancelled()),
-                    result => result,
-                };
                 match &result {
                     Ok(_) => log::info!("{verb} finished"),
                     Err(why) => log::warn!("{verb} failed: {}", why.nameless()),
@@ -110,10 +106,6 @@ impl Report for Worker {
     }
 
     fn item(&mut self, index: usize, state: State) {
-        let state = match state {
-            State::Failed(_) if self.cancelled() => State::Waiting,
-            state => state,
-        };
         self.send(Event::Item(index, state));
     }
 
@@ -141,3 +133,6 @@ pub(super) fn guarded(
         })
     })
 }
+
+#[cfg(test)]
+mod tests;

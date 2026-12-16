@@ -45,6 +45,12 @@ pub enum Error {
     Io(#[from] io::Error),
 }
 
+impl Error {
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Error::Io(e) | Error::Entry { source: e, .. } if ops::is_cancelled(e))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Format {
     Zip,

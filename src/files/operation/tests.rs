@@ -230,15 +230,16 @@ fn cancel_stops_a_copy_and_removes_what_it_partly_wrote() {
         conflict: Conflict::Fail,
     }
     .run(&mut report);
-    let Err(Error::Copy { source, .. }) = &result else {
+    let Err(err @ Error::Cancelled(_)) = &result else {
         panic!("{result:?}");
     };
-    assert_eq!(source.to_string(), "cancelled");
-    let [working, bytes, failed] = report.log.as_slice() else {
+    assert_eq!(err.to_string(), "Cancelled copying photos");
+    let [working, bytes, unfinished] = report.log.as_slice() else {
         panic!("{:?}", report.log);
     };
     assert_eq!(working, "0 Working");
-    assert!(bytes.ends_with(" bytes") && failed.starts_with("0 Failed"));
+    assert!(bytes.ends_with(" bytes"));
+    assert_eq!(unfinished, "0 Waiting");
     assert!(!to.exists(), "the partial copy was left behind");
     assert_eq!(read(&from.join("a.jpg")), "alpha");
 }
@@ -553,10 +554,169 @@ fn stop_takes_effect_inside_a_folder_merge() {
         conflict: Conflict::Overwrite,
     }
     .run(&mut StopWhileWorking { stopped: false });
-    assert!(
-        matches!(&result, Err(Error::Move { source, .. }) if source.get_ref().is_some_and(|e| e.downcast_ref::<crate::files::ops::Cancelled>().is_some())),
-        "{result:?}"
-    );
+    assert!(matches!(&result, Err(Error::Cancelled(_))), "{result:?}");
     assert_eq!(fs::read_dir(&from).unwrap().count(), 100);
     assert_eq!(fs::read_dir(&to).unwrap().count(), 0);
+}
+
+struct StopsWhen<F> {
+    when: F,
+    stopped: bool,
+    log: Vec<String>,
+}
+
+impl<F: FnMut(usize, &State) -> bool> super::Report for StopsWhen<F> {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        if self.stopped {
+            return Err(std::io::Error::other(crate::files::ops::Cancelled));
+        }
+        Ok(())
+    }
+
+    fn item(&mut self, index: usize, state: State) {
+        self.log.push(format!("{index} {state:?}"));
+        self.stopped |= (self.when)(index, &state);
+    }
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopped
+    }
+}
+
+fn stops_when<F: FnMut(usize, &State) -> bool>(when: F) -> StopsWhen<F> {
+    StopsWhen {
+        when,
+        stopped: false,
+        log: Vec::new(),
+    }
+}
+
+fn open_zip(path: &Path) {
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    zip.start_file("a.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    std::io::Write::write_all(&mut zip, b"alpha").unwrap();
+    zip.finish().unwrap();
+}
+
+#[test]
+fn a_failure_followed_by_stop_stays_a_failure_with_its_reason() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a.txt"), tmp.path().join("b.txt"));
+    fs::write(&a, "alpha").unwrap();
+    fs::write(&b, "beta").unwrap();
+    fs::create_dir(tmp.path().join("to")).unwrap();
+    fs::write(tmp.path().join("to/b.txt"), "taken").unwrap();
+    let mut report = stops_when(|_, state| matches!(state, State::Failed(_)));
+    let result = Operation::Copy {
+        pairs: vec![
+            (a, tmp.path().join("to/a.txt")),
+            (b, tmp.path().join("to/b.txt")),
+        ],
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    let Err(Error::Copy { source, .. }) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(source.kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(report.stopped);
+    assert_eq!(report.log[..3], ["0 Working", "0 Done", "1 Working"]);
+    assert!(report.log[3].starts_with("1 Failed("), "{:?}", report.log);
+    assert_eq!(read(&tmp.path().join("to/a.txt")), "alpha");
+    assert_eq!(read(&tmp.path().join("to/b.txt")), "taken");
+}
+
+#[test]
+fn a_success_followed_by_stop_stays_a_success() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a.txt");
+    fs::write(&a, "alpha").unwrap();
+    let mut report = stops_when(|_, state| *state == State::Done);
+    let result = Operation::Copy {
+        pairs: vec![(a, tmp.path().join("b.txt"))],
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    assert_eq!(result.unwrap(), "Copied a.txt");
+    assert!(report.stopped);
+}
+
+#[test]
+fn a_stop_after_another_archive_failed_is_still_a_stop() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("bad.zip"), "not a zip").unwrap();
+    open_zip(&tmp.path().join("open.zip"));
+    let mut report = stops_when(|index, state| index == 1 && *state == State::Working);
+    let result = Operation::Extract {
+        archives: vec![tmp.path().join("bad.zip"), tmp.path().join("open.zip")],
+        into: tmp.path().to_path_buf(),
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    let Err(err @ Error::Cancelled(_)) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(err.to_string(), "Cancelled extracting 2 items");
+    assert_eq!(
+        report.log,
+        [
+            "0 Working",
+            "0 Failed(\"not an archive Filepad can extract\")",
+            "1 Working",
+            "1 Waiting",
+        ]
+    );
+    let mut left: Vec<_> = fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["bad.zip", "open.zip"]);
+}
+
+fn release() -> crate::update::Release {
+    crate::update::Release {
+        version: "9.9.9".to_owned(),
+        appimage: None,
+        sums: None,
+        signature: None,
+        highlights: Vec::new(),
+    }
+}
+
+#[test]
+fn a_failed_update_shows_its_failure_even_after_stop() {
+    let mut report = stops_when(|_, _| false);
+    report.stopped = true;
+    let result = super::updated(
+        &release(),
+        Err(crate::update::install::Error::BadChecksum),
+        &mut report,
+    );
+    let Err(Error::Update(why)) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(why, "the download doesn't match its signed checksum");
+    assert_eq!(
+        report.log,
+        ["0 Failed(\"the download doesn't match its signed checksum\")"]
+    );
+}
+
+#[test]
+fn a_stopped_download_is_a_stop() {
+    let mut report = stops_when(|_, _| false);
+    let stopped = std::io::Error::other(crate::files::ops::Cancelled);
+    let result = super::updated(
+        &release(),
+        Err(crate::update::install::Error::Io(stopped)),
+        &mut report,
+    );
+    assert!(result.is_err_and(|err| err.is_cancelled()));
+    assert_eq!(report.log, ["0 Waiting"]);
 }

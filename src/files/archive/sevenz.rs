@@ -42,6 +42,9 @@ pub(super) fn extract(
         .map_err(|err| failure(err, password))?;
     let mut stopped = None;
     let walked = reader.for_each_entries(|entry, data| {
+        if stopped.is_some() {
+            return Ok(false);
+        }
         let step = (|| {
             sink.check()?;
             if entry.is_anti_item() {

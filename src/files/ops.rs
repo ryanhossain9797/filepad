@@ -25,6 +25,12 @@ impl Conflict {
 #[error("cancelled")]
 pub struct Cancelled;
 
+pub fn is_cancelled(err: &io::Error) -> bool {
+    err.get_ref()
+        .and_then(|inner| inner.downcast_ref::<Cancelled>())
+        .is_some()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum NameError {
     #[error("The name can't be empty")]

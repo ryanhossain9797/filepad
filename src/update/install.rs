@@ -46,6 +46,12 @@ pub enum Error {
     Io(#[from] io::Error),
 }
 
+impl Error {
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Error::Io(e) if ops::is_cancelled(e))
+    }
+}
+
 pub trait Fetch {
     fn open(&self, url: &str) -> Result<(Box<dyn Read>, Option<u64>), Error>;
 }
