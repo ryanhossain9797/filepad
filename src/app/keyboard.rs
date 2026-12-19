@@ -1,8 +1,8 @@
 use egui::Ui;
 
-use super::apps::name_field_id;
 use super::{Filepad, Screen};
 use crate::embedded::editor::Editor;
+use crate::embedded::name::name_field_id;
 use crate::embedded::typing::{self, Edited};
 use crate::embedded::{EmbeddedApp, NameApp};
 use crate::input::Input;
@@ -11,12 +11,7 @@ use crate::ui::keyboard::{Meta, Moved, Press};
 
 impl Filepad {
     pub(super) fn typing_app(&self) -> bool {
-        match self.app() {
-            Some(EmbeddedApp::Name(_) | EmbeddedApp::Terminal) => true,
-            Some(EmbeddedApp::Mover(mover)) => mover.is_asking(),
-            Some(EmbeddedApp::Editor(editor)) => !editor.confirming_close,
-            _ => false,
-        }
+        self.app().is_some_and(EmbeddedApp::typing)
     }
 
     pub(super) fn keyboard_shown(&self) -> bool {
@@ -130,19 +125,7 @@ impl Filepad {
 
 impl Filepad {
     pub(super) fn has_name_field(&self) -> bool {
-        match self.app() {
-            Some(EmbeddedApp::Name(_)) => true,
-            Some(EmbeddedApp::Mover(mover)) => mover.is_asking(),
-            _ => false,
-        }
-    }
-
-    pub(super) fn name_app_mut(&mut self) -> Option<&mut NameApp> {
-        match self.app_mut()? {
-            EmbeddedApp::Name(name) => Some(name),
-            EmbeddedApp::Mover(mover) => mover.asking(),
-            _ => None,
-        }
+        self.app().and_then(EmbeddedApp::name_field).is_some()
     }
 }
 

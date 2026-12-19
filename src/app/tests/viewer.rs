@@ -260,3 +260,35 @@ fn svg_and_jpeg_xl_are_offered_view() {
     assert_eq!(current(&pad), "b.jxl");
     assert!(viewer(&pad).unwrap().loaded());
 }
+
+#[test]
+fn clicking_the_controls_does_what_pressing_them_does() {
+    let mut pad = Pad::new(gallery);
+    open_on(&mut pad, "a.png");
+    until_shown(&mut pad);
+    strip(&mut pad, true);
+    pad.harness.get_by_label("Next").click();
+    pad.harness.run_steps(2);
+    assert_eq!(current(&pad), "b.png");
+    pad.harness.get_by_label("Previous").click();
+    pad.harness.run_steps(2);
+    assert_eq!(current(&pad), "a.png");
+    until_shown(&mut pad);
+    strip(&mut pad, true);
+    pad.harness.get_by_label("100%").click();
+    pad.harness.run_steps(2);
+    assert!(viewer(&pad).unwrap().viewport.zoomed());
+    pad.harness.get_by_label("Fit").click();
+    pad.harness.run_steps(2);
+    assert!(!viewer(&pad).unwrap().viewport.zoomed());
+    pad.harness.get_by_label("Rotate").click();
+    pad.harness.run_steps(2);
+    assert_eq!(viewer(&pad).unwrap().viewport.turns(), 1);
+    pad.harness.get_by_label("Next").click();
+    pad.harness.run_steps(2);
+    pad.harness.get_by_label("Close").click();
+    pad.harness.run_steps(2);
+    pad.settle();
+    assert!(pad.app().app().is_none());
+    assert_eq!(pad.selected_name(), "b.png");
+}

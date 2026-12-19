@@ -4,13 +4,55 @@ use std::path::{Path, PathBuf};
 
 use egui::Ui;
 
+use super::{Button, CANCEL, KEYBOARD, Quit};
 use crate::embedded::typing;
 use crate::files::ops;
 use crate::platform::clipboard::Clipboard;
 use crate::platform::fs as native;
 use crate::ui::keyboard::Meta;
+use crate::ui::widgets::Icon;
 
 const MAX_SIZE: u64 = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Save,
+    Close,
+    Keyboard,
+    Discard,
+    Cancel,
+}
+
+impl Control {
+    pub fn button(self) -> Button {
+        match self {
+            Control::Save => (Icon::Save, "Save"),
+            Control::Close => (Icon::Back, "Close"),
+            Control::Keyboard => KEYBOARD,
+            Control::Discard => (Icon::Clear, "Discard"),
+            Control::Cancel => CANCEL,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    Screen,
+    Quit,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Saved(String),
+    Failed(String),
+    Asked,
+    Resumed,
+    Close {
+        closing: Closing,
+        saved: Option<String>,
+    },
+    Keyboard,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -35,7 +77,7 @@ pub struct Editor {
     saved: String,
     crlf: bool,
     read_only: bool,
-    pub confirming_close: bool,
+    closing: Option<Closing>,
     top: f32,
     cursor_to_start: bool,
 }
@@ -68,7 +110,7 @@ impl Editor {
             saved: text.clone(),
             text,
             crlf,
-            confirming_close: false,
+            closing: None,
             top: 0.0,
             cursor_to_start: true,
         })
@@ -76,6 +118,81 @@ impl Editor {
 
     pub fn is_dirty(&self) -> bool {
         self.text != self.saved
+    }
+
+    pub fn typing(&self) -> bool {
+        self.closing.is_none()
+    }
+
+    pub fn controls(&self) -> &'static [Control] {
+        if self.closing.is_some() {
+            &[Control::Save, Control::Discard, Control::Cancel]
+        } else {
+            &[Control::Save, Control::Close, Control::Keyboard]
+        }
+    }
+
+    pub fn question(&self) -> Option<String> {
+        self.closing
+            .map(|_| format!("Save the changes to {}?", self.name))
+    }
+
+    pub fn run(&mut self, control: Control) -> Outcome {
+        match control {
+            Control::Save => match self.save() {
+                Ok(()) => {
+                    let saved = format!("Saved {}", self.name);
+                    match self.closing.take() {
+                        Some(closing) => Outcome::Close {
+                            closing,
+                            saved: Some(saved),
+                        },
+                        None => Outcome::Saved(saved),
+                    }
+                }
+                Err(why) => Outcome::Failed(why.to_string()),
+            },
+            Control::Close => self.ask(Closing::Screen),
+            Control::Discard => Outcome::Close {
+                closing: self.closing.take().unwrap_or(Closing::Screen),
+                saved: None,
+            },
+            Control::Cancel => {
+                self.closing = None;
+                Outcome::Resumed
+            }
+            Control::Keyboard => Outcome::Keyboard,
+        }
+    }
+
+    pub fn back(&mut self) -> Outcome {
+        self.run(if self.closing.is_some() {
+            Control::Cancel
+        } else {
+            Control::Close
+        })
+    }
+
+    pub fn quit(&mut self) -> Quit {
+        match self.ask(Closing::Quit) {
+            Outcome::Asked => Quit::Asked(format!(
+                "Save or discard the changes to {} before quitting",
+                self.name
+            )),
+            _ => Quit::Allowed,
+        }
+    }
+
+    fn ask(&mut self, closing: Closing) -> Outcome {
+        if self.is_dirty() {
+            self.closing = Some(closing);
+            Outcome::Asked
+        } else {
+            Outcome::Close {
+                closing,
+                saved: None,
+            }
+        }
     }
 
     pub fn title(&self) -> String {
