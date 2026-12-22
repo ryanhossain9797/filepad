@@ -231,13 +231,6 @@ impl Mover {
         matches!(self.phase, Phase::Asking(_))
     }
 
-    pub fn asked(&self) -> Option<&NameApp> {
-        match &self.phase {
-            Phase::Asking(name) => Some(name),
-            _ => None,
-        }
-    }
-
     pub fn asking(&mut self) -> Option<&mut NameApp> {
         match &mut self.phase {
             Phase::Asking(name) => Some(name),

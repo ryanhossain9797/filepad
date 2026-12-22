@@ -48,14 +48,10 @@ fn only_apps_that_take_text_get_the_keyboard() {
 #[test]
 fn the_name_field_is_the_name_app_or_the_password_being_asked() {
     let tmp = tempfile::tempdir().unwrap();
-    assert!(
-        EmbeddedApp::Name(NameApp::create(tmp.path().to_owned(), false))
-            .name_field()
-            .is_some()
-    );
-    assert!(mover(asking()).name_field().is_some());
-    assert!(mover(Phase::Confirming).name_field().is_none());
-    assert!(EmbeddedApp::Terminal.name_field().is_none());
+    assert!(EmbeddedApp::Name(NameApp::create(tmp.path().to_owned(), false)).has_name_field());
+    assert!(mover(asking()).has_name_field());
+    assert!(!mover(Phase::Confirming).has_name_field());
+    assert!(!EmbeddedApp::Terminal.has_name_field());
 }
 
 #[test]

@@ -20,6 +20,8 @@ pub enum Control {
 
 pub const CONTROLS: &[Control] = &[Control::Hide, Control::Exit, Control::Keyboard];
 
+pub const BACK: Control = Control::Hide;
+
 impl Control {
     pub fn button(self) -> Button {
         match self {

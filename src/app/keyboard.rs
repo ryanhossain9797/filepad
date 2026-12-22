@@ -78,7 +78,7 @@ impl Filepad {
         match press {
             Press::Meta(Meta::Hide) => self.set_keyboard_visible(false),
             Press::Meta(meta) => self.run_meta(meta, ui.ctx()),
-            Press::Enter if self.has_name_field() => self.submit_name(),
+            Press::Enter if self.has_name_field() => self.submit(ui),
             Press::Key {
                 modifiers,
                 text: Some(text),
@@ -125,7 +125,7 @@ impl Filepad {
 
 impl Filepad {
     pub(super) fn has_name_field(&self) -> bool {
-        self.app().and_then(EmbeddedApp::name_field).is_some()
+        self.app().is_some_and(EmbeddedApp::has_name_field)
     }
 }
 

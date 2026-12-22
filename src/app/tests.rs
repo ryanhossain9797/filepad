@@ -423,24 +423,8 @@ fn undo_in_a_newly_opened_file_never_brings_back_the_last_files_text() {
 #[test]
 fn quitting_with_unsaved_changes_is_refused() {
     let mut pad = Pad::new(folders);
-    pad.presses(&[A, Start]);
-    pad.pick("Edit");
-    pad.press(A);
-    pad.harness.event(egui::Event::Text("x".into()));
-    pad.harness.run_steps(2);
-    pad.settle();
-    pad.harness
-        .input_mut()
-        .viewports
-        .entry(egui::ViewportId::ROOT)
-        .or_default()
-        .events
-        .push(egui::ViewportEvent::Close);
-    pad.harness.run_steps(2);
-    pad.settle();
-    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(editor)) if !editor.typing()));
+    edit_with_a_refused_quit(&mut pad);
     assert!(pad.notice().is_some_and(|n| n.contains("before quitting")));
-    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(_))));
 }
 
 fn edit_with_a_refused_quit(pad: &mut Pad) {
@@ -504,6 +488,12 @@ fn hiding_the_terminal_keeps_its_shell_and_exit_ends_it() {
     pad.press(A);
     assert!(matches!(pad.app().app(), Some(EmbeddedApp::Terminal)));
     pad.presses(&[B, A]);
+    assert!(pad.app().app().is_none());
+    assert!(pad.app().terminal.cwd().is_some());
+    pad.press(A);
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Terminal)));
+    assert!(!pad.app().keyboard_shown());
+    pad.press(B);
     assert!(pad.app().app().is_none());
     assert!(pad.app().terminal.cwd().is_some());
     pad.press(A);

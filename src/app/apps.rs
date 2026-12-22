@@ -200,8 +200,8 @@ impl Filepad {
 
     fn back(&mut self, ui: &Ui) {
         let handled = self.app_mut().and_then(|app| match app {
-            EmbeddedApp::Name(_) => Some(Handled::Name(name::Control::Cancel)),
-            EmbeddedApp::Terminal => Some(Handled::Terminal(terminal::Control::Hide)),
+            EmbeddedApp::Name(_) => Some(Handled::Name(name::BACK)),
+            EmbeddedApp::Terminal => Some(Handled::Terminal(terminal::BACK)),
             EmbeddedApp::Editor(editor) => Some(Handled::Editor(editor.back())),
             EmbeddedApp::Mover(mover) => Some(Handled::Mover(mover.back())),
             EmbeddedApp::Updater(updater) => Some(Handled::Updater(updater.back())),
@@ -282,11 +282,16 @@ impl Filepad {
         }
     }
 
-    pub(super) fn submit_name(&mut self) {
+    pub(super) fn submit(&mut self, ui: &Ui) {
         if let Some(EmbeddedApp::Mover(mover)) = self.app_mut() {
-            mover.run(mover::Control::Extract);
-            return;
+            let outcome = mover.run(mover::Control::Extract);
+            self.handle_app(Handled::Mover(outcome), ui);
+        } else {
+            self.submit_name();
         }
+    }
+
+    pub(super) fn submit_name(&mut self) {
         let Some(EmbeddedApp::Name(app)) = self.app_mut() else {
             return;
         };
@@ -356,6 +361,10 @@ impl Filepad {
         let Screen::App(session) = &mut self.screen else {
             return false;
         };
+        if !matches!(session.app, EmbeddedApp::Viewer(_)) {
+            return false;
+        }
+        let buttons = session.app.buttons();
         let EmbeddedApp::Viewer(viewer) = &mut session.app else {
             return false;
         };
@@ -372,7 +381,6 @@ impl Filepad {
             return true;
         }
         let controls = viewer.controls();
-        let buttons: Vec<_> = controls.iter().map(|c| c.button()).collect();
         let title = viewer.title();
         let strip = Strip {
             controls: &buttons,

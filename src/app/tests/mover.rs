@@ -244,6 +244,23 @@ fn a_locked_archive_is_asked_about_inside_the_mover_until_the_password_is_right(
 }
 
 #[test]
+fn enter_on_the_keyboard_tries_the_password_like_extract() {
+    let mut pad = Pad::new(secret_zip);
+    extract(&mut pad, "secret.zip");
+    until_asked(&mut pad);
+    type_password(&mut pad, "hunter2");
+    pad.presses(&[Right; 10]);
+    pad.press(A);
+    pad.until("the extraction", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Extracted secret.zip into secret")
+    );
+}
+
+#[test]
 fn skip_leaves_a_locked_archive_out() {
     let mut pad = Pad::new(secret_zip);
     extract(&mut pad, "secret.zip");

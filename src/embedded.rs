@@ -73,11 +73,11 @@ impl EmbeddedApp {
         }
     }
 
-    pub fn name_field(&self) -> Option<&NameApp> {
+    pub fn has_name_field(&self) -> bool {
         match self {
-            EmbeddedApp::Name(name) => Some(name),
-            EmbeddedApp::Mover(mover) => mover.asked(),
-            _ => None,
+            EmbeddedApp::Name(_) => true,
+            EmbeddedApp::Mover(mover) => mover.is_asking(),
+            _ => false,
         }
     }
 

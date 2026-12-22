@@ -15,6 +15,8 @@ pub enum Control {
     Keyboard,
 }
 
+pub const BACK: Control = Control::Cancel;
+
 impl Control {
     pub fn button(self) -> Button {
         match self {
