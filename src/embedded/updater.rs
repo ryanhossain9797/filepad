@@ -132,7 +132,7 @@ impl Updater {
         matches!(self.phase, Phase::Updating { .. })
     }
 
-    pub fn start(&mut self, ctx: &egui::Context) {
+    pub(super) fn start(&mut self, ctx: &egui::Context) {
         let Some(target) = self.target.clone() else {
             return;
         };
@@ -147,7 +147,7 @@ impl Updater {
         };
     }
 
-    pub fn cancel(&mut self) {
+    fn cancel(&mut self) {
         if let Phase::Updating { task, stopping, .. } = &mut self.phase {
             task.cancel();
             *stopping = true;

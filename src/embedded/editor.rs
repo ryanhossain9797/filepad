@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use egui::Ui;
 
-use super::{Button, CANCEL, KEYBOARD, Quit};
+use super::{Button, CANCEL, CLOSE, KEYBOARD, Quit};
 use crate::embedded::typing;
 use crate::files::ops;
 use crate::platform::clipboard::Clipboard;
@@ -27,7 +27,7 @@ impl Control {
     pub fn button(self) -> Button {
         match self {
             Control::Save => (Icon::Save, "Save"),
-            Control::Close => (Icon::Back, "Close"),
+            Control::Close => CLOSE,
             Control::Keyboard => KEYBOARD,
             Control::Discard => (Icon::Clear, "Discard"),
             Control::Cancel => CANCEL,
@@ -201,7 +201,7 @@ impl Editor {
         format!("Edit · {}{read_only}{dirty}", self.name)
     }
 
-    pub fn save(&mut self) -> Result<(), Error> {
+    fn save(&mut self) -> Result<(), Error> {
         self.read_only = !native::writable(&self.path);
         if self.read_only {
             return Err(Error::ReadOnly(self.name.clone()));

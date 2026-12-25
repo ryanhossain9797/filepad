@@ -181,8 +181,8 @@ impl Mover {
 
     pub fn back(&mut self) -> Outcome {
         match &self.phase {
-            Phase::Running => self.ask_to_cancel(),
-            Phase::Confirming => self.keep_going(),
+            Phase::Running => self.phase = Phase::Confirming,
+            Phase::Confirming => self.phase = Phase::Running,
             Phase::Asking(_) => self.answer(true),
             Phase::Stopping => {}
             Phase::Ended(_) => return Outcome::Close,
@@ -202,24 +202,12 @@ impl Mover {
         }
     }
 
-    pub fn ask_to_cancel(&mut self) {
-        if matches!(self.phase, Phase::Running) {
-            self.phase = Phase::Confirming;
-        }
-    }
-
-    pub fn keep_going(&mut self) {
-        if matches!(self.phase, Phase::Confirming) {
-            self.phase = Phase::Running;
-        }
-    }
-
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         self.task.cancel();
         self.phase = Phase::Stopping;
     }
 
-    pub fn answer(&mut self, skip: bool) {
+    fn answer(&mut self, skip: bool) {
         if let Phase::Asking(name) = &self.phase {
             let password = (!skip).then(|| name.text.clone());
             self.task.answer(password);

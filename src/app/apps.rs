@@ -224,16 +224,18 @@ impl Filepad {
             }
             Handled::Name(name::Control::Keyboard)
             | Handled::Terminal(terminal::Control::Keyboard)
-            | Handled::Mover(mover::Outcome::Keyboard) => {
+            | Handled::Mover(mover::Outcome::Keyboard)
+            | Handled::Editor(editor::Outcome::Keyboard) => {
                 self.set_keyboard_visible(!self.settings.keyboard_visible);
             }
             Handled::Terminal(terminal::Control::Exit) => {
                 self.close_app();
                 self.terminal.exit();
             }
-            Handled::Editor(outcome) => self.apply_editor(outcome, ui),
             Handled::Mover(mover::Outcome::Stay) | Handled::Updater(updater::Outcome::Stay) => {}
-            Handled::Mover(mover::Outcome::Focus) | Handled::Updater(updater::Outcome::Focus) => {
+            Handled::Mover(mover::Outcome::Focus)
+            | Handled::Updater(updater::Outcome::Focus)
+            | Handled::Editor(editor::Outcome::Asked) => {
                 self.focus_first_control();
             }
             Handled::Mover(mover::Outcome::Close) | Handled::Updater(updater::Outcome::Close) => {
@@ -246,22 +248,16 @@ impl Filepad {
                 }
             }
             Handled::Updater(updater::Outcome::Restart) => self.restart(ui.ctx()),
-        }
-    }
-
-    fn apply_editor(&mut self, outcome: editor::Outcome, ui: &Ui) {
-        match outcome {
-            editor::Outcome::Saved(saved) => self.show_info(saved),
-            editor::Outcome::Failed(why) => self.show_error(why),
-            editor::Outcome::Asked => self.focus_first_control(),
-            editor::Outcome::Resumed => {
+            Handled::Editor(editor::Outcome::Saved(saved)) => self.show_info(saved),
+            Handled::Editor(editor::Outcome::Failed(why)) => self.show_error(why),
+            Handled::Editor(editor::Outcome::Resumed) => {
                 self.focus_first_control();
                 let visible = self.settings.keyboard_visible;
                 if let Some(session) = self.session_mut() {
                     session.keys_focused = visible;
                 }
             }
-            editor::Outcome::Close { closing, saved } => {
+            Handled::Editor(editor::Outcome::Close { closing, saved }) => {
                 if let Some(saved) = saved {
                     self.show_info(saved);
                 }
@@ -269,9 +265,6 @@ impl Filepad {
                 if closing == Closing::Quit {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
-            }
-            editor::Outcome::Keyboard => {
-                self.set_keyboard_visible(!self.settings.keyboard_visible);
             }
         }
     }
@@ -361,10 +354,6 @@ impl Filepad {
         let Screen::App(session) = &mut self.screen else {
             return false;
         };
-        if !matches!(session.app, EmbeddedApp::Viewer(_)) {
-            return false;
-        }
-        let buttons = session.app.buttons();
         let EmbeddedApp::Viewer(viewer) = &mut session.app else {
             return false;
         };
@@ -381,6 +370,7 @@ impl Filepad {
             return true;
         }
         let controls = viewer.controls();
+        let buttons: Vec<_> = controls.iter().map(|c| c.button()).collect();
         let title = viewer.title();
         let strip = Strip {
             controls: &buttons,
