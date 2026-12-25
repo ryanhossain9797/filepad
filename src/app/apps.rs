@@ -1,18 +1,27 @@
 use std::path::Path;
 
-use egui::{Key, RichText, Ui, ViewportCommand};
+use egui::{Ui, ViewportCommand};
 
 use super::keyboard::hint;
 use super::{Filepad, Overlay, Screen, Session, display_name};
-use crate::embedded::editor::Editor;
-use crate::embedded::mover::Mover;
-use crate::embedded::mover::Phase;
-use crate::embedded::terminal::{Stayed, Terminal};
-use crate::embedded::{self, Control, EmbeddedApp, KeyboardPanel, NameApp, Purpose, Strip};
+use crate::embedded::editor::{self, Closing, Editor};
+use crate::embedded::mover::{self, Mover, Phase};
+use crate::embedded::name::{self, name_field, name_field_id};
+use crate::embedded::terminal::{self, Stayed, Terminal};
+use crate::embedded::updater;
+use crate::embedded::{self, EmbeddedApp, KeyboardPanel, Purpose, Strip};
 use crate::files::operation::Operation;
 use crate::files::ops;
 use crate::input::Input;
 use crate::ui::keyboard::Meta;
+
+enum Handled {
+    Name(name::Control),
+    Terminal(terminal::Control),
+    Editor(editor::Outcome),
+    Mover(mover::Outcome),
+    Updater(updater::Outcome),
+}
 
 impl Filepad {
     pub(super) fn open_terminal(&mut self, ctx: &egui::Context) {
@@ -44,17 +53,12 @@ impl Filepad {
     pub(super) fn open_app(&mut self, app: EmbeddedApp) {
         self.browser.forget_mount();
         self.keyboard.reset();
-        self.keyboard.set_meta(match &app {
-            EmbeddedApp::Terminal => Meta::TERMINAL,
-            EmbeddedApp::Mover(_) => Meta::PASSWORD,
-            _ => Meta::TEXT,
-        });
+        self.keyboard.set_meta(app.keys());
         self.screen = Screen::App(Box::new(Session {
             app,
             control: 0,
             keys_focused: self.settings.keyboard_visible,
             pending_press: None,
-            quit_after_close: false,
         }));
         self.egui_ctx.data_mut(|data| {
             for id in [name_field_id(), Editor::text_id()] {
@@ -108,74 +112,10 @@ impl Filepad {
         }
     }
 
-    fn close_app_and_finish_quit(&mut self, ui: &Ui) {
-        let quit = self
-            .session()
-            .is_some_and(|session| session.quit_after_close);
-        self.close_app();
-        if quit {
-            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-        }
-    }
-
     pub(super) fn start(&mut self, operation: Operation) {
         self.leave_select_mode();
         let mover = Mover::start(operation, &self.egui_ctx);
         self.open_app(EmbeddedApp::Mover(mover));
-    }
-
-    fn mover_back(&mut self) {
-        let Some(EmbeddedApp::Mover(mover)) = self.app_mut() else {
-            return;
-        };
-        match &mover.phase {
-            Phase::Running => mover.ask_to_cancel(),
-            Phase::Confirming => mover.keep_going(),
-            Phase::Asking(_) => mover.answer(true),
-            Phase::Stopping => {}
-            Phase::Ended(_) => self.close_app(),
-        }
-        if let Some(session) = self.session_mut() {
-            session.control = 0;
-        }
-    }
-
-    pub(super) fn request_close(&mut self) {
-        if let Some(EmbeddedApp::Updater(updater)) = self.app_mut()
-            && updater.updating()
-        {
-            updater.cancel();
-            return;
-        }
-        if matches!(self.app(), Some(EmbeddedApp::Mover(_))) {
-            self.mover_back();
-            return;
-        }
-        if let Some(session) = self.session_mut()
-            && let EmbeddedApp::Editor(editor) = &mut session.app
-            && editor.is_dirty()
-        {
-            editor.confirming_close = true;
-            session.control = 0;
-        } else {
-            self.close_app();
-        }
-    }
-
-    pub(super) fn save_editor(&mut self) -> bool {
-        let Some(EmbeddedApp::Editor(editor)) = self.app_mut() else {
-            return false;
-        };
-        match editor.save().map(|()| format!("Saved {}", editor.name)) {
-            Ok(saved) => {
-                self.show_info(saved);
-                true
-            }
-            Err(why) => {
-                self.show_error(why);
-                false
-            }
-        }
     }
 
     pub(super) fn app_input(&mut self, input: Input, ui: &Ui) {
@@ -196,14 +136,12 @@ impl Filepad {
         let Some(session) = self.session() else {
             return;
         };
-        if matches!(&session.app, EmbeddedApp::Mover(mover) if !mover.shown())
-            || session.app.controls().is_empty()
-        {
+        let count = session.app.buttons().len();
+        if matches!(&session.app, EmbeddedApp::Mover(mover) if !mover.shown()) || count == 0 {
             return;
         }
-        let confirming = matches!(&session.app, EmbeddedApp::Editor(e) if e.confirming_close);
+        let confirming = matches!(&session.app, EmbeddedApp::Editor(e) if !e.typing());
         let terminal = matches!(session.app, EmbeddedApp::Terminal);
-        let controls = session.app.controls();
         let control = session.control;
         self.notice = None;
         if self.keyboard_input(input, ui) {
@@ -215,13 +153,12 @@ impl Filepad {
                     session.control = if input == Input::Left {
                         control.saturating_sub(1)
                     } else {
-                        (control + 1).min(controls.len() - 1)
+                        (control + 1).min(count - 1)
                     };
                 }
             }
-            Input::Confirm => self.run_control(controls[control], ui),
-            Input::Back if confirming => self.run_control(Control::Cancel, ui),
-            Input::Back => self.request_close(),
+            Input::Confirm => self.run_control(control, ui),
+            Input::Back => self.back(ui),
             Input::ScrollUp | Input::ScrollDown if !confirming => {
                 let up = input == Input::ScrollUp;
                 if terminal {
@@ -234,78 +171,120 @@ impl Filepad {
         }
     }
 
-    pub(super) fn run_control(&mut self, control: Control, ui: &Ui) {
-        match control {
-            Control::Rename | Control::Create | Control::Compress | Control::Extract => {
+    fn run_control(&mut self, index: usize, ui: &Ui) {
+        let ctx = ui.ctx().clone();
+        let handled = self.app_mut().and_then(|app| match app {
+            EmbeddedApp::Name(name) => name.controls().get(index).copied().map(Handled::Name),
+            EmbeddedApp::Terminal => terminal::CONTROLS
+                .get(index)
+                .copied()
+                .map(Handled::Terminal),
+            EmbeddedApp::Editor(editor) => {
+                let control = *editor.controls().get(index)?;
+                Some(Handled::Editor(editor.run(control)))
+            }
+            EmbeddedApp::Mover(mover) => {
+                let control = *mover.controls().get(index)?;
+                Some(Handled::Mover(mover.run(control)))
+            }
+            EmbeddedApp::Updater(updater) => {
+                let control = *updater.controls().get(index)?;
+                Some(Handled::Updater(updater.run(control, &ctx)))
+            }
+            EmbeddedApp::Player(_) | EmbeddedApp::Viewer(_) => None,
+        });
+        if let Some(handled) = handled {
+            self.handle_app(handled, ui);
+        }
+    }
+
+    fn back(&mut self, ui: &Ui) {
+        let handled = self.app_mut().and_then(|app| match app {
+            EmbeddedApp::Name(_) => Some(Handled::Name(name::BACK)),
+            EmbeddedApp::Terminal => Some(Handled::Terminal(terminal::BACK)),
+            EmbeddedApp::Editor(editor) => Some(Handled::Editor(editor.back())),
+            EmbeddedApp::Mover(mover) => Some(Handled::Mover(mover.back())),
+            EmbeddedApp::Updater(updater) => Some(Handled::Updater(updater.back())),
+            EmbeddedApp::Player(_) | EmbeddedApp::Viewer(_) => None,
+        });
+        if let Some(handled) = handled {
+            self.handle_app(handled, ui);
+        }
+    }
+
+    fn handle_app(&mut self, handled: Handled, ui: &Ui) {
+        match handled {
+            Handled::Name(
+                name::Control::Rename | name::Control::Create | name::Control::Compress,
+            ) => {
                 self.submit_name();
             }
-            Control::Reveal | Control::Conceal => {
-                if let Some(NameApp {
-                    purpose: Purpose::Password { reveal, .. },
-                    ..
-                }) = self.name_app_mut()
-                {
-                    *reveal = control == Control::Reveal;
-                }
+            Handled::Name(name::Control::Cancel) | Handled::Terminal(terminal::Control::Hide) => {
+                self.close_app();
             }
-            Control::Stop => {
-                if let Some(EmbeddedApp::Mover(mover)) = self.app_mut() {
-                    mover.stop();
-                }
+            Handled::Name(name::Control::Keyboard)
+            | Handled::Terminal(terminal::Control::Keyboard)
+            | Handled::Mover(mover::Outcome::Keyboard)
+            | Handled::Editor(editor::Outcome::Keyboard) => {
+                self.set_keyboard_visible(!self.settings.keyboard_visible);
             }
-            Control::KeepGoing | Control::Skip => self.mover_back(),
-            Control::Hide => self.close_app(),
-            Control::Exit => {
+            Handled::Terminal(terminal::Control::Exit) => {
                 self.close_app();
                 self.terminal.exit();
             }
-            Control::Cancel if matches!(self.app(), Some(EmbeddedApp::Updater(_))) => {
-                self.request_close();
+            Handled::Mover(mover::Outcome::Stay) | Handled::Updater(updater::Outcome::Stay) => {}
+            Handled::Mover(mover::Outcome::Focus)
+            | Handled::Updater(updater::Outcome::Focus)
+            | Handled::Editor(editor::Outcome::Asked) => {
+                self.focus_first_control();
             }
-            Control::Cancel if matches!(self.app(), Some(EmbeddedApp::Mover(_))) => {
-                self.mover_back();
+            Handled::Mover(mover::Outcome::Close) | Handled::Updater(updater::Outcome::Close) => {
+                self.close_app();
             }
-            Control::Cancel => {
+            Handled::Updater(updater::Outcome::Skip(version)) => {
+                self.focus_first_control();
+                if let Err(why) = self.settings.set_ignore_until(version) {
+                    self.show_error(why);
+                }
+            }
+            Handled::Updater(updater::Outcome::Restart) => self.restart(ui.ctx()),
+            Handled::Editor(editor::Outcome::Saved(saved)) => self.show_info(saved),
+            Handled::Editor(editor::Outcome::Failed(why)) => self.show_error(why),
+            Handled::Editor(editor::Outcome::Resumed) => {
+                self.focus_first_control();
                 let visible = self.settings.keyboard_visible;
-                if let Some(session) = self.session_mut()
-                    && let EmbeddedApp::Editor(editor) = &mut session.app
-                {
-                    editor.confirming_close = false;
-                    session.control = 0;
-                    session.quit_after_close = false;
+                if let Some(session) = self.session_mut() {
                     session.keys_focused = visible;
-                } else {
-                    self.close_app();
                 }
             }
-            Control::Close => self.request_close(),
-            Control::Save => {
-                let closing =
-                    matches!(self.app(), Some(EmbeddedApp::Editor(e)) if e.confirming_close);
-                if self.save_editor() && closing {
-                    self.close_app_and_finish_quit(ui);
+            Handled::Editor(editor::Outcome::Close { closing, saved }) => {
+                if let Some(saved) = saved {
+                    self.show_info(saved);
+                }
+                self.close_app();
+                if closing == Closing::Quit {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
             }
-            Control::Discard => self.close_app_and_finish_quit(ui),
-            Control::Keyboard => self.set_keyboard_visible(!self.settings.keyboard_visible),
-            Control::Update => self.start_update(),
-            Control::SkipVersion => self.set_skip(true),
-            Control::Unskip => self.set_skip(false),
-            Control::Restart => self.restart(ui.ctx()),
-            Control::Later => self.close_app(),
-            Control::Previous
-            | Control::Next
-            | Control::Fit
-            | Control::Actual
-            | Control::Rotate => {}
+        }
+    }
+
+    fn focus_first_control(&mut self) {
+        if let Some(session) = self.session_mut() {
+            session.control = 0;
+        }
+    }
+
+    pub(super) fn submit(&mut self, ui: &Ui) {
+        if let Some(EmbeddedApp::Mover(mover)) = self.app_mut() {
+            let outcome = mover.run(mover::Control::Extract);
+            self.handle_app(Handled::Mover(outcome), ui);
+        } else {
+            self.submit_name();
         }
     }
 
     pub(super) fn submit_name(&mut self) {
-        if let Some(EmbeddedApp::Mover(mover)) = self.app_mut() {
-            mover.answer(false);
-            return;
-        }
         let Some(EmbeddedApp::Name(app)) = self.app_mut() else {
             return;
         };
@@ -391,9 +370,10 @@ impl Filepad {
             return true;
         }
         let controls = viewer.controls();
+        let buttons: Vec<_> = controls.iter().map(|c| c.button()).collect();
         let title = viewer.title();
         let strip = Strip {
-            controls,
+            controls: &buttons,
             selected: Some(viewer.control),
             hint: viewer.hint(),
             notice: self
@@ -427,11 +407,11 @@ impl Filepad {
         };
         let keys_focused = shown && session.keys_focused;
         let app = &mut session.app;
-        let controls = app.controls();
+        let buttons = app.buttons();
         let (title, hint, question) =
             chrome(app, &self.terminal, self.browser.cwd(), shown, keys_focused);
         let strip = Strip {
-            controls,
+            controls: &buttons,
             selected: (!keys_focused).then_some(session.control),
             hint,
             notice: self
@@ -466,15 +446,14 @@ impl Filepad {
             ui.ctx().request_repaint();
         }
         if let Some(i) = output.control {
+            self.notice = None;
             if let Some(session) = self.session_mut() {
                 session.control = i;
                 session.keys_focused = false;
             }
-            self.run_control(controls[i], ui);
-        } else if cancelled && matches!(self.app(), Some(EmbeddedApp::Mover(_))) {
-            self.mover_back();
+            self.run_control(i, ui);
         } else if cancelled {
-            self.close_app();
+            self.back(ui);
         }
     }
 }
@@ -501,10 +480,10 @@ fn chrome(
             hint("A  Select    B  Hide    Start  Keyboard    Right stick  Scroll"),
             None,
         ),
-        EmbeddedApp::Editor(editor) if editor.confirming_close => (
+        EmbeddedApp::Editor(editor) if !editor.typing() => (
             editor.title(),
             "A  Select    B  Back to editing",
-            Some(format!("Save the changes to {}?", editor.name)),
+            editor.question(),
         ),
         EmbeddedApp::Editor(editor) => (
             editor.title(),
@@ -525,63 +504,4 @@ fn chrome(
             (mover.title.clone(), hint, mover.question())
         }
     }
-}
-
-pub(super) fn name_field_id() -> egui::Id {
-    egui::Id::unique("name-field")
-}
-
-pub(super) fn name_field(ui: &mut Ui, rename: &mut NameApp) -> bool {
-    let id = name_field_id();
-    let mut cancelled = false;
-    ui.vertical_centered(|ui| {
-        ui.add_space(ui.available_height() * 0.25);
-        let hidden = matches!(rename.purpose, Purpose::Password { reveal: false, .. });
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut rename.text)
-                .id(id)
-                .password(hidden)
-                .desired_width(ui.available_width().min(800.0))
-                .font(egui::FontId::proportional(28.0)),
-        );
-        response.request_focus();
-        if let Some(chars) = rename.select_chars.take()
-            && let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id)
-        {
-            state
-                .cursor
-                .set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(egui::text::CharIndex(0)),
-                    egui::text::CCursor::new(egui::text::CharIndex(chars)),
-                )));
-            state.store(ui.ctx(), id);
-        }
-        if response.changed() {
-            rename.error = None;
-        }
-        cancelled = ui.input(|i| i.key_pressed(Key::Escape));
-        ui.add_space(12.0);
-        match &rename.purpose {
-            Purpose::Rename { name, .. } => {
-                ui.label(RichText::new(format!("Currently {name}")).weak());
-            }
-            Purpose::Label { .. } => {
-                let hint = format!(
-                    "The sidebar's name for {}. Leave it empty to use the folder's own name",
-                    rename.dir.display()
-                );
-                ui.label(RichText::new(hint).weak());
-            }
-            Purpose::Password { archive, .. } => {
-                let name = archive.file_name().unwrap_or_default().display();
-                ui.label(RichText::new(format!("{name} is password-protected")).weak());
-            }
-            _ => {}
-        }
-        if let Some(error) = &rename.error {
-            ui.add_space(6.0);
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        }
-    });
-    cancelled
 }

@@ -302,7 +302,9 @@ fn rename_gives_a_sidebar_folder_its_own_name_and_empty_resets_it() {
         pad.app().app(),
         Some(EmbeddedApp::Name(app)) if app.text == "alpha"
     ));
-    pad.harness.state_mut().name_app_mut().unwrap().text = "Games".to_owned();
+    if let Some(EmbeddedApp::Name(name)) = pad.harness.state_mut().app_mut() {
+        name.text = "Games".to_owned();
+    }
     pad.harness.state_mut().submit_name();
     pad.harness.run_steps(2);
     assert!(pad.app().app().is_none());
@@ -317,7 +319,9 @@ fn rename_gives_a_sidebar_folder_its_own_name_and_empty_resets_it() {
         Some("Games")
     );
     pad.presses(&[Start, Right, A]);
-    pad.harness.state_mut().name_app_mut().unwrap().text = "  ".to_owned();
+    if let Some(EmbeddedApp::Name(name)) = pad.harness.state_mut().app_mut() {
+        name.text = "  ".to_owned();
+    }
     pad.harness.state_mut().submit_name();
     pad.harness.run_steps(2);
     assert_eq!(pad.app().sidebar_highlighted().0, "alpha");

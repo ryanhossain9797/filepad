@@ -1,23 +1,28 @@
 pub mod editor;
 pub mod mover;
+pub mod name;
 pub mod player;
 pub mod terminal;
 pub mod typing;
 pub mod updater;
 pub mod viewer;
 
-use std::path::PathBuf;
-
 use egui::{FontId, Ui};
 
 use self::editor::Editor;
 use self::mover::Mover;
+pub use self::name::{NameApp, Purpose};
 use self::player::Player;
 use self::updater::Updater;
 use self::viewer::Viewer;
-use crate::files::ops;
 use crate::ui::keyboard::{self, Keyboard, Meta, Press};
 use crate::ui::widgets::{self, Icon, Marquee};
+
+pub type Button = (Icon, &'static str);
+
+pub const CANCEL: Button = (Icon::Back, "Cancel");
+pub const CLOSE: Button = (Icon::Back, "Close");
+pub const KEYBOARD: Button = (Icon::Keyboard, "Keyboard");
 
 pub enum EmbeddedApp {
     Name(NameApp),
@@ -29,219 +34,68 @@ pub enum EmbeddedApp {
     Updater(Updater),
 }
 
+pub enum Quit {
+    Allowed,
+    Asked(String),
+    Refused(&'static str),
+}
+
 impl EmbeddedApp {
-    pub fn controls(&self) -> &'static [Control] {
+    pub fn buttons(&self) -> Vec<Button> {
+        fn of<C: Copy>(controls: &[C], button: fn(C) -> Button) -> Vec<Button> {
+            controls.iter().map(|&control| button(control)).collect()
+        }
         match self {
-            EmbeddedApp::Name(app) => match app.purpose {
-                Purpose::Rename { .. } | Purpose::Label { .. } => {
-                    &[Control::Rename, Control::Cancel, Control::Keyboard]
-                }
-                Purpose::NewFile | Purpose::NewFolder => {
-                    &[Control::Create, Control::Cancel, Control::Keyboard]
-                }
-                Purpose::Compress { .. } => {
-                    &[Control::Compress, Control::Cancel, Control::Keyboard]
-                }
-                Purpose::Password { .. } => &[Control::Cancel],
-            },
-            EmbeddedApp::Terminal => &[Control::Hide, Control::Exit, Control::Keyboard],
-            EmbeddedApp::Editor(editor) if editor.confirming_close => {
-                &[Control::Save, Control::Discard, Control::Cancel]
-            }
-            EmbeddedApp::Editor(_) => &[Control::Save, Control::Close, Control::Keyboard],
-            EmbeddedApp::Player(_) => &[],
-            EmbeddedApp::Mover(mover) => mover.controls(),
-            EmbeddedApp::Viewer(viewer) => viewer.controls(),
-            EmbeddedApp::Updater(updater) => updater.controls(),
+            EmbeddedApp::Name(name) => of(name.controls(), name::Control::button),
+            EmbeddedApp::Terminal => of(terminal::CONTROLS, terminal::Control::button),
+            EmbeddedApp::Editor(editor) => of(editor.controls(), editor::Control::button),
+            EmbeddedApp::Player(_) => Vec::new(),
+            EmbeddedApp::Mover(mover) => of(mover.controls(), mover::Control::button),
+            EmbeddedApp::Viewer(viewer) => of(viewer.controls(), viewer::Control::button),
+            EmbeddedApp::Updater(updater) => of(updater.controls(), updater::Control::button),
         }
     }
-}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Control {
-    Rename,
-    Create,
-    Compress,
-    Extract,
-    Reveal,
-    Conceal,
-    Cancel,
-    Hide,
-    Exit,
-    Close,
-    Save,
-    Discard,
-    Keyboard,
-    Stop,
-    KeepGoing,
-    Skip,
-    Previous,
-    Next,
-    Fit,
-    Actual,
-    Rotate,
-    Update,
-    SkipVersion,
-    Unskip,
-    Restart,
-    Later,
-}
-
-impl Control {
-    fn option(self) -> (Icon, &'static str) {
+    pub fn typing(&self) -> bool {
         match self {
-            Control::Rename => (Icon::Check, "Rename"),
-            Control::Create => (Icon::Check, "Create"),
-            Control::Compress => (Icon::Compress, "Compress"),
-            Control::Extract => (Icon::Extract, "Extract"),
-            Control::Reveal => (Icon::Reveal, "Show"),
-            Control::Conceal => (Icon::Conceal, "Hide"),
-            Control::Cancel => (Icon::Back, "Cancel"),
-            Control::Hide => (Icon::Back, "Hide"),
-            Control::Exit => (Icon::Clear, "Exit"),
-            Control::Close => (Icon::Back, "Close"),
-            Control::Save => (Icon::Save, "Save"),
-            Control::Discard => (Icon::Clear, "Discard"),
-            Control::Keyboard => (Icon::Keyboard, "Keyboard"),
-            Control::Stop => (Icon::Clear, "Stop"),
-            Control::KeepGoing => (Icon::Check, "Keep going"),
-            Control::Skip => (Icon::Back, "Skip"),
-            Control::Previous => (Icon::Previous, "Previous"),
-            Control::Next => (Icon::Next, "Next"),
-            Control::Fit => (Icon::ZoomOut, "Fit"),
-            Control::Actual => (Icon::ZoomReset, "100%"),
-            Control::Rotate => (Icon::Rotate, "Rotate"),
-            Control::Update => (Icon::Extract, "Update"),
-            Control::SkipVersion => (Icon::Clear, "Skip this version"),
-            Control::Unskip => (Icon::Check, "Stop skipping"),
-            Control::Restart => (Icon::Rotate, "Restart"),
-            Control::Later => (Icon::Back, "Later"),
-        }
-    }
-}
-
-pub enum Purpose {
-    Rename { from: PathBuf, name: String },
-    Label { label: String },
-    NewFile,
-    NewFolder,
-    Compress { items: Vec<PathBuf>, title: String },
-    Password { archive: PathBuf, reveal: bool },
-}
-
-pub struct NameApp {
-    pub purpose: Purpose,
-    pub dir: PathBuf,
-    pub text: String,
-    pub select_chars: Option<usize>,
-    pub error: Option<String>,
-}
-
-impl NameApp {
-    pub fn rename(from: PathBuf, name: String, is_file: bool) -> Self {
-        let selected = match name.rsplit_once('.') {
-            Some((stem, _)) if is_file && !stem.is_empty() => stem,
-            _ => &name,
-        };
-        Self {
-            select_chars: Some(selected.chars().count()),
-            text: name.clone(),
-            dir: from.parent().map_or_default(PathBuf::from),
-            purpose: Purpose::Rename { from, name },
-            error: None,
+            EmbeddedApp::Name(_) | EmbeddedApp::Terminal => true,
+            EmbeddedApp::Mover(mover) => mover.is_asking(),
+            EmbeddedApp::Editor(editor) => editor.typing(),
+            EmbeddedApp::Player(_) | EmbeddedApp::Viewer(_) | EmbeddedApp::Updater(_) => false,
         }
     }
 
-    pub fn label(folder: PathBuf, label: String) -> Self {
-        Self {
-            select_chars: Some(label.chars().count()),
-            text: label.clone(),
-            dir: folder,
-            purpose: Purpose::Label { label },
-            error: None,
+    pub fn keys(&self) -> &'static [Meta] {
+        match self {
+            EmbeddedApp::Terminal => Meta::TERMINAL,
+            EmbeddedApp::Mover(_) => Meta::PASSWORD,
+            _ => Meta::TEXT,
         }
     }
 
-    pub fn create(dir: PathBuf, folder: bool) -> Self {
-        let (purpose, suggested) = if folder {
-            (Purpose::NewFolder, "New folder")
-        } else {
-            (Purpose::NewFile, "New file.txt")
-        };
-        let text = ops::free_name(&dir.join(suggested))
-            .file_name()
-            .map_or_else(
-                || suggested.to_owned(),
-                |n| n.to_string_lossy().into_owned(),
-            );
-        let selected = match text.rsplit_once('.') {
-            Some((stem, _)) if !folder => stem,
-            _ => text.as_str(),
-        };
-        Self {
-            select_chars: Some(selected.chars().count()),
-            purpose,
-            dir,
-            text,
-            error: None,
+    pub fn has_name_field(&self) -> bool {
+        match self {
+            EmbeddedApp::Name(_) => true,
+            EmbeddedApp::Mover(mover) => mover.is_asking(),
+            _ => false,
         }
     }
 
-    pub fn compress(dir: PathBuf, items: Vec<PathBuf>, title: String, single_file: bool) -> Self {
-        let base = match items.as_slice() {
-            [one] => {
-                let name = one
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                match name.rsplit_once('.') {
-                    Some((stem, _)) if single_file && !stem.is_empty() => stem.to_owned(),
-                    _ => name,
-                }
+    pub fn quit(&mut self) -> Quit {
+        match self {
+            EmbeddedApp::Editor(editor) => editor.quit(),
+            EmbeddedApp::Mover(mover) if mover.working() => {
+                Quit::Refused("Wait for this to finish, or cancel it, before quitting")
             }
-            _ => dir.file_name().map_or_else(
-                || "Archive".to_owned(),
-                |n| n.to_string_lossy().into_owned(),
-            ),
-        };
-        Self {
-            select_chars: Some(base.chars().count()),
-            text: format!("{base}.zip"),
-            purpose: Purpose::Compress { items, title },
-            dir,
-            error: None,
+            _ => Quit::Allowed,
         }
     }
 
-    pub fn password(archive: PathBuf, wrong: bool) -> Self {
-        Self {
-            select_chars: None,
-            text: String::new(),
-            dir: archive.parent().map_or_default(PathBuf::from),
-            error: wrong.then(|| "Wrong password, try again".to_owned()),
-            purpose: Purpose::Password {
-                archive,
-                reveal: false,
-            },
-        }
-    }
-
-    pub fn revealed(&self) -> bool {
-        matches!(self.purpose, Purpose::Password { reveal: true, .. })
-    }
-
-    pub fn title(&self) -> String {
-        match &self.purpose {
-            Purpose::Rename { name, .. } => format!("Rename · {name}"),
-            Purpose::Label { label, .. } => format!("Sidebar name · {label}"),
-            Purpose::NewFile => format!("New file · {}", self.dir.display()),
-            Purpose::NewFolder => format!("New folder · {}", self.dir.display()),
-            Purpose::Compress { title, .. } => format!("Compress · {title}"),
-            Purpose::Password { archive, .. } => format!(
-                "Password · {}",
-                archive.file_name().unwrap_or_default().display()
-            ),
+    pub fn holds_suspend(&self) -> bool {
+        match self {
+            EmbeddedApp::Mover(mover) => mover.working(),
+            EmbeddedApp::Updater(updater) => updater.updating(),
+            _ => false,
         }
     }
 }
@@ -254,7 +108,7 @@ pub struct KeyboardPanel<'a> {
 
 #[derive(Clone, Copy)]
 pub struct Strip<'a> {
-    pub controls: &'a [Control],
+    pub controls: &'a [Button],
     pub selected: Option<usize>,
     pub hint: &'a str,
     pub notice: Option<(&'a str, bool)>,
@@ -312,8 +166,8 @@ pub fn frame(
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                for (i, control) in controls.iter().enumerate() {
-                    if widgets::bar_button(ui, control.option(), selected == Some(i)).clicked() {
+                for (i, &button) in controls.iter().enumerate() {
+                    if widgets::bar_button(ui, button, selected == Some(i)).clicked() {
                         output.control = Some(i);
                     }
                 }
@@ -336,3 +190,6 @@ pub fn frame(
     egui::CentralPanel::default().show(ui, content);
     output
 }
+
+#[cfg(test)]
+mod tests;

@@ -2,11 +2,49 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::{Control, NameApp};
+use super::{Button, CANCEL, CLOSE, KEYBOARD, NameApp, Purpose};
 use crate::files::operation::{Event, Operation, State, Task};
+use crate::ui::widgets::Icon;
 
 pub const SHOW_AFTER: Duration = Duration::from_millis(150);
 const SPEED_WINDOW: Duration = Duration::from_secs(4);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Cancel,
+    KeepGoing,
+    Stop,
+    Extract,
+    Reveal,
+    Conceal,
+    Skip,
+    Keyboard,
+    Close,
+}
+
+impl Control {
+    pub fn button(self) -> Button {
+        match self {
+            Control::Cancel => CANCEL,
+            Control::KeepGoing => (Icon::Check, "Keep going"),
+            Control::Stop => (Icon::Clear, "Stop"),
+            Control::Extract => (Icon::Extract, "Extract"),
+            Control::Reveal => (Icon::Reveal, "Show"),
+            Control::Conceal => (Icon::Conceal, "Hide"),
+            Control::Skip => (Icon::Back, "Skip"),
+            Control::Keyboard => KEYBOARD,
+            Control::Close => CLOSE,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Stay,
+    Focus,
+    Close,
+    Keyboard,
+}
 
 pub enum Phase {
     Running,
@@ -116,6 +154,42 @@ impl Mover {
         }
     }
 
+    pub fn run(&mut self, control: Control) -> Outcome {
+        match control {
+            Control::Cancel | Control::KeepGoing | Control::Skip | Control::Close => self.back(),
+            Control::Stop => {
+                self.stop();
+                Outcome::Stay
+            }
+            Control::Extract => {
+                self.answer(false);
+                Outcome::Stay
+            }
+            Control::Reveal | Control::Conceal => {
+                if let Phase::Asking(NameApp {
+                    purpose: Purpose::Password { reveal, .. },
+                    ..
+                }) = &mut self.phase
+                {
+                    *reveal = control == Control::Reveal;
+                }
+                Outcome::Stay
+            }
+            Control::Keyboard => Outcome::Keyboard,
+        }
+    }
+
+    pub fn back(&mut self) -> Outcome {
+        match &self.phase {
+            Phase::Running => self.phase = Phase::Confirming,
+            Phase::Confirming => self.phase = Phase::Running,
+            Phase::Asking(_) => self.answer(true),
+            Phase::Stopping => {}
+            Phase::Ended(_) => return Outcome::Close,
+        }
+        Outcome::Focus
+    }
+
     pub fn question(&self) -> Option<String> {
         match &self.phase {
             Phase::Confirming => Some(format!(
@@ -128,24 +202,12 @@ impl Mover {
         }
     }
 
-    pub fn ask_to_cancel(&mut self) {
-        if matches!(self.phase, Phase::Running) {
-            self.phase = Phase::Confirming;
-        }
-    }
-
-    pub fn keep_going(&mut self) {
-        if matches!(self.phase, Phase::Confirming) {
-            self.phase = Phase::Running;
-        }
-    }
-
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         self.task.cancel();
         self.phase = Phase::Stopping;
     }
 
-    pub fn answer(&mut self, skip: bool) {
+    fn answer(&mut self, skip: bool) {
         if let Phase::Asking(name) = &self.phase {
             let password = (!skip).then(|| name.text.clone());
             self.task.answer(password);

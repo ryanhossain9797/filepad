@@ -2,10 +2,10 @@ use std::path::PathBuf;
 
 use egui::{Align, Label, Layout, RichText, Sense, Ui, vec2};
 
-use super::Control;
+use super::{Button, CANCEL, CLOSE};
 use crate::files::entries::format_size;
 use crate::files::operation::{Error, Event, Operation, Task};
-use crate::ui::widgets;
+use crate::ui::widgets::{self, Icon};
 use crate::update::{OWN, RELEASES, Release};
 
 const COLUMN: f32 = 640.0;
@@ -23,8 +23,42 @@ pub enum Phase {
     Installed,
 }
 
-pub enum Outcome {
+pub enum Finished {
     Installed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Update,
+    SkipVersion,
+    Unskip,
+    Close,
+    Cancel,
+    Restart,
+    Later,
+}
+
+impl Control {
+    pub fn button(self) -> Button {
+        match self {
+            Control::Update => (Icon::Extract, "Update"),
+            Control::SkipVersion => (Icon::Clear, "Skip this version"),
+            Control::Unskip => (Icon::Check, "Stop skipping"),
+            Control::Close => CLOSE,
+            Control::Cancel => CANCEL,
+            Control::Restart => (Icon::Rotate, "Restart"),
+            Control::Later => (Icon::Back, "Later"),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Stay,
+    Focus,
+    Skip(Option<String>),
+    Restart,
+    Close,
 }
 
 pub struct Updater {
@@ -69,11 +103,36 @@ impl Updater {
         }
     }
 
+    pub fn run(&mut self, control: Control, ctx: &egui::Context) -> Outcome {
+        match control {
+            Control::Update => {
+                self.start(ctx);
+                Outcome::Focus
+            }
+            Control::SkipVersion | Control::Unskip => {
+                self.skipped = control == Control::SkipVersion;
+                Outcome::Skip(self.skipped.then(|| self.release.version.clone()))
+            }
+            Control::Close | Control::Cancel => self.back(),
+            Control::Restart => Outcome::Restart,
+            Control::Later => Outcome::Close,
+        }
+    }
+
+    pub fn back(&mut self) -> Outcome {
+        if self.updating() {
+            self.cancel();
+            Outcome::Stay
+        } else {
+            Outcome::Close
+        }
+    }
+
     pub fn updating(&self) -> bool {
         matches!(self.phase, Phase::Updating { .. })
     }
 
-    pub fn start(&mut self, ctx: &egui::Context) {
+    pub(super) fn start(&mut self, ctx: &egui::Context) {
         let Some(target) = self.target.clone() else {
             return;
         };
@@ -88,14 +147,14 @@ impl Updater {
         };
     }
 
-    pub fn cancel(&mut self) {
+    fn cancel(&mut self) {
         if let Phase::Updating { task, stopping, .. } = &mut self.phase {
             task.cancel();
             *stopping = true;
         }
     }
 
-    pub fn poll(&mut self) -> Option<Outcome> {
+    pub fn poll(&mut self) -> Option<Finished> {
         let Phase::Updating { task, bytes, .. } = &mut self.phase else {
             return None;
         };
@@ -104,7 +163,7 @@ impl Updater {
                 Event::Bytes { done, total } => *bytes = (done, total),
                 Event::Finished(Ok(_)) => {
                     self.phase = Phase::Installed;
-                    return Some(Outcome::Installed);
+                    return Some(Finished::Installed);
                 }
                 Event::Finished(Err(Error::Cancelled(_))) => {
                     self.phase = Phase::Offer;

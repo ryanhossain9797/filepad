@@ -18,8 +18,9 @@ use rstest::rstest;
 use super::actions::{Action, Tile};
 use super::item_menu::{ItemAction, ItemMenu};
 use super::{Filepad, Focus, Overlay, Page, Screen, View};
+use crate::embedded::EmbeddedApp;
+use crate::embedded::updater::Control;
 use crate::embedded::updater::Phase;
-use crate::embedded::{Control, EmbeddedApp};
 use crate::files::operation::{Operation, Task};
 use crate::input::gamepad::{Gamepads, PadButton, PadEvent};
 use crate::settings::Settings;
@@ -358,7 +359,7 @@ fn closing_the_editor_with_unsaved_changes_asks_first() {
     let Some(EmbeddedApp::Editor(editor)) = pad.app().app() else {
         panic!("the editor closed with unsaved changes");
     };
-    assert!(editor.confirming_close);
+    assert!(!editor.typing());
     pad.press(A);
     assert!(pad.app().app().is_none());
     assert_eq!(
@@ -422,6 +423,11 @@ fn undo_in_a_newly_opened_file_never_brings_back_the_last_files_text() {
 #[test]
 fn quitting_with_unsaved_changes_is_refused() {
     let mut pad = Pad::new(folders);
+    edit_with_a_refused_quit(&mut pad);
+    assert!(pad.notice().is_some_and(|n| n.contains("before quitting")));
+}
+
+fn edit_with_a_refused_quit(pad: &mut Pad) {
     pad.presses(&[A, Start]);
     pad.pick("Edit");
     pad.press(A);
@@ -437,11 +443,84 @@ fn quitting_with_unsaved_changes_is_refused() {
         .push(egui::ViewportEvent::Close);
     pad.harness.run_steps(2);
     pad.settle();
-    assert!(pad.app().session().unwrap().quit_after_close);
-    assert!(pad.notice().is_some_and(|n| n.contains("before quitting")));
-    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(_))));
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(editor)) if !editor.typing()));
 }
 
+#[rstest]
+#[case::save(false, "xhello\n")]
+#[case::discard(true, "hello\n")]
+fn answering_a_refused_quit_finishes_quitting(#[case] discard: bool, #[case] saved: &str) {
+    let mut pad = Pad::new(folders);
+    edit_with_a_refused_quit(&mut pad);
+    if discard {
+        pad.press(Right);
+    }
+    send(&mut pad, A, true);
+    assert!(window_commands(&pad).contains(&egui::ViewportCommand::Close));
+    assert!(pad.app().app().is_none());
+    assert_eq!(
+        fs::read_to_string(pad.path("alpha/note.txt")).unwrap(),
+        saved
+    );
+}
+
+#[test]
+fn going_back_to_editing_after_a_refused_quit_forgets_the_quit() {
+    let mut pad = Pad::new(folders);
+    edit_with_a_refused_quit(&mut pad);
+    pad.press(B);
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(editor)) if editor.typing()));
+    pad.presses(&[B, B]);
+    assert!(pad.harness.query_by_label("Discard").is_some());
+    send(&mut pad, A, true);
+    assert!(pad.app().app().is_none());
+    assert!(!window_commands(&pad).contains(&egui::ViewportCommand::Close));
+    assert_eq!(
+        fs::read_to_string(pad.path("alpha/note.txt")).unwrap(),
+        "xhello\n"
+    );
+}
+
+#[test]
+fn hiding_the_terminal_keeps_its_shell_and_exit_ends_it() {
+    let mut pad = Pad::new(folders);
+    pad.go_to_action(Action::Terminal);
+    pad.press(A);
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Terminal)));
+    pad.presses(&[B, A]);
+    assert!(pad.app().app().is_none());
+    assert!(pad.app().terminal.cwd().is_some());
+    pad.press(A);
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Terminal)));
+    assert!(!pad.app().keyboard_shown());
+    pad.press(B);
+    assert!(pad.app().app().is_none());
+    assert!(pad.app().terminal.cwd().is_some());
+    pad.press(A);
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Terminal)));
+    pad.presses(&[Right, A]);
+    assert!(pad.app().app().is_none());
+    assert!(pad.app().terminal.cwd().is_none());
+}
+
+#[test]
+fn a_click_on_an_apps_control_runs_it_and_clears_the_notice() {
+    let mut pad = Pad::new(folders);
+    pad.go_to_action(Action::NewFolder);
+    pad.press(A);
+    pad.harness.get_by_label("Cancel").click();
+    pad.harness.run_steps(2);
+    assert!(pad.app().app().is_none());
+    assert!(!pad.path("New folder").exists());
+    pad.presses(&[A, B]);
+    assert!(!pad.app().keyboard_shown());
+    pad.harness.state_mut().show_error("an old problem");
+    pad.harness.run_steps(2);
+    pad.harness.get_by_label("Keyboard").click();
+    pad.harness.run_steps(2);
+    assert!(pad.app().keyboard_shown());
+    assert_eq!(pad.notice(), None);
+}
 #[test]
 fn start_on_an_action_tile_opens_nothing_and_a_runs_it_even_in_select_mode() {
     let mut pad = Pad::new(folders);
