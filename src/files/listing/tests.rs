@@ -41,8 +41,29 @@ fn a_missing_folder_reports_that_it_isnt_there() {
     lister.request(1, tmp.path().join("missing"));
     let listed = wait(&lister);
     assert_eq!(listed.id, 1);
+    assert_eq!(listed.gone.as_deref(), Some(tmp.path()));
     let err = listed.result.err().unwrap();
     assert_eq!(err.kind(), std::io::ErrorKind::NotFound, "{err}");
+}
+
+#[test]
+fn a_gone_folder_names_the_nearest_folder_left_and_an_unreadable_one_names_none() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("kept")).unwrap();
+    let lister = Lister::spawn(egui::Context::default());
+    lister.request(1, tmp.path().join("kept/gone/deeper"));
+    let listed = wait(&lister);
+    assert!(listed.result.is_err());
+    assert_eq!(listed.gone, Some(tmp.path().join("kept")));
+    let locked = tmp.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    lister.request(2, locked.clone());
+    let listed = wait(&lister);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(listed.result.is_err());
+    assert_eq!(listed.gone, None);
 }
 
 #[test]

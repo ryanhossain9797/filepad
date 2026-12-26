@@ -23,7 +23,7 @@ use ::trash::TrashItem;
 use egui::{Ui, ViewportCommand};
 
 use self::actions::{Action, Tile};
-use self::browser::{Browser, Cursor, Keep, Page, Refresh, Request, Restore, Up, View};
+use self::browser::{Browser, Cursor, Failed, Keep, Page, Refresh, Request, Restore, Up, View};
 use self::item_menu::ItemMenu;
 use self::message::Message;
 use self::sidebar::FolderAction;
@@ -297,6 +297,12 @@ impl Filepad {
         self.send_listing();
     }
 
+    fn climb(&mut self, dir: PathBuf) {
+        self.close_overlay();
+        self.browser.climb(dir, self.focus, Instant::now());
+        self.send_listing();
+    }
+
     fn open_trash(&mut self) {
         self.close_overlay();
         self.browser
@@ -390,7 +396,7 @@ impl Filepad {
         if let Some(listed) = self.lister.poll()
             && let Some(request) = self.browser.accept(listed.id)
         {
-            self.apply_listing(request, listed.result);
+            self.apply_listing(request, listed.result, listed.gone);
             if self.browser.take_again() {
                 self.reload();
             }
@@ -402,13 +408,23 @@ impl Filepad {
         }
     }
 
-    fn apply_listing(&mut self, request: Request, result: io::Result<Folder>) {
+    fn apply_listing(
+        &mut self,
+        request: Request,
+        result: io::Result<Folder>,
+        gone: Option<PathBuf>,
+    ) {
         let folder = match result {
             Ok(folder) => folder,
             Err(err) => {
-                self.show_error(format!("Can't open {}: {err}", request.dir.display()));
-                if self.browser.recovers(&request, Path::is_dir) {
-                    self.reload();
+                match self.browser.failed(&request, gone) {
+                    Failed::Climb(dir) => self.climb(dir),
+                    failed => {
+                        self.show_error(format!("Can't open {}: {err}", request.dir.display()));
+                        if failed == Failed::Recover {
+                            self.reload();
+                        }
+                    }
                 }
                 return;
             }
@@ -593,9 +609,8 @@ impl Filepad {
     }
 
     fn reload(&mut self) {
-        match self.browser.refresh(Instant::now(), Path::is_dir) {
+        match self.browser.refresh(Instant::now()) {
             Refresh::Skip => {}
-            Refresh::Climb(dir) => self.open(dir, None),
             Refresh::List => self.send_listing(),
         }
     }

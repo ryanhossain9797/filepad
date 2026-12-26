@@ -12,6 +12,7 @@ use crate::files::watch::{Changed, Watch};
 pub struct Listed {
     pub id: u64,
     pub result: io::Result<Folder>,
+    pub gone: Option<PathBuf>,
 }
 
 pub struct Folder {
@@ -52,15 +53,20 @@ impl Lister {
                         request = newer;
                     }
                     let (id, request) = request;
+                    let mut gone = None;
                     let result = match request {
                         Request::Folder(dir) => {
                             watch.follow(&dir);
-                            list(&dir).map(|entries| Folder {
+                            let listed = list(&dir).map(|entries| Folder {
                                 entries,
                                 resolved: std::fs::canonicalize(&dir)
                                     .unwrap_or_else(|_| dir.clone()),
                                 trashed: Vec::new(),
-                            })
+                            });
+                            if listed.is_err() {
+                                gone = nearest(&dir);
+                            }
+                            listed
                         }
                         Request::Trash => {
                             watch.follow(&trash::home().join("info"));
@@ -73,7 +79,7 @@ impl Lister {
                                 .map_err(io::Error::other)
                         }
                     };
-                    if send.send(Listed { id, result }).is_err() {
+                    if send.send(Listed { id, result, gone }).is_err() {
                         return;
                     }
                     ctx.request_repaint();
@@ -102,6 +108,15 @@ impl Lister {
     pub fn take_changed(&self) -> bool {
         self.changed.take()
     }
+}
+
+fn nearest(dir: &Path) -> Option<PathBuf> {
+    if dir.is_dir() {
+        return None;
+    }
+    let mut up = dir.to_path_buf();
+    while up.pop() && !up.is_dir() {}
+    Some(up)
 }
 
 #[cfg(test)]
