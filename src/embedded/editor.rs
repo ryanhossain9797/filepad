@@ -14,7 +14,7 @@ use crate::platform::clipboard::Clipboard;
 use crate::platform::fs as native;
 use crate::ui::keyboard::Meta;
 use crate::ui::widgets::Icon;
-use crate::worker::{Job, Message, Wake};
+use crate::worker::{Job, Wake};
 
 const MAX_SIZE: u64 = 1024 * 1024;
 
@@ -223,7 +223,7 @@ impl Editor {
 
     pub fn poll(&mut self) -> Option<Outcome> {
         if let Some(opening) = &self.opening {
-            let loaded = finished(opening)?;
+            let loaded = opening.result()?;
             self.opening = None;
             return match loaded {
                 Ok(loaded) => {
@@ -239,7 +239,7 @@ impl Editor {
             };
         }
         let saving = self.saving.as_ref()?;
-        let result = finished(&saving.job)?;
+        let result = saving.job.result()?;
         let saving = self.saving.take()?;
         match result {
             Ok(()) => {
@@ -526,13 +526,6 @@ impl Editor {
             }
         }
     }
-}
-
-fn finished<R>(job: &Job<(), R>) -> Option<R> {
-    job.poll().into_iter().find_map(|message| match message {
-        Message::Finished(result) => Some(result),
-        Message::Progress(()) => None,
-    })
 }
 
 #[cfg(test)]

@@ -2277,3 +2277,36 @@ fn an_edit_that_cant_open_returns_to_the_files_with_the_reason() {
         [0x89, b'P', b'N', b'G', 0xff, 0x00]
     );
 }
+
+#[test]
+fn a_key_typed_in_the_frame_the_suggestion_lands_is_kept() {
+    let mut pad = Pad::new(folders);
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let (woke, landed) = std::sync::mpsc::channel::<()>();
+    let woke = std::sync::Mutex::new(woke);
+    let name = crate::embedded::NameApp::suggesting(
+        pad.home.path().to_owned(),
+        true,
+        std::sync::Arc::new(move || {
+            let _ = woke.lock().unwrap().send(());
+        }),
+        move |wanted| {
+            gate.recv().unwrap();
+            wanted.with_file_name("New folder (2)")
+        },
+    );
+    pad.harness.state_mut().open_app(EmbeddedApp::Name(name));
+    pad.harness.run_steps(2);
+    release.send(()).unwrap();
+    landed
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the suggestion never arrived");
+    pad.harness.event(egui::Event::Text("P".into()));
+    pad.harness.step();
+    pad.harness.event(egui::Event::Text("h".into()));
+    pad.harness.step();
+    let Some(EmbeddedApp::Name(name)) = pad.app().app() else {
+        panic!("the Name app closed");
+    };
+    assert_eq!(name.text, "Ph");
+}

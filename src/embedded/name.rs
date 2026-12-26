@@ -5,7 +5,7 @@ use egui::{Key, RichText, Ui};
 use super::{Button, CANCEL, KEYBOARD};
 use crate::files::ops;
 use crate::ui::widgets::Icon;
-use crate::worker::{Job, Message, Wake};
+use crate::worker::{Job, Wake};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -79,7 +79,7 @@ impl NameApp {
         Self::suggesting(dir, folder, wake, |wanted| ops::free_name(&wanted))
     }
 
-    fn suggesting(
+    pub fn suggesting(
         dir: PathBuf,
         folder: bool,
         wake: Wake,
@@ -108,19 +108,9 @@ impl NameApp {
         }
     }
 
-    pub fn poll(&mut self) {
-        let Some(suggestion) = &self.suggestion else {
-            return;
-        };
-        let Some(path) = suggestion
-            .poll()
-            .into_iter()
-            .find_map(|message| match message {
-                Message::Finished(path) => Some(path),
-                Message::Progress(()) => None,
-            })
-        else {
-            return;
+    pub fn poll(&mut self) -> bool {
+        let Some(path) = self.suggestion.as_ref().and_then(Job::result) else {
+            return false;
         };
         self.suggestion = None;
         if let Some(name) = path.file_name() {
@@ -128,6 +118,7 @@ impl NameApp {
             let folder = matches!(self.purpose, Purpose::NewFolder);
             self.select_chars = Some(selection(&self.text, folder));
         }
+        true
     }
 
     pub fn edited(&mut self) {

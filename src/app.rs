@@ -607,13 +607,6 @@ impl eframe::App for Filepad {
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
         self.poll_mover();
         self.poll_updater();
-        if let Some(EmbeddedApp::Name(name)) = self.app_mut() {
-            name.poll();
-        }
-        if let Screen::Browser(Overlay::Item(menu)) = &mut self.screen {
-            menu.poll();
-        }
-        self.poll_editor(ctx);
         self.hold_suspend();
         self.poll_listing(ctx);
         if !self.opening() && self.lister.take_changed() {
@@ -657,6 +650,7 @@ impl eframe::App for Filepad {
             }
         }
 
+        self.poll_jobs(ui.ctx());
         self.dev.tick(ui.ctx());
     }
 

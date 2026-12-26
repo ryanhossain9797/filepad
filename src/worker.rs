@@ -80,6 +80,15 @@ impl<P: Send + 'static, R: Send + 'static> Job<P, R> {
     }
 }
 
+impl<R> Job<(), R> {
+    pub fn result(&self) -> Option<R> {
+        self.poll().into_iter().find_map(|message| match message {
+            Message::Finished(result) => Some(result),
+            Message::Progress(()) => None,
+        })
+    }
+}
+
 impl<P, R> Job<P, R> {
     pub fn poll(&self) -> Vec<Message<P, R>> {
         self.messages.try_iter().collect()

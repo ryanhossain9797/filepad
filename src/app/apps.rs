@@ -212,12 +212,24 @@ impl Filepad {
         }
     }
 
-    pub(super) fn poll_editor(&mut self, ctx: &egui::Context) {
-        let Some(EmbeddedApp::Editor(editor)) = self.app_mut() else {
-            return;
+    pub(super) fn poll_jobs(&mut self, ctx: &egui::Context) {
+        let changed = match &mut self.screen {
+            Screen::App(session) => match &mut session.app {
+                EmbeddedApp::Name(name) => name.poll(),
+                EmbeddedApp::Editor(editor) => match editor.poll() {
+                    Some(outcome) => {
+                        self.handle_app(Handled::Editor(outcome), ctx);
+                        true
+                    }
+                    None => false,
+                },
+                _ => false,
+            },
+            Screen::Browser(Overlay::Item(menu)) => menu.poll(),
+            Screen::Browser(_) => false,
         };
-        if let Some(outcome) = editor.poll() {
-            self.handle_app(Handled::Editor(outcome), ctx);
+        if changed {
+            ctx.request_repaint();
         }
     }
 

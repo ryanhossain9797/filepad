@@ -355,3 +355,43 @@ fn a_paste_lands_where_it_was_confirmed() {
     );
     assert_eq!(fs::read_dir(pad.path("alpha")).unwrap().count(), 1);
 }
+
+#[rstest::rstest]
+#[case::first_item_fails("a.txt", true)]
+#[case::second_item_fails_after_the_first_moved("b.txt", false)]
+fn a_cut_stays_staged_only_until_something_has_moved(#[case] blocked: &str, #[case] kept: bool) {
+    let mut pad = Pad::new(|home| {
+        fs::create_dir_all(home.join("alpha")).unwrap();
+        fs::write(home.join("alpha/a.txt"), "a").unwrap();
+        fs::write(home.join("alpha/b.txt"), "b").unwrap();
+        fs::create_dir_all(home.join("beta").join(blocked)).unwrap();
+    });
+    pad.press(A);
+    let alpha = pad.path("alpha");
+    assert_eq!(pad.app().browser.cwd(), alpha);
+    let items: Vec<_> = pad
+        .app()
+        .browser
+        .entries()
+        .iter()
+        .filter(|e| e.name == "a.txt" || e.name == "b.txt")
+        .cloned()
+        .collect();
+    assert_eq!(items.len(), 2);
+    pad.harness.state_mut().staged = Some(crate::app::staging::Staged {
+        op: crate::app::staging::StageOp::Cut,
+        from_dir: alpha.clone(),
+        from_resolved: alpha,
+        items,
+    });
+    pad.presses(&[B, Right, A]);
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
+    pad.go_to_action(Action::Clipboard);
+    pad.press(A);
+    assert!(pad.stage_popup_open());
+    pad.press(A);
+    until_ended(&mut pad);
+    assert_eq!(pad.app().staged.is_some(), kept);
+    assert_eq!(pad.path("beta/a.txt").is_file(), !kept);
+    assert!(pad.path("alpha/b.txt").is_file());
+}

@@ -8,7 +8,7 @@ use crate::files::facts::Facts;
 use crate::input::Input;
 use crate::ui::popup::{Choice, Confirm, Outcome, Popup};
 use crate::ui::widgets::Icon;
-use crate::worker::{Job, Message};
+use crate::worker::Job;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ItemAction {
@@ -182,24 +182,17 @@ impl ItemMenu {
         }
     }
 
-    pub(super) fn poll(&mut self) {
+    pub(super) fn poll(&mut self) -> bool {
         let Some(reading) = &self.reading else {
-            return;
+            return false;
         };
-        let Some(facts) = reading
-            .job
-            .poll()
-            .into_iter()
-            .find_map(|message| match message {
-                Message::Finished(facts) => Some(facts),
-                Message::Progress(()) => None,
-            })
-        else {
-            return;
+        let Some(facts) = reading.job.result() else {
+            return false;
         };
         let context = reading.context;
         let targets = std::mem::take(&mut self.targets);
         *self = Self::new(targets, &[Subject::File(facts)], context);
+        true
     }
 
     pub(super) fn is_reading(&self) -> bool {
