@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use egui::{Ui, ViewportCommand};
 
 use super::keyboard::hint;
-use super::{Filepad, Overlay, Screen, Session, display_name};
+use super::{Filepad, Overlay, Screen, Session, display_name, working};
 use crate::embedded::editor::{self, Closing, Editor};
 use crate::embedded::mover::{self, Mover, Phase};
 use crate::embedded::name::{self, name_field, name_field_id};
@@ -24,16 +24,43 @@ enum Handled {
 }
 
 impl Filepad {
-    pub(super) fn open_terminal(&mut self, ctx: &egui::Context) {
-        self.start_terminal(ctx);
+    pub(super) fn open_terminal(&mut self) {
+        self.start_terminal(|_| {});
     }
 
-    pub(super) fn start_terminal(&mut self, ctx: &egui::Context) -> bool {
+    pub(super) fn start_terminal(&mut self, then: impl FnOnce(&mut Filepad) + Send + 'static) {
         self.leave_select_mode();
-        if let Err(why) = self.terminal.open(ctx, self.browser.cwd()) {
-            self.show_error(why);
-            return false;
+        if self.terminal.running() {
+            self.show_terminal();
+            then(self);
+            return;
         }
+        let dir = self.browser.cwd().to_owned();
+        let launch = self.terminal.launch(&self.egui_ctx, &dir);
+        let crashed = "The shell couldn't start: starting it crashed".to_owned();
+        self.work(
+            dir,
+            "Terminal",
+            "Starting the terminal",
+            crashed,
+            move |stop| {
+                if stop.requested() {
+                    return working::nothing();
+                }
+                let started = launch.start();
+                Box::new(move |app: &mut Filepad| match started {
+                    Ok(started) => {
+                        app.terminal.install(started);
+                        app.show_terminal();
+                        then(app);
+                    }
+                    Err(why) => app.show_error(why),
+                })
+            },
+        );
+    }
+
+    fn show_terminal(&mut self) {
         if let Err(stayed) = self
             .terminal
             .cd(self.browser.cwd(), self.browser.resolved())
@@ -50,7 +77,6 @@ impl Filepad {
             ));
         }
         self.open_app(EmbeddedApp::Terminal);
-        true
     }
 
     pub(super) fn open_app(&mut self, app: EmbeddedApp) {
@@ -336,6 +362,9 @@ impl Filepad {
         let Some(EmbeddedApp::Name(app)) = self.app_mut() else {
             return;
         };
+        if app.busy() {
+            return;
+        }
         match &app.purpose {
             Purpose::Rename { name, .. } if app.text == *name => self.close_app(),
             Purpose::Label { .. } => {

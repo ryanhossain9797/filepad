@@ -5,7 +5,7 @@ use egui::Ui;
 
 use super::item_menu::{Context, ItemAction, ItemMenu, Subject};
 use super::staging::{StageAction, StageOp, Staged};
-use super::{Filepad, Focus, Overlay, Screen, entries_at};
+use super::{Filepad, Focus, Overlay, Screen, entries_at, working};
 use crate::embedded::editor::Editor;
 use crate::embedded::viewer::{self, Viewer};
 use crate::embedded::{EmbeddedApp, NameApp};
@@ -254,7 +254,10 @@ impl Filepad {
                     &one.name,
                     "Making it executable",
                     crashed,
-                    move || {
+                    move |stop| {
+                        if stop.requested() {
+                            return working::nothing();
+                        }
                         let made = ops::make_executable(&path);
                         Box::new(move |app: &mut Filepad| {
                             match made {

@@ -42,6 +42,33 @@ pub enum Stayed {
     NoShell,
 }
 
+pub struct Launch {
+    id: u64,
+    ctx: egui::Context,
+    events: Sender<(u64, PtyEvent)>,
+    dir: PathBuf,
+}
+
+pub struct Started(TerminalBackend);
+
+impl Launch {
+    pub fn start(self) -> Result<Started, StartError> {
+        let command = shell::command();
+        let settings = BackendSettings {
+            shell: command.program,
+            args: command.args,
+            working_directory: Some(self.dir),
+            env: command.env.into_iter().collect(),
+        };
+        Ok(Started(TerminalBackend::new(
+            self.id,
+            self.ctx,
+            self.events,
+            settings,
+        )?))
+    }
+}
+
 pub struct Terminal {
     session: Option<TerminalBackend>,
     next_id: u64,
@@ -72,22 +99,24 @@ impl Terminal {
         }
     }
 
-    pub fn open(&mut self, ctx: &egui::Context, dir: &Path) -> Result<(), StartError> {
-        if self.session.is_some() {
-            return Ok(());
-        }
+    pub fn running(&self) -> bool {
+        self.session.is_some()
+    }
+
+    pub fn launch(&mut self, ctx: &egui::Context, dir: &Path) -> Launch {
         self.next_id += 1;
-        let command = shell::command();
-        let settings = BackendSettings {
-            shell: command.program,
-            args: command.args,
-            working_directory: Some(dir.to_path_buf()),
-            env: command.env.into_iter().collect(),
-        };
-        let backend =
-            TerminalBackend::new(self.next_id, ctx.clone(), self.events_tx.clone(), settings)?;
-        self.session = Some(backend);
-        Ok(())
+        Launch {
+            id: self.next_id,
+            ctx: ctx.clone(),
+            events: self.events_tx.clone(),
+            dir: dir.to_path_buf(),
+        }
+    }
+
+    pub fn install(&mut self, started: Started) {
+        if self.session.is_none() {
+            self.session = Some(started.0);
+        }
     }
 
     pub fn exit(&mut self) {

@@ -3,13 +3,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::message::{Answer, Message, Pending};
-use super::working::Then;
+use super::working::{self, Then};
 use super::{Filepad, Overlay, display_name};
 use crate::embedded::terminal::Stayed;
 use crate::files::ops;
 use crate::platform;
 use crate::ui::popup::Choice;
 use crate::ui::widgets::Icon;
+use crate::worker::Stop;
 
 const WARNING: &str = "Filepad can't guarantee how this program works with a controller. \
                        Getting out of it is up to you.\n\nThis is only asked once. Run warning \
@@ -35,8 +36,8 @@ impl Filepad {
         let ask = self.settings.run_warning;
         let crashed = format!("Couldn't run {name}: it crashed");
         let owned = name.to_owned();
-        self.work(program.clone(), name, STARTING, crashed, move || {
-            probe(program, owned, ask)
+        self.work(program.clone(), name, STARTING, crashed, move |stop| {
+            probe(program, owned, ask, stop)
         });
     }
 
@@ -47,11 +48,11 @@ impl Filepad {
         self.show_overlay(Overlay::Message(warning(program, name)));
     }
 
-    fn run_script(&mut self, script: &Path, name: &str) {
-        let ctx = self.egui_ctx.clone();
-        if !self.start_terminal(&ctx) {
-            return;
-        }
+    fn run_script(&mut self, script: PathBuf, name: String) {
+        self.start_terminal(move |app: &mut Filepad| app.type_script(&script, &name));
+    }
+
+    fn type_script(&mut self, script: &Path, name: &str) {
         let reason = match self.terminal.run(script) {
             Ok(()) => {
                 log::info!("Run: typed a script into the terminal");
@@ -67,8 +68,8 @@ impl Filepad {
     pub(super) fn launch(&mut self, program: PathBuf) {
         let name = display_name(&program);
         let crashed = format!("Couldn't run {name}: it crashed");
-        self.work(program.clone(), &name, STARTING, crashed, move || {
-            start(program)
+        self.work(program.clone(), &name, STARTING, crashed, move |stop| {
+            start(program, stop)
         });
     }
 
@@ -93,22 +94,25 @@ impl Filepad {
     }
 }
 
-fn probe(program: PathBuf, name: String, ask: bool) -> Then {
+fn probe(program: PathBuf, name: String, ask: bool, stop: &Stop) -> Then {
     if !fs::metadata(&program).is_ok_and(|meta| meta.is_file()) {
         return Box::new(move |app: &mut Filepad| {
             app.show_error(format!("Couldn't run {name}: it isn't a regular file"));
         });
     }
     if ops::is_script(&program) {
-        return Box::new(move |app: &mut Filepad| app.run_script(&program, &name));
+        return Box::new(move |app: &mut Filepad| app.run_script(program, name));
     }
     if ask {
         return Box::new(move |app: &mut Filepad| app.ask_to_run(program, &name));
     }
-    start(program)
+    start(program, stop)
 }
 
-fn start(program: PathBuf) -> Then {
+fn start(program: PathBuf, stop: &Stop) -> Then {
+    if stop.requested() {
+        return working::nothing();
+    }
     let started = platform::run_program(&program);
     Box::new(move |app: &mut Filepad| app.launched(&program, started))
 }

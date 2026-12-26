@@ -92,7 +92,7 @@ impl Filepad {
             (Focus::Grid, Input::Up | Input::Down) => {
                 self.select(self.layout().vertical(self.grid_sel, input == Input::Down));
             }
-            (Focus::Grid, Input::Confirm) => self.activate(self.grid_sel, ui.ctx()),
+            (Focus::Grid, Input::Confirm) => self.activate(self.grid_sel),
 
             _ => {}
         }

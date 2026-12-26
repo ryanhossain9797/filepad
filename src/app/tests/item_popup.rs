@@ -307,3 +307,55 @@ fn switching_files_while_reading_never_applies_the_old_files_facts() {
     assert_eq!(targets(&pad), ["note.txt"]);
     assert!(!pad.item_popup().unwrap().enabled_labels().contains(&"Play"));
 }
+
+fn name_app(pad: &mut Pad, text: &str) {
+    let Some(EmbeddedApp::Name(name)) = pad.harness.state_mut().app_mut() else {
+        panic!("the Name app didn't open");
+    };
+    name.text = text.to_owned();
+    pad.presses(&[Right; 7]);
+    pad.press(A);
+}
+
+fn name_error(pad: &Pad) -> Option<String> {
+    match pad.app().app() {
+        Some(EmbeddedApp::Name(name)) => name.error.clone(),
+        _ => panic!("the Name app closed"),
+    }
+}
+
+#[test]
+fn rename_takes_the_new_name_on_the_worker_and_a_taken_one_is_refused_in_place() {
+    let mut pad = Pad::new(files);
+    highlight(&mut pad, "c.txt");
+    pad.press(Start);
+    pad.pick("Rename");
+    pad.press(A);
+    name_app(&mut pad, "b.txt");
+    assert!(name_error(&pad).is_some());
+    assert!(pad.path("c.txt").is_file());
+    name_app(&mut pad, "d.txt");
+    assert!(pad.app().app().is_none());
+    assert!(pad.path("d.txt").is_file() && !pad.path("c.txt").exists());
+    assert_eq!(pad.selected_name(), "d.txt");
+    assert_eq!(pad.notice().as_deref(), Some("Renamed c.txt to d.txt"));
+}
+
+#[test]
+fn compress_checks_the_name_on_the_worker_then_writes_the_zip_in_the_mover() {
+    let mut pad = Pad::new(|home| {
+        files(home);
+        fs::write(home.join("taken.zip"), "not a zip").unwrap();
+    });
+    highlight(&mut pad, "c.txt");
+    pad.press(Start);
+    pad.pick("Compress");
+    pad.press(A);
+    name_app(&mut pad, "taken.zip");
+    assert!(name_error(&pad).is_some());
+    assert_eq!(fs::read(pad.path("taken.zip")).unwrap(), b"not a zip");
+    name_app(&mut pad, "c.zip");
+    pad.until("the Mover to finish", |app| app.app().is_none());
+    let zip = fs::read(pad.path("c.zip")).unwrap();
+    assert!(zip.starts_with(b"PK"));
+}

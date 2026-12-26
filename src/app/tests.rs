@@ -2303,13 +2303,15 @@ fn work_takes_no_presses_and_b_closes_it_dropping_its_late_result() {
     let target = pad.path("alpha");
     let (release, gate) = mpsc::channel::<()>();
     let gate = std::sync::Mutex::new(gate);
+    let (stopped_tx, stopped) = mpsc::channel();
     pad.harness.state_mut().work(
         target.clone(),
         "alpha",
         "Working",
         "crashed".to_owned(),
-        move || {
+        move |stop| {
             gate.lock().unwrap().recv().unwrap();
+            stopped_tx.send(stop.requested()).unwrap();
             Box::new(|app: &mut Filepad| app.show_info("late"))
         },
     );
@@ -2331,12 +2333,48 @@ fn work_takes_no_presses_and_b_closes_it_dropping_its_late_result() {
     assert_eq!(pad.app().browser.cwd(), pad.home.path());
     pad.harness
         .state_mut()
-        .work(target, "alpha", "Working", "crashed".to_owned(), || {
+        .work(target, "alpha", "Working", "crashed".to_owned(), |_| {
             Box::new(|app: &mut Filepad| app.show_info("landed"))
         });
     pad.settle();
     assert_eq!(pad.notice().as_deref(), Some("landed"));
     release.send(()).unwrap();
+    assert!(stopped.recv_timeout(Duration::from_secs(10)).unwrap());
     pad.harness.run_steps(4);
     assert_eq!(pad.notice().as_deref(), Some("landed"));
+}
+
+#[test]
+fn enter_while_a_rename_runs_never_closes_it() {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        fs::write(home.join("note.txt"), "note").unwrap();
+    });
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let from = pad.path("note.txt");
+    let mut name = crate::embedded::NameApp::rename(from.clone(), "note.txt".to_owned(), true);
+    name.text = "renamed.txt".to_owned();
+    name.start_with(crate::embedded::wake(&pad.harness.ctx), move |_, wanted| {
+        gate.lock().unwrap().recv().unwrap();
+        crate::files::ops::rename(&from, wanted)
+    });
+    name.text = "note.txt".to_owned();
+    pad.harness.state_mut().open_app(EmbeddedApp::Name(name));
+    pad.harness.run_steps(2);
+    for button in [Right, Right, Right, Right, Right, Right, Right, A] {
+        for pressed in [true, false] {
+            pad.buttons.send(PadEvent { button, pressed }).unwrap();
+            pad.harness.run_steps(2);
+        }
+    }
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Name(name)) if name.busy()));
+    release.send(()).unwrap();
+    pad.settle();
+    assert!(pad.app().app().is_none());
+    assert_eq!(pad.selected_name(), "renamed.txt");
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Renamed note.txt to renamed.txt")
+    );
 }

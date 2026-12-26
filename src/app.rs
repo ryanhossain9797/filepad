@@ -470,9 +470,9 @@ impl Filepad {
         }
     }
 
-    fn activate(&mut self, index: usize, ctx: &egui::Context) {
+    fn activate(&mut self, index: usize) {
         match self.tile(index) {
-            Some(Tile::Action(action)) => self.run_action(action, ctx),
+            Some(Tile::Action(action)) => self.run_action(action),
             Some(Tile::Entry(entry)) if self.select_mode => {
                 if entry.kind != Kind::Parent {
                     self.toggle_selected(index);

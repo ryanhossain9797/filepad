@@ -7,7 +7,7 @@ use super::{Filepad, Overlay, SPINNER_AFTER, Screen};
 use crate::embedded;
 use crate::input::Input;
 use crate::ui::popup::{Header, waiting};
-use crate::worker::Job;
+use crate::worker::{Job, Stop};
 
 pub(super) type Then = Box<dyn FnOnce(&mut Filepad) + Send>;
 
@@ -25,6 +25,16 @@ impl Working {
     }
 }
 
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.job.stop();
+    }
+}
+
+pub(super) fn nothing() -> Then {
+    Box::new(|_: &mut Filepad| {})
+}
+
 impl Filepad {
     pub(super) fn work(
         &mut self,
@@ -32,12 +42,12 @@ impl Filepad {
         name: &str,
         doing: &str,
         crashed: String,
-        work: impl FnOnce() -> Then + Send + 'static,
+        work: impl FnOnce(&Stop) -> Then + Send + 'static,
     ) {
         let job = Job::spawn(
             "item-work",
             embedded::wake(&self.egui_ctx),
-            move |_, _| work(),
+            move |_, stop| work(stop),
             move || -> Then { Box::new(move |app: &mut Filepad| app.show_error(crashed)) },
         );
         self.egui_ctx.request_repaint_after(SPINNER_AFTER);

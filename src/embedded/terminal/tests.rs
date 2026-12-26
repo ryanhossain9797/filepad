@@ -37,7 +37,11 @@ fn type_keys(terminal: &mut Terminal, keys: &str) {
 
 fn started_in(dir: &Path) -> Terminal {
     let mut terminal = Terminal::new();
-    terminal.open(&egui::Context::default(), dir).unwrap();
+    let started = terminal
+        .launch(&egui::Context::default(), dir)
+        .start()
+        .unwrap();
+    terminal.install(started);
     let pid = pid(&terminal);
     eventually("the shell to start", || {
         at_prompt(pid) && terminal.cwd().is_some_and(|cwd| same_dir(&cwd, dir))
