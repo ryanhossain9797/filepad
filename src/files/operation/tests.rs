@@ -2,9 +2,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::task::guarded;
+use std::sync::Arc;
+
 use super::{Error, Event, Operation, State, Task};
 use crate::files::ops::Conflict;
+use crate::worker::{Message, Wake};
+
+fn quiet() -> Wake {
+    Arc::new(|| {})
+}
 
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap()
@@ -18,23 +24,23 @@ struct Ran {
 
 fn run(operation: Operation, mut passwords: Vec<&str>) -> Ran {
     let mut states = vec![State::Waiting; operation.items().len()];
-    let task = Task::start(operation, egui::Context::default());
+    let task = Task::start(operation, quiet());
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut log = Vec::new();
     loop {
-        for event in task.poll() {
-            match event {
-                Event::Bytes { .. } => {}
-                Event::Item(index, state) => {
+        for message in task.poll() {
+            match message {
+                Message::Progress(Event::Bytes { .. }) => {}
+                Message::Progress(Event::Item(index, state)) => {
                     log.push(format!("{index} {state:?}"));
                     states[index] = state;
                 }
-                Event::Password { index, wrong } => {
+                Message::Progress(Event::Password { index, wrong }) => {
                     log.push(format!("{index} asked, wrong {wrong}"));
                     let answer = (!passwords.is_empty()).then(|| passwords.remove(0).to_owned());
                     task.answer(answer);
                 }
-                Event::Finished(result) => {
+                Message::Finished(result) => {
                     return Ran {
                         result,
                         states,
@@ -173,16 +179,14 @@ fn a_partly_failed_extract_says_how_many_worked_and_why_the_first_failed() {
 }
 
 #[test]
-fn an_operation_that_panics_finishes_with_an_error() {
-    let result = guarded("photos.zip", || panic!("a bad archive"));
-    let Err(err @ Error::Crashed { .. }) = result else {
-        panic!("{result:?}");
+fn a_crash_says_what_it_may_have_left() {
+    let err = Error::Crashed {
+        subject: "photos.zip".to_owned(),
     };
     assert_eq!(
         err.to_string(),
         "Something went wrong inside Filepad while working on photos.zip, so it stopped and may have left a partial copy"
     );
-    assert_eq!(guarded("x", || Ok("done".to_owned())).unwrap(), "done");
 }
 
 struct CancelAfterFirstChunk {
@@ -254,15 +258,15 @@ fn a_cancelled_task_finishes_as_cancelled() {
             pairs: vec![(from, tmp.path().join("b.txt"))],
             conflict: Conflict::Fail,
         },
-        egui::Context::default(),
+        quiet(),
     );
     task.cancel();
     let deadline = Instant::now() + Duration::from_secs(10);
     let result = loop {
-        if let Some(Event::Finished(result)) = task
+        if let Some(Message::Finished(result)) = task
             .poll()
             .into_iter()
-            .find(|e| matches!(e, Event::Finished(_)))
+            .find(|m| matches!(m, Message::Finished(_)))
         {
             break result;
         }
@@ -608,9 +612,7 @@ fn a_failure_followed_by_stop_stays_a_failure_with_its_reason() {
     let tmp = tempfile::tempdir().unwrap();
     let (a, b) = (tmp.path().join("a.txt"), tmp.path().join("b.txt"));
     fs::write(&a, "alpha").unwrap();
-    fs::write(&b, "beta").unwrap();
     fs::create_dir(tmp.path().join("to")).unwrap();
-    fs::write(tmp.path().join("to/b.txt"), "taken").unwrap();
     let mut report = stops_when(|_, state| matches!(state, State::Failed(_)));
     let result = Operation::Copy {
         pairs: vec![
@@ -623,12 +625,12 @@ fn a_failure_followed_by_stop_stays_a_failure_with_its_reason() {
     let Err(Error::Copy { source, .. }) = &result else {
         panic!("{result:?}");
     };
-    assert_eq!(source.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
     assert!(report.stopped);
     assert_eq!(report.log[..3], ["0 Working", "0 Done", "1 Working"]);
     assert!(report.log[3].starts_with("1 Failed("), "{:?}", report.log);
     assert_eq!(read(&tmp.path().join("to/a.txt")), "alpha");
-    assert_eq!(read(&tmp.path().join("to/b.txt")), "taken");
+    assert!(!tmp.path().join("to/b.txt").exists());
 }
 
 #[test]
@@ -679,61 +681,19 @@ fn a_stop_after_another_archive_failed_is_still_a_stop() {
     assert_eq!(left, ["bad.zip", "open.zip"]);
 }
 
-fn release() -> crate::update::Release {
-    crate::update::Release {
-        version: "9.9.9".to_owned(),
-        appimage: None,
-        sums: None,
-        signature: None,
-        highlights: Vec::new(),
-    }
-}
-
-#[test]
-fn a_failed_update_shows_its_failure_even_after_stop() {
-    let mut report = stops_when(|_, _| false);
-    report.stopped = true;
-    let result = super::updated(
-        &release(),
-        Err(crate::update::install::Error::BadChecksum),
-        &mut report,
-    );
-    let Err(Error::Update(why)) = &result else {
-        panic!("{result:?}");
-    };
-    assert_eq!(why, "the download doesn't match its signed checksum");
-    assert_eq!(
-        report.log,
-        ["0 Failed(\"the download doesn't match its signed checksum\")"]
-    );
-}
-
-#[test]
-fn a_stopped_download_is_a_stop() {
-    let mut report = stops_when(|_, _| false);
-    let stopped = std::io::Error::other(crate::files::ops::Cancelled);
-    let result = super::updated(
-        &release(),
-        Err(crate::update::install::Error::Io(stopped)),
-        &mut report,
-    );
-    assert!(result.is_err_and(|err| err.is_cancelled()));
-    assert_eq!(report.log, ["0 Waiting"]);
-}
-
 #[test]
 fn stop_while_asked_for_a_password_ends_the_extract() {
     let tmp = tempfile::tempdir().unwrap();
-    let task = Task::start(locked_and_open(tmp.path()), egui::Context::default());
+    let task = Task::start(locked_and_open(tmp.path()), quiet());
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut states = vec![State::Waiting; 2];
     let result = 'finished: loop {
-        for event in task.poll() {
-            match event {
-                Event::Item(index, state) => states[index] = state,
-                Event::Password { .. } => task.cancel(),
-                Event::Finished(result) => break 'finished result,
-                Event::Bytes { .. } => {}
+        for message in task.poll() {
+            match message {
+                Message::Progress(Event::Item(index, state)) => states[index] = state,
+                Message::Progress(Event::Password { .. }) => task.cancel(),
+                Message::Finished(result) => break 'finished result,
+                Message::Progress(Event::Bytes { .. }) => {}
             }
         }
         assert!(Instant::now() < deadline, "the prompt never let go");
@@ -801,7 +761,7 @@ fn a_merge_stopped_partway_keeps_what_moved_and_says_it_stopped() {
     fs::create_dir_all(&to).unwrap();
     let mut report = StopsAfterChecks {
         checks: std::cell::Cell::new(0),
-        after: 6,
+        after: 8,
     };
     let result = Operation::Move {
         pairs: vec![(from.clone(), to.clone())],
@@ -894,4 +854,158 @@ fn a_broken_tar_header_read_before_stop_stays_a_failure() {
     );
     let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
     assert_eq!(left.len(), 1);
+}
+
+struct GatedChecks {
+    calls: std::cell::Cell<usize>,
+    gate_at: usize,
+    reached: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    log: Vec<String>,
+}
+
+impl super::Report for GatedChecks {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn item(&mut self, index: usize, state: State) {
+        self.log.push(format!("{index} {state:?}"));
+    }
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.calls.set(self.calls.get() + 1);
+        if self.calls.get() == self.gate_at {
+            self.reached.send(()).unwrap();
+            self.release.recv().unwrap();
+        }
+        self.stop.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+#[test]
+fn a_paste_can_be_stopped_while_it_is_still_checking() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("from")).unwrap();
+    fs::create_dir(tmp.path().join("to")).unwrap();
+    let pairs: Vec<(PathBuf, PathBuf)> = ["a", "b", "c"]
+        .iter()
+        .map(|name| {
+            let from = tmp.path().join("from").join(name);
+            fs::write(&from, *name).unwrap();
+            (from, tmp.path().join("to").join(name))
+        })
+        .collect();
+    let (reached, waiting) = std::sync::mpsc::channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut report = GatedChecks {
+        calls: std::cell::Cell::new(0),
+        gate_at: 3,
+        reached,
+        release: gate,
+        stop: std::sync::Arc::clone(&stop),
+        log: Vec::new(),
+    };
+    let operation = Operation::Move {
+        pairs,
+        conflict: Conflict::Fail,
+    };
+    let result = std::thread::scope(|scope| {
+        let running = scope.spawn(|| operation.run(&mut report));
+        waiting.recv().unwrap();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        release.send(()).unwrap();
+        running.join().unwrap()
+    });
+    let Err(err @ Error::Cancelled(_)) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(err.to_string(), "Cancelled moving 3 items");
+    assert_eq!(report.log, Vec::<String>::new());
+    for name in ["a", "b", "c"] {
+        assert!(tmp.path().join("from").join(name).exists());
+    }
+    assert_eq!(fs::read_dir(tmp.path().join("to")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_conflict_on_the_last_source_leaves_the_earlier_ones_untouched() {
+    for copy in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("from")).unwrap();
+        fs::create_dir(tmp.path().join("to")).unwrap();
+        fs::write(tmp.path().join("to/c"), "taken").unwrap();
+        let pairs: Vec<(PathBuf, PathBuf)> = ["a", "b", "c"]
+            .iter()
+            .map(|name| {
+                let from = tmp.path().join("from").join(name);
+                fs::write(&from, *name).unwrap();
+                (from, tmp.path().join("to").join(name))
+            })
+            .collect();
+        let conflict = Conflict::Fail;
+        let operation = if copy {
+            Operation::Copy { pairs, conflict }
+        } else {
+            Operation::Move { pairs, conflict }
+        };
+        let ran = run(operation, Vec::new());
+        let Err(err @ Error::Refused(super::Refusal::Taken(_))) = &ran.result else {
+            panic!("{:?}", ran.result);
+        };
+        assert_eq!(err.to_string(), "Something called c is already here");
+        assert_eq!(ran.log, Vec::<String>::new());
+        assert!(!tmp.path().join("to/a").exists());
+        assert!(!tmp.path().join("to/b").exists());
+        assert!(tmp.path().join("from/a").exists());
+        assert!(tmp.path().join("from/b").exists());
+        assert_eq!(read(&tmp.path().join("to/c")), "taken");
+    }
+}
+
+#[test]
+fn a_paste_into_its_own_folder_is_refused_even_through_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    fs::write(&a, "alpha").unwrap();
+    std::os::unix::fs::symlink(tmp.path(), tmp.path().join("link")).unwrap();
+    for to in [a.clone(), tmp.path().join("link/a")] {
+        let ran = run(
+            Operation::Move {
+                pairs: vec![(a.clone(), to)],
+                conflict: Conflict::Overwrite,
+            },
+            Vec::new(),
+        );
+        let Err(err @ Error::Refused(super::Refusal::AlreadyHere(_))) = &ran.result else {
+            panic!("{:?}", ran.result);
+        };
+        assert_eq!(err.to_string(), "a already here");
+        assert_eq!(read(&a), "alpha");
+    }
+}
+
+#[test]
+fn a_folder_is_never_pasted_inside_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let photos = tmp.path().join("photos");
+    fs::create_dir(&photos).unwrap();
+    let ran = run(
+        Operation::Copy {
+            pairs: vec![(photos.clone(), photos.join("photos"))],
+            conflict: Conflict::Fail,
+        },
+        Vec::new(),
+    );
+    let Err(err @ Error::Refused(super::Refusal::IntoItself(_))) = &ran.result else {
+        panic!("{:?}", ran.result);
+    };
+    assert_eq!(err.to_string(), "Can't paste photos inside itself");
+    assert_eq!(fs::read_dir(&photos).unwrap().count(), 0);
 }

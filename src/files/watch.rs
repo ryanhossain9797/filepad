@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use crate::platform::fs::same_entry;
 use crate::platform::watch::Watcher;
+use crate::worker::Wake;
 
 const SETTLE: Duration = Duration::from_millis(250);
 
@@ -17,8 +18,16 @@ pub struct Watch {
     changed: Arc<AtomicBool>,
 }
 
+pub struct Changed(Arc<AtomicBool>);
+
+impl Changed {
+    pub fn take(&self) -> bool {
+        self.0.swap(false, Ordering::Relaxed)
+    }
+}
+
 impl Watch {
-    pub fn new(ctx: egui::Context) -> Self {
+    pub fn new(wake: Wake) -> Self {
         let (tx, rx) = mpsc::channel();
         let watcher = Watcher::new(move || {
             let _ = tx.send(());
@@ -32,7 +41,7 @@ impl Watch {
                     thread::sleep(SETTLE);
                     while rx.try_recv().is_ok() {}
                     flag.store(true, Ordering::Relaxed);
-                    ctx.request_repaint();
+                    wake();
                 }
             })
             .expect("failed to spawn folder watcher");
@@ -61,8 +70,8 @@ impl Watch {
         self.changed.store(false, Ordering::Relaxed);
     }
 
-    pub fn take_changed(&self) -> bool {
-        self.changed.swap(false, Ordering::Relaxed)
+    pub fn changed(&self) -> Changed {
+        Changed(Arc::clone(&self.changed))
     }
 }
 

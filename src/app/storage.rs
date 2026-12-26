@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use egui::Ui;
@@ -141,12 +140,7 @@ impl Filepad {
             .chain(self.drive_mates(&volume))
             .filter_map(|v| v.mount.clone())
             .collect();
-        let on_drive = |path: &Path| {
-            let resolved = fs::canonicalize(path).ok();
-            mounts.iter().any(|mount| {
-                path.starts_with(mount) || resolved.as_ref().is_some_and(|r| r.starts_with(mount))
-            })
-        };
+        let on_drive = |path: &Path| mounts.iter().any(|mount| path.starts_with(mount));
         if self.terminal.cwd().is_some_and(|dir| on_drive(&dir)) {
             self.show_error(format!(
                 "The terminal is in {label}: change its folder or exit it first"
@@ -160,7 +154,7 @@ impl Filepad {
         if self
             .staged
             .as_ref()
-            .is_some_and(|staged| on_drive(&staged.from_dir))
+            .is_some_and(|staged| on_drive(&staged.from_dir) || on_drive(&staged.from_resolved))
         {
             self.unstage();
         }

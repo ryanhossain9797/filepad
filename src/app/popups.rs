@@ -1,12 +1,11 @@
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use egui::Ui;
 
 use super::item_menu::{Context, ItemAction, ItemMenu, Subject};
 use super::staging::{StageAction, StageOp, Staged};
-use super::{Filepad, Focus, Overlay, Screen, display_name, entries_at};
+use super::{Filepad, Focus, Overlay, Screen, entries_at, working};
 use crate::embedded::editor::Editor;
 use crate::embedded::viewer::{self, Viewer};
 use crate::embedded::{EmbeddedApp, NameApp};
@@ -47,6 +46,26 @@ impl Filepad {
             self.show_overlay(Overlay::Item(ItemMenu::trashed(targets)));
             return;
         }
+        let context = Context {
+            steam: self.steam.is_some(),
+        };
+        if let [entry] = entries[..]
+            && entry.kind == Kind::File
+            && entry.sniff
+        {
+            let entry = entry.clone();
+            let named = Facts::from_name(&entry);
+            let fallback = targets.clone();
+            let (path, name) = (entry.path.clone(), entry.name.clone());
+            self.work(
+                path,
+                &name,
+                "Reading the file",
+                move || ItemMenu::opens(fallback, named, context),
+                move |_| ItemMenu::opens(targets, Facts::of(&entry, true), context),
+            );
+            return;
+        }
         let alone = entries.len() == 1;
         let subjects: Vec<Subject> = entries
             .iter()
@@ -57,9 +76,6 @@ impl Filepad {
                 },
             })
             .collect();
-        let context = Context {
-            steam: self.steam.is_some(),
-        };
         self.show_overlay(Overlay::Item(ItemMenu::new(targets, &subjects, context)));
     }
 
@@ -182,6 +198,7 @@ impl Filepad {
                 let staged = Staged {
                     op,
                     from_dir: self.browser.cwd().to_owned(),
+                    from_resolved: self.browser.resolved().to_owned(),
                     items: entries,
                 };
                 self.show_info(staged.notice());
@@ -209,7 +226,7 @@ impl Filepad {
         match action {
             ItemAction::AddToSidebar => {
                 self.leave_select_mode();
-                self.add_folder(one.path.clone());
+                self.add_folder(one.path.clone(), one.kind == Kind::Folder);
             }
             ItemAction::Rename => {
                 let app =
@@ -230,14 +247,32 @@ impl Filepad {
                 self.leave_select_mode();
             }
             ItemAction::MakeExecutable => {
-                match ops::make_executable(&one.path) {
-                    Ok(()) => self.show_info(format!("Made {} executable", one.name)),
-                    Err(why) => {
-                        self.show_error(format!("Couldn't make {} executable: {why}", one.name));
-                    }
-                }
                 self.leave_select_mode();
-                self.reload();
+                let (path, name) = (one.path.clone(), one.name.clone());
+                let crashed = format!("Couldn't make {name} executable: it crashed");
+                self.work(
+                    path.clone(),
+                    &one.name,
+                    "Making it executable",
+                    working::error(crashed),
+                    move |stop| {
+                        if stop.requested() {
+                            return working::nothing();
+                        }
+                        let made = ops::make_executable(&path);
+                        Box::new(move |app: &mut Filepad| {
+                            match made {
+                                Ok(()) => app.show_info(format!("Made {name} executable")),
+                                Err(why) => {
+                                    app.show_error(format!(
+                                        "Couldn't make {name} executable: {why}"
+                                    ));
+                                }
+                            }
+                            app.reload();
+                        })
+                    },
+                );
             }
             ItemAction::Play => {
                 match self.video.open(
@@ -255,13 +290,16 @@ impl Filepad {
             }
             ItemAction::View => self.open_viewer(&one.path),
             ItemAction::Run => self.run_program(one.path.clone(), &one.name),
-            ItemAction::Edit => match Editor::open(&one.path, one.name.clone()) {
-                Ok(editor) => {
-                    self.leave_select_mode();
-                    self.open_app(EmbeddedApp::Editor(editor));
-                }
-                Err(why) => self.show_error(why),
-            },
+            ItemAction::Edit => {
+                let editor = Editor::open_with(
+                    &one.path,
+                    one.name.clone(),
+                    &self.egui_ctx,
+                    std::sync::Arc::clone(&self.disk),
+                    self.wake.clone(),
+                );
+                self.open_app(EmbeddedApp::Editor(editor));
+            }
             ItemAction::Cut
             | ItemAction::Copy
             | ItemAction::Extract
@@ -320,44 +358,8 @@ impl Filepad {
         let Some(staged) = &self.staged else {
             return;
         };
-        let is_copy = staged.op == StageOp::Copy;
-        if ops::same_folder(&staged.from_dir, self.browser.cwd())
-            && !(is_copy && conflict == Conflict::Rename)
-        {
-            self.show_info(format!("{} already here", staged.title()));
-            return;
-        }
-        let pairs: Vec<(PathBuf, PathBuf)> = staged
-            .items
-            .iter()
-            .map(|item| {
-                let name = item.path.file_name().unwrap_or_default();
-                (item.path.clone(), self.browser.cwd().join(name))
-            })
-            .collect();
-        if let Some((outer, _)) = pairs.iter().find(|(from, to)| ops::is_inside(to, from)) {
-            self.show_error(format!("Can't paste {} inside itself", display_name(outer)));
-            return;
-        }
-        if conflict == Conflict::Fail
-            && let Some((_, to)) = pairs
-                .iter()
-                .find(|(_, to)| fs::symlink_metadata(to).is_ok())
-        {
-            self.show_error(format!(
-                "Something called {} is already here",
-                display_name(to)
-            ));
-            return;
-        }
-        if !is_copy {
-            self.unstage();
-        }
+        let operation = staged.paste(self.browser.cwd(), conflict);
         self.focus = Focus::Grid;
-        self.start(if is_copy {
-            Operation::Copy { pairs, conflict }
-        } else {
-            Operation::Move { pairs, conflict }
-        });
+        self.start(operation);
     }
 }

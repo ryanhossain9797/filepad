@@ -1,9 +1,9 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use egui::{Ui, ViewportCommand};
 
 use super::keyboard::hint;
-use super::{Filepad, Overlay, Screen, Session, display_name};
+use super::{Filepad, Overlay, Screen, Session, display_name, working};
 use crate::embedded::editor::{self, Closing, Editor};
 use crate::embedded::mover::{self, Mover, Phase};
 use crate::embedded::name::{self, name_field, name_field_id};
@@ -14,6 +14,7 @@ use crate::files::operation::Operation;
 use crate::files::ops;
 use crate::input::Input;
 use crate::ui::keyboard::Meta;
+use crate::worker;
 
 enum Handled {
     Name(name::Control),
@@ -24,17 +25,44 @@ enum Handled {
 }
 
 impl Filepad {
-    pub(super) fn open_terminal(&mut self, ctx: &egui::Context) {
-        self.start_terminal(ctx);
+    pub(super) fn open_terminal(&mut self) {
+        self.start_terminal(|_| {});
     }
 
-    pub(super) fn start_terminal(&mut self, ctx: &egui::Context) -> bool {
+    pub(super) fn start_terminal(&mut self, then: impl FnOnce(&mut Filepad) + Send + 'static) {
         self.leave_select_mode();
-        if let Err(why) = self.terminal.open(ctx, self.browser.cwd()) {
-            self.show_error(why);
-            return false;
+        if self.terminal.running() {
+            self.show_terminal();
+            then(self);
+            return;
         }
-        if let Err(stayed) = self.terminal.cd(self.browser.cwd()) {
+        let dir = self.browser.cwd().to_owned();
+        let launch = self.terminal.launch(&self.egui_ctx, &dir);
+        let crashed = "The shell couldn't start: starting it crashed".to_owned();
+        self.work(
+            dir,
+            "Terminal",
+            "Starting the terminal",
+            working::error(crashed),
+            move |_| {
+                let started = launch.start();
+                Box::new(move |app: &mut Filepad| match started {
+                    Ok(started) => {
+                        app.terminal.install(started);
+                        app.show_terminal();
+                        then(app);
+                    }
+                    Err(why) => app.show_error(why),
+                })
+            },
+        );
+    }
+
+    fn show_terminal(&mut self) {
+        if let Err(stayed) = self
+            .terminal
+            .cd(self.browser.cwd(), self.browser.resolved())
+        {
             let dir = self.terminal.cwd().unwrap_or_default();
             let reason = match stayed {
                 Stayed::Busy => "A program is running in the terminal",
@@ -47,7 +75,6 @@ impl Filepad {
             ));
         }
         self.open_app(EmbeddedApp::Terminal);
-        true
     }
 
     pub(super) fn open_app(&mut self, app: EmbeddedApp) {
@@ -82,7 +109,7 @@ impl Filepad {
                 self.notice = self.notice.take().or(notice);
             }
             EmbeddedApp::Terminal => {
-                if let Some(dir) = self.terminal.moved_from(self.browser.cwd()) {
+                if let Some(dir) = self.terminal.moved_from(self.browser.resolved()) {
                     self.open(dir, None);
                 }
             }
@@ -137,7 +164,7 @@ impl Filepad {
             return;
         };
         let count = session.app.buttons().len();
-        if matches!(&session.app, EmbeddedApp::Mover(mover) if !mover.shown()) || count == 0 {
+        if !session.app.shown() || count == 0 {
             return;
         }
         let confirming = matches!(&session.app, EmbeddedApp::Editor(e) if !e.typing());
@@ -194,7 +221,7 @@ impl Filepad {
             EmbeddedApp::Player(_) | EmbeddedApp::Viewer(_) => None,
         });
         if let Some(handled) = handled {
-            self.handle_app(handled, ui);
+            self.handle_app(handled, &ctx);
         }
     }
 
@@ -208,16 +235,55 @@ impl Filepad {
             EmbeddedApp::Player(_) | EmbeddedApp::Viewer(_) => None,
         });
         if let Some(handled) = handled {
-            self.handle_app(handled, ui);
+            self.handle_app(handled, ui.ctx());
         }
     }
 
-    fn handle_app(&mut self, handled: Handled, ui: &Ui) {
+    pub(super) fn poll_jobs(&mut self, ctx: &egui::Context) {
+        if self.poll_operations() {
+            ctx.request_repaint();
+        }
+        if self.poll_working() {
+            ctx.request_repaint();
+            return;
+        }
+        let changed = match &mut self.screen {
+            Screen::App(session) => match &mut session.app {
+                EmbeddedApp::Name(name) => match name.poll() {
+                    Some((wanted, result)) => {
+                        self.submitted(&wanted, result);
+                        true
+                    }
+                    None => false,
+                },
+                EmbeddedApp::Editor(editor) => match editor.poll() {
+                    Some(outcome) => {
+                        self.handle_app(Handled::Editor(outcome), ctx);
+                        true
+                    }
+                    None => false,
+                },
+                _ => false,
+            },
+            Screen::Browser(_) => false,
+        };
+        if changed {
+            ctx.request_repaint();
+        }
+    }
+
+    fn handle_app(&mut self, handled: Handled, ctx: &egui::Context) {
+        if let Handled::Name(control) = handled
+            && control != name::Control::Keyboard
+            && matches!(self.app(), Some(EmbeddedApp::Name(app)) if app.busy())
+        {
+            return;
+        }
         match handled {
             Handled::Name(
                 name::Control::Rename | name::Control::Create | name::Control::Compress,
             ) => {
-                self.submit_name();
+                self.submit_name(ctx);
             }
             Handled::Name(name::Control::Cancel) | Handled::Terminal(terminal::Control::Hide) => {
                 self.close_app();
@@ -232,7 +298,9 @@ impl Filepad {
                 self.close_app();
                 self.terminal.exit();
             }
-            Handled::Mover(mover::Outcome::Stay) | Handled::Updater(updater::Outcome::Stay) => {}
+            Handled::Mover(mover::Outcome::Stay)
+            | Handled::Updater(updater::Outcome::Stay)
+            | Handled::Editor(editor::Outcome::Stay) => {}
             Handled::Mover(mover::Outcome::Focus)
             | Handled::Updater(updater::Outcome::Focus)
             | Handled::Editor(editor::Outcome::Asked) => {
@@ -247,9 +315,15 @@ impl Filepad {
                     self.show_error(why);
                 }
             }
-            Handled::Updater(updater::Outcome::Restart) => self.restart(ui.ctx()),
+            Handled::Updater(updater::Outcome::Restart) => self.restart(ctx),
             Handled::Editor(editor::Outcome::Saved(saved)) => self.show_info(saved),
             Handled::Editor(editor::Outcome::Failed(why)) => self.show_error(why),
+            Handled::Editor(editor::Outcome::Opened) => self.leave_select_mode(),
+            Handled::Editor(editor::Outcome::Busy(why)) => self.show_info(why),
+            Handled::Editor(editor::Outcome::Unopened(why)) => {
+                self.screen = Screen::Browser(Overlay::None);
+                self.show_error(why);
+            }
             Handled::Editor(editor::Outcome::Resumed) => {
                 self.focus_first_control();
                 let visible = self.settings.keyboard_visible;
@@ -263,7 +337,7 @@ impl Filepad {
                 }
                 self.close_app();
                 if closing == Closing::Quit {
-                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
             }
         }
@@ -278,52 +352,64 @@ impl Filepad {
     pub(super) fn submit(&mut self, ui: &Ui) {
         if let Some(EmbeddedApp::Mover(mover)) = self.app_mut() {
             let outcome = mover.run(mover::Control::Extract);
-            self.handle_app(Handled::Mover(outcome), ui);
+            self.handle_app(Handled::Mover(outcome), ui.ctx());
         } else {
-            self.submit_name();
+            self.submit_name(ui.ctx());
         }
     }
 
-    pub(super) fn submit_name(&mut self) {
+    pub(super) fn submit_name(&mut self, ctx: &egui::Context) {
         let Some(EmbeddedApp::Name(app)) = self.app_mut() else {
             return;
         };
-        let result = match &app.purpose {
-            Purpose::Rename { name, .. } if app.text == *name => {
-                self.close_app();
-                return;
-            }
-            Purpose::Rename { from, name } => ops::rename(from, &app.text)
-                .map(|to| (to, format!("Renamed {name} to {}", app.text))),
+        if app.busy() {
+            return;
+        }
+        match &app.purpose {
+            Purpose::Rename { name, .. } if app.text == *name => self.close_app(),
             Purpose::Label { .. } => {
                 let (folder, text) = (app.dir.clone(), app.text.clone());
                 self.close_app();
                 self.label_folder(&folder, &text);
-                return;
             }
-            Purpose::NewFile | Purpose::NewFolder => {
-                let folder = matches!(app.purpose, Purpose::NewFolder);
-                ops::create(&app.dir, &app.text, folder).map(|path| {
-                    let created = display_name(&path);
-                    let text = if created == app.text {
-                        format!("Created {created}")
-                    } else {
-                        format!("Created {created} ({} was taken)", app.text)
-                    };
-                    (path, text)
-                })
+            Purpose::Password { .. } => {}
+            Purpose::Rename { .. }
+            | Purpose::NewFile
+            | Purpose::NewFolder
+            | Purpose::Compress { .. } => {
+                app.start(embedded::wake(ctx));
+                ctx.request_repaint_after(worker::SHOW_AFTER);
             }
-            Purpose::Password { .. } => return,
-            Purpose::Compress { items, .. } => match ops::available(&app.dir, &app.text) {
-                Ok(to) => {
-                    let items = items.clone();
-                    self.close_app();
-                    self.start(Operation::Compress { items, to });
-                    return;
-                }
-                Err(why) => Err(why),
-            },
+        }
+    }
+
+    fn submitted(&mut self, wanted: &str, result: Result<PathBuf, ops::NameError>) {
+        let Some(EmbeddedApp::Name(app)) = self.app() else {
+            return;
         };
+        match (&app.purpose, result) {
+            (Purpose::Compress { items, .. }, Ok(to)) => {
+                let items = items.clone();
+                self.close_app();
+                self.start(Operation::Compress { items, to });
+            }
+            (Purpose::Rename { name, .. }, result) => {
+                let text = format!("Renamed {name} to {wanted}");
+                self.named(result.map(|to| (to, text)));
+            }
+            (_, result) => self.named(result.map(|path| {
+                let created = display_name(&path);
+                let text = if created == wanted {
+                    format!("Created {created}")
+                } else {
+                    format!("Created {created} ({wanted} was taken)")
+                };
+                (path, text)
+            })),
+        }
+    }
+
+    fn named(&mut self, result: Result<(PathBuf, String), ops::NameError>) {
         match result {
             Ok((path, text)) => {
                 self.close_app();
@@ -331,7 +417,11 @@ impl Filepad {
                 self.open(self.browser.cwd().to_owned(), Some(&path));
                 self.show_info(text);
             }
-            Err(why) => app.error = Some(why.to_string()),
+            Err(why) => {
+                if let Some(EmbeddedApp::Name(app)) = self.app_mut() {
+                    app.error = Some(why.to_string());
+                }
+            }
         }
     }
 
@@ -470,7 +560,7 @@ fn chrome(
         EmbeddedApp::Name(name) => (
             name.title(),
             hint("A  Select    B  Cancel    Start  Keyboard"),
-            None,
+            name.note(),
         ),
         EmbeddedApp::Terminal => (
             format!(
@@ -480,6 +570,9 @@ fn chrome(
             hint("A  Select    B  Hide    Start  Keyboard    Right stick  Scroll"),
             None,
         ),
+        EmbeddedApp::Editor(editor) if editor.opening() => {
+            (editor.title(), "A  Close    B  Close", None)
+        }
         EmbeddedApp::Editor(editor) if !editor.typing() => (
             editor.title(),
             "A  Select    B  Back to editing",

@@ -11,7 +11,6 @@ use crate::files::archive;
 use crate::files::entries;
 use crate::files::ops::{self, Conflict};
 use crate::files::trash;
-use crate::update::{self, Release};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -46,10 +45,10 @@ pub enum Error {
         "Something went wrong inside Filepad while working on {subject}, so it stopped and may have left a partial copy"
     )]
     Crashed { subject: String },
-    #[error("Couldn't update Filepad: {0}")]
-    Update(String),
     #[error("Cancelled {0}")]
     Cancelled(String),
+    #[error(transparent)]
+    Refused(#[from] Refusal),
     #[error("Extracted {done} of {total}. {first}{}", more_failed(*.more))]
     SomeExtracted {
         done: usize,
@@ -57,6 +56,26 @@ pub enum Error {
         first: Box<Error>,
         more: usize,
     },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("{0} already here")]
+    AlreadyHere(String),
+    #[error("Can't paste {0} inside itself")]
+    IntoItself(String),
+    #[error("Something called {0} is already here")]
+    Taken(String),
+}
+
+impl Refusal {
+    fn nameless(&self) -> &'static str {
+        match self {
+            Refusal::AlreadyHere(_) => "refused: already there",
+            Refusal::IntoItself(_) => "refused: into itself",
+            Refusal::Taken(_) => "refused: the name is taken",
+        }
+    }
 }
 
 fn more_failed(more: usize) -> String {
@@ -107,10 +126,6 @@ pub enum Operation {
         items: Vec<PathBuf>,
         to: PathBuf,
     },
-    Update {
-        release: Release,
-        target: PathBuf,
-    },
 }
 
 impl Operation {
@@ -128,7 +143,6 @@ impl Operation {
             }
             Operation::Extract { archives, .. } => archives.iter().map(|p| name(p)).collect(),
             Operation::Compress { to, .. } => vec![name(to)],
-            Operation::Update { target, .. } => vec![name(target)],
         }
     }
 
@@ -152,7 +166,6 @@ impl Operation {
             Operation::Move { pairs, .. } => format!("Moving {subject} to {}", into(pairs)),
             Operation::Extract { .. } => format!("Extracting {subject}"),
             Operation::Compress { to, .. } => format!("Compressing {subject} into {}", name(to)),
-            Operation::Update { release, .. } => format!("Updating Filepad to {}", release.version),
         }
     }
 
@@ -165,7 +178,6 @@ impl Operation {
             Operation::Move { .. } => "moving",
             Operation::Extract { .. } => "extracting",
             Operation::Compress { .. } => "compressing",
-            Operation::Update { .. } => "updating",
         }
     }
 
@@ -199,8 +211,7 @@ impl Operation {
             Operation::Trash(_)
             | Operation::Delete(_)
             | Operation::Restore(_)
-            | Operation::Purge(_)
-            | Operation::Update { .. } => None,
+            | Operation::Purge(_) => None,
             Operation::Copy { pairs, .. } | Operation::Move { pairs, .. } => {
                 pairs.first().and_then(|(_, to)| to.parent())
             }
@@ -282,39 +293,6 @@ impl Operation {
                     }
                 }
             }
-            Operation::Update { release, target } => {
-                report.item(0, State::Working);
-                let installed = update::install::install(
-                    release,
-                    target,
-                    &update::install::Https,
-                    update::install::KEYS,
-                    report,
-                );
-                updated(release, installed, report)
-            }
-        }
-    }
-}
-
-fn updated(
-    release: &Release,
-    installed: Result<(), update::install::Error>,
-    report: &mut dyn Report,
-) -> Result<String, Error> {
-    match installed {
-        Ok(()) => {
-            report.item(0, State::Done);
-            Ok(format!("Updated to Filepad {}", release.version))
-        }
-        Err(why) => {
-            let cancelled = why.is_cancelled();
-            report.item(0, failed(cancelled, why.to_string()));
-            Err(if cancelled {
-                Error::Cancelled(String::new())
-            } else {
-                Error::Update(why.to_string())
-            })
         }
     }
 }
@@ -336,9 +314,7 @@ impl Error {
             | Error::Copy { source, .. }
             | Error::Move { source, .. }
             | Error::Sync { source, .. } => source.to_string(),
-            Error::Restore { why, .. } | Error::Purge { why, .. } | Error::Update(why) => {
-                why.clone()
-            }
+            Error::Restore { why, .. } | Error::Purge { why, .. } => why.clone(),
             Error::Compress { source, .. } | Error::Extract { source, .. } => source.to_string(),
             other => other.to_string(),
         }
@@ -356,8 +332,8 @@ impl Error {
                 archive_nameless(source)
             }
             Error::Crashed { .. } => "crashed".to_owned(),
-            Error::Update(why) => why.clone(),
             Error::Cancelled(_) => "cancelled".to_owned(),
+            Error::Refused(refusal) => refusal.nameless().to_owned(),
             Error::SomeExtracted {
                 done, total, first, ..
             } => format!(
@@ -426,6 +402,7 @@ fn transfer(
             .map(|(from, _)| ops::size_of(from).unwrap_or(0))
             .sum()
     };
+    check(pairs, conflict, copy, subject, report)?;
     let mut total = copy.then(|| sizes(pairs));
     let (mut done, mut skipped, mut left, mut renamed) = (0, 0, false, Vec::new());
     let mut special = 0;
@@ -507,6 +484,53 @@ fn transfer(
         ops::skipped_note(skipped),
         left_note(left)
     ))
+}
+
+fn check(
+    pairs: &[(PathBuf, PathBuf)],
+    conflict: Conflict,
+    copy: bool,
+    subject: &str,
+    report: &dyn Report,
+) -> Result<(), Error> {
+    if !(copy && conflict == Conflict::Rename) {
+        let mut known: Option<(&Path, &Path, bool)> = None;
+        for (from, to) in pairs {
+            let (Some(source), Some(target)) = (from.parent(), to.parent()) else {
+                continue;
+            };
+            if from.file_name() != to.file_name() {
+                continue;
+            }
+            let same = match known {
+                Some((s, t, same)) if s == source && t == target => same,
+                _ => {
+                    go_on(report)?;
+                    let same = ops::same_folder(source, target);
+                    known = Some((source, target, same));
+                    same
+                }
+            };
+            if same {
+                return Err(Refusal::AlreadyHere(subject.to_owned()).into());
+            }
+        }
+    }
+    for (from, to) in pairs {
+        go_on(report)?;
+        if ops::is_inside(to, from) {
+            return Err(Refusal::IntoItself(name(from)).into());
+        }
+    }
+    if conflict == Conflict::Fail {
+        for (_, to) in pairs {
+            go_on(report)?;
+            if fs::symlink_metadata(to).is_ok() {
+                return Err(Refusal::Taken(name(to)).into());
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default)]

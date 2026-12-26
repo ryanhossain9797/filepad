@@ -137,7 +137,7 @@ fn edit_name(
 ) -> Edited {
     let edited = typing::edit(ctx, name_field_id(), &mut name.text, meta, clipboard, true);
     if edited == Edited::Changed {
-        name.error = None;
+        name.edited();
     }
     edited
 }

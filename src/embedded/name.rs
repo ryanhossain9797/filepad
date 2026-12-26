@@ -1,10 +1,12 @@
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use egui::{Key, RichText, Ui};
 
 use super::{Button, CANCEL, KEYBOARD};
-use crate::files::ops;
+use crate::files::ops::{self, NameError};
 use crate::ui::widgets::Icon;
+use crate::worker::{Pending, Wake};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -44,6 +46,12 @@ pub struct NameApp {
     pub text: String,
     pub select_chars: Option<usize>,
     pub error: Option<String>,
+    busy: Option<Busy>,
+}
+
+struct Busy {
+    job: Pending<Result<PathBuf, NameError>>,
+    wanted: String,
 }
 
 impl NameApp {
@@ -58,6 +66,7 @@ impl NameApp {
             dir: from.parent().map_or_default(PathBuf::from),
             purpose: Purpose::Rename { from, name },
             error: None,
+            busy: None,
         }
     }
 
@@ -68,32 +77,90 @@ impl NameApp {
             dir: folder,
             purpose: Purpose::Label { label },
             error: None,
+            busy: None,
         }
     }
 
     pub fn create(dir: PathBuf, folder: bool) -> Self {
-        let (purpose, suggested) = if folder {
+        let (purpose, text) = if folder {
             (Purpose::NewFolder, "New folder")
         } else {
             (Purpose::NewFile, "New file.txt")
         };
-        let text = ops::free_name(&dir.join(suggested))
-            .file_name()
-            .map_or_else(
-                || suggested.to_owned(),
-                |n| n.to_string_lossy().into_owned(),
-            );
-        let selected = match text.rsplit_once('.') {
-            Some((stem, _)) if !folder => stem,
-            _ => text.as_str(),
-        };
         Self {
-            select_chars: Some(selected.chars().count()),
+            select_chars: Some(selection(text, folder)),
             purpose,
             dir,
-            text,
+            text: text.to_owned(),
             error: None,
+            busy: None,
         }
+    }
+
+    pub fn start(&mut self, wake: Wake) {
+        match &self.purpose {
+            Purpose::Rename { from, .. } => {
+                let from = from.clone();
+                self.start_with(wake, move |_, name| ops::rename(&from, name));
+            }
+            Purpose::NewFile => self.start_with(wake, |dir, name| ops::create(dir, name, false)),
+            Purpose::NewFolder => self.start_with(wake, |dir, name| ops::create(dir, name, true)),
+            Purpose::Compress { .. } => self.start_with(wake, ops::available),
+            Purpose::Label { .. } | Purpose::Password { .. } => {}
+        }
+    }
+
+    pub fn start_with(
+        &mut self,
+        wake: Wake,
+        work: impl FnOnce(&Path, &str) -> Result<PathBuf, NameError> + Send + 'static,
+    ) {
+        if self.busy.is_some() {
+            return;
+        }
+        let (dir, wanted) = (self.dir.clone(), self.text.clone());
+        let name = wanted.clone();
+        let crashed = format!("Couldn't {} {wanted}: it crashed", self.verb());
+        let job = Pending::spawn(
+            "name-submit",
+            wake,
+            move |_| work(&dir, &name),
+            move || Err(NameError::Io(io::Error::other(crashed))),
+        );
+        self.error = None;
+        self.busy = Some(Busy { job, wanted });
+    }
+
+    fn verb(&self) -> &'static str {
+        match self.purpose {
+            Purpose::Rename { .. } => "rename to",
+            Purpose::Compress { .. } => "check",
+            _ => "create",
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy.is_some()
+    }
+
+    pub fn note(&self) -> Option<String> {
+        let busy = self.busy.as_ref().filter(|busy| busy.job.shown())?;
+        let verb = match self.purpose {
+            Purpose::Rename { .. } => "Renaming to",
+            Purpose::Compress { .. } => "Checking",
+            _ => "Creating",
+        };
+        Some(format!("{verb} {}…", busy.wanted))
+    }
+
+    pub fn poll(&mut self) -> Option<(String, Result<PathBuf, NameError>)> {
+        let result = self.busy.as_ref()?.job.result()?;
+        let busy = self.busy.take()?;
+        Some((busy.wanted, result))
+    }
+
+    pub fn edited(&mut self) {
+        self.error = None;
     }
 
     pub fn compress(dir: PathBuf, items: Vec<PathBuf>, title: String, single_file: bool) -> Self {
@@ -120,6 +187,7 @@ impl NameApp {
             purpose: Purpose::Compress { items, title },
             dir,
             error: None,
+            busy: None,
         }
     }
 
@@ -133,6 +201,7 @@ impl NameApp {
                 archive,
                 reveal: false,
             },
+            busy: None,
         }
     }
 
@@ -198,7 +267,7 @@ pub fn name_field(ui: &mut Ui, rename: &mut NameApp) -> bool {
             state.store(ui.ctx(), id);
         }
         if response.changed() {
-            rename.error = None;
+            rename.edited();
         }
         cancelled = ui.input(|i| i.key_pressed(Key::Escape));
         ui.add_space(12.0);
@@ -226,3 +295,15 @@ pub fn name_field(ui: &mut Ui, rename: &mut NameApp) -> bool {
     });
     cancelled
 }
+
+fn selection(text: &str, folder: bool) -> usize {
+    match text.rsplit_once('.') {
+        Some((stem, _)) if !folder && !stem.is_empty() => stem,
+        _ => text,
+    }
+    .chars()
+    .count()
+}
+
+#[cfg(test)]
+mod tests;

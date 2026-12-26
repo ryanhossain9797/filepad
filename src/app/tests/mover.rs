@@ -275,3 +275,123 @@ fn skip_leaves_a_locked_archive_out() {
     );
     assert!(!pad.path("secret").exists());
 }
+
+fn cut_note_into_beta(pad: &mut Pad) {
+    pad.presses(&[A, Start]);
+    pad.pick("Cut");
+    pad.press(A);
+    assert!(pad.app().staged.is_some());
+    pad.presses(&[B, Right, A]);
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
+    pad.go_to_action(Action::Clipboard);
+    pad.press(A);
+    assert!(pad.stage_popup_open());
+}
+
+#[test]
+fn a_refused_paste_keeps_the_cut_and_says_why_in_the_top_bar() {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        fs::write(home.join("beta/note.txt"), "kept").unwrap();
+    });
+    cut_note_into_beta(&mut pad);
+    pad.presses(&[Right, A]);
+    pad.until("the refusal", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Something called note.txt is already here")
+    );
+    assert!(pad.app().notice.as_ref().unwrap().is_error);
+    assert!(
+        pad.app()
+            .staged
+            .as_ref()
+            .is_some_and(|s| s.op == crate::app::staging::StageOp::Cut)
+    );
+    assert!(pad.path("alpha/note.txt").exists());
+    assert_eq!(
+        fs::read_to_string(pad.path("beta/note.txt")).unwrap(),
+        "kept"
+    );
+}
+
+#[test]
+fn a_moved_cut_leaves_the_clipboard_empty() {
+    let mut pad = Pad::new(folders);
+    cut_note_into_beta(&mut pad);
+    pad.press(A);
+    pad.until("the move", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert_eq!(pad.notice().as_deref(), Some("Moved note.txt"));
+    assert!(pad.app().staged.is_none());
+    assert!(!pad.path("alpha/note.txt").exists());
+    assert!(pad.path("beta/note.txt").exists());
+}
+
+#[test]
+fn a_paste_lands_where_it_was_confirmed() {
+    let mut pad = Pad::new(folders);
+    pad.presses(&[A, Start]);
+    pad.pick("Copy");
+    pad.presses(&[A, B, Right, A]);
+    pad.go_to_action(Action::Clipboard);
+    pad.press(A);
+    assert!(pad.stage_popup_open());
+    for pressed in [true, false] {
+        pad.buttons.send(PadEvent { button: A, pressed }).unwrap();
+        pad.harness.step();
+    }
+    let alpha = pad.path("alpha");
+    pad.harness.state_mut().open(alpha, None);
+    pad.until("the paste", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert_eq!(
+        fs::read_to_string(pad.path("beta/note.txt")).unwrap(),
+        "hello\n"
+    );
+    assert_eq!(fs::read_dir(pad.path("alpha")).unwrap().count(), 1);
+}
+
+#[rstest::rstest]
+#[case::first_item_fails("a.txt", true)]
+#[case::second_item_fails_after_the_first_moved("b.txt", false)]
+fn a_cut_stays_staged_only_until_something_has_moved(#[case] blocked: &str, #[case] kept: bool) {
+    let mut pad = Pad::new(|home| {
+        fs::create_dir_all(home.join("alpha")).unwrap();
+        fs::write(home.join("alpha/a.txt"), "a").unwrap();
+        fs::write(home.join("alpha/b.txt"), "b").unwrap();
+        fs::create_dir_all(home.join("beta").join(blocked)).unwrap();
+    });
+    pad.press(A);
+    let alpha = pad.path("alpha");
+    assert_eq!(pad.app().browser.cwd(), alpha);
+    let items: Vec<_> = pad
+        .app()
+        .browser
+        .entries()
+        .iter()
+        .filter(|e| e.name == "a.txt" || e.name == "b.txt")
+        .cloned()
+        .collect();
+    assert_eq!(items.len(), 2);
+    pad.harness.state_mut().staged = Some(crate::app::staging::Staged {
+        op: crate::app::staging::StageOp::Cut,
+        from_dir: alpha.clone(),
+        from_resolved: alpha,
+        items,
+    });
+    pad.presses(&[B, Right, A]);
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
+    pad.go_to_action(Action::Clipboard);
+    pad.press(A);
+    assert!(pad.stage_popup_open());
+    pad.press(A);
+    until_ended(&mut pad);
+    assert_eq!(pad.app().staged.is_some(), kept);
+    assert_eq!(pad.path("beta/a.txt").is_file(), !kept);
+    assert!(pad.path("alpha/b.txt").is_file());
+}

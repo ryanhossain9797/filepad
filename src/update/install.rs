@@ -1,6 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,11 +9,15 @@ use minisign_verify::{PublicKey, Signature};
 use sha2::{Digest, Sha256};
 
 use super::{Release, appimage_name};
-use crate::files::operation::Report;
 use crate::files::ops;
 use crate::platform;
+use crate::worker::{Job, Outbox, Stop, Throttle, Wake};
 
-pub const KEYS: &[&str] = &[include_str!("../../packaging/minisign.pub")];
+type Progress<'a> = dyn FnMut(u64, u64) -> io::Result<()> + 'a;
+
+pub type Install = Job<(u64, u64), Result<(), Error>>;
+
+const KEYS: &[&str] = &[include_str!("../../packaging/minisign.pub")];
 const SMALL: u64 = 64 << 10;
 const LARGEST: u64 = 512 << 20;
 const DOWNLOAD: Duration = Duration::from_mins(10);
@@ -42,6 +46,10 @@ pub enum Error {
     SelfCheck(String),
     #[error("couldn't download it: {0}")]
     Download(String),
+    #[error(
+        "something went wrong inside Filepad, so it stopped and may have left a partial download"
+    )]
+    Crashed,
     #[error("{0}")]
     Io(#[from] io::Error),
 }
@@ -52,11 +60,11 @@ impl Error {
     }
 }
 
-pub trait Fetch {
+trait Fetch {
     fn open(&self, url: &str) -> Result<(Box<dyn Read>, Option<u64>), Error>;
 }
 
-pub struct Https;
+struct Https;
 
 impl Fetch for Https {
     fn open(&self, url: &str) -> Result<(Box<dyn Read>, Option<u64>), Error> {
@@ -78,12 +86,12 @@ impl Fetch for Https {
     }
 }
 
-pub fn install(
+fn install(
     release: &Release,
     target: &Path,
     fetch: &dyn Fetch,
     keys: &[&str],
-    report: &mut dyn Report,
+    progress: &mut Progress,
 ) -> Result<(), Error> {
     let appimage = release.appimage.as_ref().ok_or(Error::NoAppImage)?;
     let (Some(sums), Some(signature)) = (&release.sums, &release.signature) else {
@@ -105,7 +113,7 @@ pub fn install(
             appimage.size,
             expected,
             &release.version,
-            report,
+            progress,
         )
         .map_err(|why| {
             let io = io::Error::other(why.to_string());
@@ -119,6 +127,43 @@ pub fn install(
     ops::sync_folder_of(target);
     log::info!("replaced the AppImage with {}", release.version);
     Ok(())
+}
+
+pub fn start(release: Release, target: PathBuf, wake: Wake) -> Install {
+    Job::spawn(
+        "update",
+        wake,
+        move |outbox, stop| {
+            let result = install(&release, &target, &Https, KEYS, &mut reporter(outbox, stop));
+            match &result {
+                Ok(()) => log::info!("updating finished"),
+                Err(why) => log::warn!("updating failed: {why}"),
+            }
+            result
+        },
+        crashed,
+    )
+}
+
+fn reporter<'a>(
+    outbox: &'a Outbox<(u64, u64), Result<(), Error>>,
+    stop: &'a Stop,
+) -> impl FnMut(u64, u64) -> io::Result<()> + 'a {
+    let mut throttle = Throttle::default();
+    move |done, total| {
+        if stop.requested() {
+            return Err(io::Error::other(ops::Cancelled));
+        }
+        if throttle.due() {
+            outbox.send((done, total));
+        }
+        Ok(())
+    }
+}
+
+fn crashed() -> Result<(), Error> {
+    log::warn!("updating failed: crashed");
+    Err(Error::Crashed)
 }
 
 fn small(fetch: &dyn Fetch, url: &str) -> Result<Vec<u8>, Error> {
@@ -181,11 +226,11 @@ fn prepare(
     size: u64,
     expected: [u8; 32],
     version: &str,
-    report: &mut dyn Report,
+    progress: &mut Progress,
 ) -> Result<(), Error> {
     let (body, length) = fetch.open(url)?;
     log::info!("downloading {} bytes", length.unwrap_or(size));
-    download(body, length.unwrap_or(size), part, expected, report)?;
+    download(body, length.unwrap_or(size), part, expected, progress)?;
     log::info!("the download matches its signed checksum");
     if !is_appimage(part)? {
         return Err(Error::NotAnAppImage);
@@ -203,7 +248,7 @@ fn download(
     total: u64,
     part: &Path,
     expected: [u8; 32],
-    report: &mut dyn Report,
+    progress: &mut Progress,
 ) -> Result<(), Error> {
     if total > LARGEST {
         return Err(Error::TooLarge);
@@ -212,7 +257,7 @@ fn download(
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; CHUNK];
     let mut done = 0;
-    report.bytes(0, total)?;
+    progress(0, total)?;
     loop {
         let read = body.read(&mut buffer)?;
         if read == 0 {
@@ -224,7 +269,7 @@ fn download(
         }
         hasher.update(&buffer[..read]);
         file.write_all(&buffer[..read])?;
-        report.bytes(done, total.max(done))?;
+        progress(done, total.max(done))?;
     }
     file.sync_all()?;
     if hasher.finalize().as_slice() != expected {
@@ -254,7 +299,7 @@ pub fn restart(target: &Path) -> io::Result<()> {
     command.spawn().map(drop)
 }
 
-pub fn self_check(path: &Path, version: &str) -> Result<(), Error> {
+fn self_check(path: &Path, version: &str) -> Result<(), Error> {
     let mut command = Command::new(path);
     command
         .arg("--self-check")

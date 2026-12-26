@@ -173,3 +173,219 @@ fn confirming_a_popup_whose_target_just_went_does_nothing_but_close_it() {
     assert!(pad.item_popup().is_none());
     assert_eq!(staged_names(&pad), ["alpha"]);
 }
+
+const MP4: &[u8] = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2";
+
+struct Held {
+    outside: tempfile::TempDir,
+}
+
+impl Held {
+    fn fifo(&self) -> PathBuf {
+        self.outside.path().join("real")
+    }
+
+    fn release(&self) {
+        let fifo = self.fifo();
+        std::thread::spawn(move || {
+            let mut writer = fs::OpenOptions::new().write(true).open(fifo).unwrap();
+            std::io::Write::write_all(&mut writer, MP4).unwrap();
+        })
+        .join()
+        .unwrap();
+    }
+}
+
+fn held_blob() -> (Pad, Held) {
+    let held = Held {
+        outside: tempfile::tempdir().unwrap(),
+    };
+    let real = held.fifo();
+    fs::write(&real, MP4).unwrap();
+    let pad = Pad::new(|home| {
+        std::os::unix::fs::symlink(&real, home.join("blob")).unwrap();
+        fs::write(home.join("note.txt"), "hello").unwrap();
+    });
+    let blob = pad
+        .app()
+        .browser
+        .entries()
+        .iter()
+        .find(|e| e.name == "blob");
+    assert!(
+        blob.is_some_and(|e| e.sniff),
+        "blob isn't read for its contents"
+    );
+    fs::remove_file(&real).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&real)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    (pad, held)
+}
+
+fn tap(pad: &mut Pad, button: PadButton) {
+    send(pad, button, true);
+    send(pad, button, false);
+}
+
+fn reading(pad: &Pad) -> bool {
+    matches!(pad.app().screen, Screen::Browser(Overlay::Working(_)))
+}
+
+fn wait_for(wakes: &std::sync::atomic::AtomicUsize, count: usize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while wakes.load(std::sync::atomic::Ordering::SeqCst) < count {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the abandoned job never delivered"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn known_types_open_the_popup_in_the_same_frame() {
+    let mut pad = Pad::new(files);
+    highlight(&mut pad, "b.txt");
+    send(&mut pad, Start, true);
+    let menu = pad.item_menu().expect("the item popup is open");
+    assert!(menu.popup.enabled_labels().contains(&"Edit"));
+}
+
+#[test]
+fn a_nameless_file_is_read_off_the_ui_thread_and_input_stays_live() {
+    let (mut pad, held) = held_blob();
+    highlight(&mut pad, "blob");
+    let tile = pad.app().grid_sel;
+    tap(&mut pad, Start);
+    assert!(reading(&pad));
+    tap(&mut pad, Down);
+    tap(&mut pad, A);
+    assert!(reading(&pad));
+    assert_eq!(pad.app().grid_sel, tile);
+    pad.until(
+        "the reading card",
+        |app| matches!(&app.screen, Screen::Browser(Overlay::Working(working)) if working.shown()),
+    );
+    pad.harness.run_steps(2);
+    assert!(
+        pad.harness
+            .query_by_label("Reading the file…    B  Close")
+            .is_some()
+    );
+    held.release();
+    pad.until("the read", |app| {
+        !matches!(&app.screen, Screen::Browser(Overlay::Working(_)))
+    });
+    let popup = pad.item_popup().expect("the item popup is open");
+    assert_eq!(popup.selected_label(), "Play");
+    assert!(popup.enabled_labels().contains(&"Play"));
+    assert!(pad.app().app().is_none());
+}
+
+#[test]
+fn closing_the_popup_while_reading_discards_the_result() {
+    let (mut pad, held) = held_blob();
+    highlight(&mut pad, "blob");
+    let (tile, focus) = (pad.app().grid_sel, pad.app().focus);
+    let wakes = pad.count_wakes();
+    tap(&mut pad, Start);
+    assert!(reading(&pad));
+    tap(&mut pad, B);
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+    held.release();
+    wait_for(&wakes, 1);
+    pad.harness.run_steps(2);
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+    assert_eq!(pad.notice(), None);
+    assert_eq!((pad.app().grid_sel, pad.app().focus), (tile, focus));
+}
+
+#[test]
+fn switching_files_while_reading_never_applies_the_old_files_facts() {
+    let (mut pad, held) = held_blob();
+    highlight(&mut pad, "blob");
+    let wakes = pad.count_wakes();
+    tap(&mut pad, Start);
+    assert!(reading(&pad));
+    tap(&mut pad, B);
+    highlight(&mut pad, "note.txt");
+    tap(&mut pad, Start);
+    assert!(!reading(&pad));
+    held.release();
+    wait_for(&wakes, 1);
+    pad.harness.run_steps(2);
+    assert_eq!(targets(&pad), ["note.txt"]);
+    assert!(!pad.item_popup().unwrap().enabled_labels().contains(&"Play"));
+}
+
+fn name_app(pad: &mut Pad, text: &str) {
+    let Some(EmbeddedApp::Name(name)) = pad.harness.state_mut().app_mut() else {
+        panic!("the Name app didn't open");
+    };
+    name.text = text.to_owned();
+    pad.presses(&[Right; 7]);
+    pad.press(A);
+}
+
+fn name_error(pad: &Pad) -> Option<String> {
+    match pad.app().app() {
+        Some(EmbeddedApp::Name(name)) => name.error.clone(),
+        _ => panic!("the Name app closed"),
+    }
+}
+
+#[test]
+fn rename_takes_the_new_name_on_the_worker_and_a_taken_one_is_refused_in_place() {
+    let mut pad = Pad::new(files);
+    highlight(&mut pad, "c.txt");
+    pad.press(Start);
+    pad.pick("Rename");
+    pad.press(A);
+    name_app(&mut pad, "b.txt");
+    assert!(name_error(&pad).is_some());
+    assert!(pad.path("c.txt").is_file());
+    name_app(&mut pad, "d.txt");
+    assert!(pad.app().app().is_none());
+    assert!(pad.path("d.txt").is_file() && !pad.path("c.txt").exists());
+    assert_eq!(pad.selected_name(), "d.txt");
+    assert_eq!(pad.notice().as_deref(), Some("Renamed c.txt to d.txt"));
+}
+
+#[test]
+fn compress_checks_the_name_on_the_worker_then_writes_the_zip_in_the_mover() {
+    let mut pad = Pad::new(|home| {
+        files(home);
+        fs::write(home.join("taken.zip"), "not a zip").unwrap();
+    });
+    highlight(&mut pad, "c.txt");
+    pad.press(Start);
+    pad.pick("Compress");
+    pad.press(A);
+    name_app(&mut pad, "taken.zip");
+    assert!(name_error(&pad).is_some());
+    assert_eq!(fs::read(pad.path("taken.zip")).unwrap(), b"not a zip");
+    name_app(&mut pad, "c.zip");
+    pad.until("the Mover to finish", |app| app.app().is_none());
+    let zip = fs::read(pad.path("c.zip")).unwrap();
+    assert!(zip.starts_with(b"PK"));
+}
+
+#[test]
+fn a_press_in_the_frame_a_read_lands_goes_to_the_card_not_the_popup_it_opens() {
+    let (mut pad, held) = held_blob();
+    highlight(&mut pad, "blob");
+    let wakes = pad.count_wakes();
+    tap(&mut pad, Start);
+    assert!(reading(&pad));
+    held.release();
+    wait_for(&wakes, 1);
+    send(&mut pad, A, true);
+    send(&mut pad, A, false);
+    let popup = pad.item_popup().expect("the read opened the item popup");
+    assert_eq!(popup.selected_label(), "Play");
+    assert!(pad.app().app().is_none());
+    assert_eq!(pad.notice(), None);
+}

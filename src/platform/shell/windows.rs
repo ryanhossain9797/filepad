@@ -18,6 +18,10 @@ pub fn cwd(_pid: u32) -> Option<PathBuf> {
     None
 }
 
+pub fn deleted(_cwd: &Path) -> bool {
+    false
+}
+
 pub fn at_prompt(_pid: u32) -> bool {
     false
 }

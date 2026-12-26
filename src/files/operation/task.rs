@@ -1,58 +1,50 @@
 use std::io;
-use std::panic::{self, AssertUnwindSafe};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use super::{Error, Operation, Report, State};
 use crate::files::ops;
-
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+use crate::worker::{Job, Message, Outbox, Stop, Throttle, Wake};
 
 pub enum Event {
     Bytes { done: u64, total: u64 },
     Item(usize, State),
     Password { index: usize, wrong: bool },
-    Finished(Result<String, Error>),
 }
 
+pub type Finished = Result<String, Error>;
+
 pub struct Task {
-    events: Receiver<Event>,
-    cancel: Arc<AtomicBool>,
+    job: Job<Event, Finished>,
     answers: Sender<Option<String>>,
 }
 
 impl Task {
-    pub fn start(operation: Operation, ctx: egui::Context) -> Self {
-        let (events_tx, events) = mpsc::channel();
+    pub fn start(operation: Operation, wake: Wake) -> Self {
         let (answers, asked) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let mut worker = Worker {
-            events: events_tx,
-            asked,
-            cancel: Arc::clone(&cancel),
-            ctx,
-            last: None,
-        };
-        thread::Builder::new()
-            .name("file-operation".into())
-            .spawn(move || work(&operation, &mut worker))
-            .expect("failed to spawn the file operation thread");
-        Self {
-            events,
-            cancel,
-            answers,
-        }
+        let crashed = crashed(&operation);
+        let job = Job::spawn(
+            "file-operation",
+            wake,
+            move |outbox, stop| {
+                let mut worker = Worker {
+                    outbox,
+                    asked,
+                    stop,
+                    throttle: Throttle::default(),
+                };
+                work(&operation, &mut worker)
+            },
+            crashed,
+        );
+        Self { job, answers }
     }
 
-    pub fn poll(&self) -> Vec<Event> {
-        self.events.try_iter().collect()
+    pub fn poll(&self) -> Vec<Message<Event, Finished>> {
+        self.job.poll()
     }
 
     pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        self.job.stop();
         let _ = self.answers.send(None);
     }
 
@@ -61,79 +53,60 @@ impl Task {
     }
 }
 
-struct Worker {
-    events: Sender<Event>,
+struct Worker<'a> {
+    outbox: &'a Outbox<Event, Finished>,
     asked: Receiver<Option<String>>,
-    cancel: Arc<AtomicBool>,
-    ctx: egui::Context,
-    last: Option<Instant>,
+    stop: &'a Stop,
+    throttle: Throttle,
 }
 
-impl Worker {
-    fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
-    }
-
-    fn send(&self, event: Event) {
-        let _ = self.events.send(event);
-        self.ctx.request_repaint();
-    }
-}
-
-impl Report for Worker {
+impl Report for Worker<'_> {
     fn bytes(&mut self, done: u64, total: u64) -> io::Result<()> {
-        if self.cancelled() {
+        if self.stop.requested() {
             return Err(io::Error::other(ops::Cancelled));
         }
-        if self
-            .last
-            .is_none_or(|last| last.elapsed() >= PROGRESS_INTERVAL)
-        {
-            self.last = Some(Instant::now());
-            self.send(Event::Bytes { done, total });
+        if self.throttle.due() {
+            self.outbox.send(Event::Bytes { done, total });
         }
         Ok(())
     }
 
     fn item(&mut self, index: usize, state: State) {
-        self.send(Event::Item(index, state));
+        self.outbox.send(Event::Item(index, state));
     }
 
     fn password(&mut self, index: usize, wrong: bool) -> Option<String> {
-        if self.cancelled() {
+        if self.stop.requested() {
             return None;
         }
-        self.send(Event::Password { index, wrong });
+        self.outbox.send(Event::Password { index, wrong });
         let answer = self.asked.recv().ok().flatten();
-        answer.filter(|_| !self.cancelled())
+        answer.filter(|_| !self.stop.requested())
     }
 
     fn stopped(&self) -> bool {
-        self.cancelled()
+        self.stop.requested()
     }
 }
 
-fn work(operation: &Operation, worker: &mut Worker) {
+fn crashed(operation: &Operation) -> impl FnOnce() -> Finished + Send + 'static {
+    let (verb, subject) = (operation.verb(), operation.subject());
+    move || {
+        log::warn!("{verb} failed: crashed");
+        Err(Error::Crashed { subject })
+    }
+}
+
+fn work(operation: &Operation, worker: &mut Worker) -> Finished {
     let (verb, count) = (operation.verb(), operation.items().len());
     let items = if count == 1 { "item" } else { "items" };
     log::info!("{verb} {count} {items}");
-    let result = guarded(&operation.subject(), || operation.run(worker));
+    let result = operation.run(worker);
     match &result {
         Ok(_) => log::info!("{verb} finished"),
         Err(why) => log::warn!("{verb} failed: {}", why.nameless()),
     }
-    worker.send(Event::Finished(result));
-}
-
-pub(super) fn guarded(
-    subject: &str,
-    run: impl FnOnce() -> Result<String, Error>,
-) -> Result<String, Error> {
-    panic::catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
-        Err(Error::Crashed {
-            subject: subject.to_owned(),
-        })
-    })
+    result
 }
 
 #[cfg(test)]

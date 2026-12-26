@@ -1,7 +1,7 @@
 use egui::{Color32, FontId, Ui, Vec2, vec2};
 
 use super::actions::Tile;
-use super::{Filepad, Focus, GAP, Page, Screen, View};
+use super::{Filepad, Focus, GAP, Page, View};
 use crate::files::entries::{self, Entry, Kind};
 use crate::files::trash;
 use crate::ui::layout;
@@ -73,12 +73,8 @@ impl Filepad {
         }
     }
 
-    fn grid_clicks(
-        &mut self,
-        [clicked, double_clicked, right_clicked]: [Option<usize>; 3],
-        ctx: &egui::Context,
-    ) {
-        if matches!(self.screen, Screen::App(_)) {
+    fn grid_clicks(&mut self, [clicked, double_clicked, right_clicked]: [Option<usize>; 3]) {
+        if self.ignores_clicks() {
             return;
         }
         if self.click_drops_move(clicked.or(double_clicked).or(right_clicked).is_some())
@@ -93,14 +89,14 @@ impl Filepad {
         }
         if self.select_mode {
             if let Some(i) = clicked.or(double_clicked) {
-                self.activate(i, ctx);
+                self.activate(i);
             }
         } else if let Some(i) = clicked
             && self.entry_at(i).is_none_or(|entry| {
                 entry.kind == Kind::Parent || (entry.kind == Kind::Folder && !self.in_trash())
             })
         {
-            self.activate(i, ctx);
+            self.activate(i);
         }
         if right_clicked.is_some() {
             self.open_popup();
@@ -187,7 +183,7 @@ impl Filepad {
                 }
 
                 self.thumbnails.end();
-                self.grid_clicks([clicked, double_clicked, right_clicked], ui.ctx());
+                self.grid_clicks([clicked, double_clicked, right_clicked]);
             });
     }
 }

@@ -12,31 +12,33 @@ pub mod staging;
 mod storage;
 mod updates;
 mod view;
+mod working;
 
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ::trash::TrashItem;
 
 use egui::{Ui, ViewportCommand};
 
 use self::actions::{Action, Tile};
-use self::browser::{Browser, Cursor, Keep, Page, Refresh, Request, Restore, Up, View};
+use self::browser::{Browser, Cursor, Failed, Keep, Page, Refresh, Request, Restore, Up, View};
 use self::item_menu::ItemMenu;
 use self::message::Message;
 use self::sidebar::FolderAction;
-use self::staging::StageAction;
-use self::staging::Staged;
+use self::staging::{StageAction, StageOp, Staged};
+use self::working::Working;
 use crate::dev::Tools;
+use crate::embedded::mover::Ended;
 use crate::embedded::player::{Video, engine::Event};
 use crate::embedded::terminal::Terminal;
 use crate::embedded::{EmbeddedApp, Quit};
 use crate::files::entries::{Entry, Kind};
 use crate::files::listing::{Folder, Lister};
+use crate::files::operation::Refusal;
 use crate::files::trash;
-use crate::files::watch::Watch;
 use crate::input::Mapper;
 use crate::input::gamepad::Gamepads;
 use crate::platform::clipboard::Clipboard;
@@ -50,11 +52,11 @@ use crate::ui::popup::Popup;
 use crate::ui::scale::Scale;
 use crate::ui::thumbnails::Thumbnails;
 use crate::update::{Release, Update};
+use crate::worker::{self, Wake};
 
 pub const VERSION: &str = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
 const GAP: f32 = 12.0;
 const SIDEBAR_WIDTH: f32 = 240.0;
-const SPINNER_AFTER: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
@@ -91,6 +93,7 @@ enum Overlay {
         popup: Popup<FolderAction>,
     },
     Message(Message),
+    Working(Working),
 }
 
 struct Session {
@@ -125,7 +128,6 @@ pub struct Filepad {
     screen: Screen,
     staged: Option<Staged>,
     inhibit: Option<Inhibitor>,
-    watch: Watch,
     lister: Lister,
     steam: Option<Steam>,
     update: Update,
@@ -135,6 +137,9 @@ pub struct Filepad {
     terminal: Terminal,
     settings: Settings,
     egui_ctx: egui::Context,
+    wake: Wake,
+    disk: std::sync::Arc<dyn crate::embedded::editor::Disk>,
+    programs: std::sync::Arc<dyn self::run::Programs>,
     video: Video,
     thumbnails: Thumbnails,
 }
@@ -231,7 +236,6 @@ impl Filepad {
             screen: Screen::Browser(Overlay::None),
             staged: None,
             inhibit: None,
-            watch: Watch::new(cc.egui_ctx.clone()),
             lister: Lister::spawn(cc.egui_ctx.clone()),
             steam: steam_client::steam().cloned(),
             update: Update::default(),
@@ -241,6 +245,9 @@ impl Filepad {
             terminal: Terminal::new(),
             settings,
             egui_ctx: cc.egui_ctx.clone(),
+            wake: crate::embedded::wake(&cc.egui_ctx),
+            disk: std::sync::Arc::new(crate::embedded::editor::Files),
+            programs: std::sync::Arc::new(self::run::System),
             video: Video::new(cc),
             thumbnails: Thumbnails::new(&cc.egui_ctx, None),
         };
@@ -299,6 +306,12 @@ impl Filepad {
         self.send_listing();
     }
 
+    fn climb(&mut self, dir: PathBuf) {
+        self.close_overlay();
+        self.browser.climb(dir, self.focus, Instant::now());
+        self.send_listing();
+    }
+
     fn open_trash(&mut self) {
         self.close_overlay();
         self.browser
@@ -335,21 +348,11 @@ impl Filepad {
         let Some(request) = self.browser.pending() else {
             return;
         };
-        let (id, dir, trash) = (request.id, request.dir.clone(), request.trash);
-        self.watch_place(&dir, trash);
-        if trash {
-            self.lister.request_trash(id);
+        if request.trash {
+            self.lister.request_trash(request.id);
         } else {
-            self.lister.request(id, dir);
+            self.lister.request(request.id, request.dir.clone());
         }
-    }
-
-    fn watch_place(&mut self, dir: &Path, trash: bool) {
-        self.watch.follow(&if trash {
-            dir.join("info")
-        } else {
-            dir.to_owned()
-        });
     }
 
     fn cursor(&self) -> Cursor {
@@ -367,10 +370,18 @@ impl Filepad {
         self.browser.opening().is_some()
     }
 
+    fn ignores_clicks(&self) -> bool {
+        match &self.screen {
+            Screen::App(_) => true,
+            Screen::Browser(Overlay::Working(working)) => !working.shown(),
+            Screen::Browser(_) => false,
+        }
+    }
+
     fn loading_request(&self) -> Option<&Request> {
-        self.browser
-            .opening()
-            .filter(|request| !self.browser.shown() || request.since.elapsed() >= SPINNER_AFTER)
+        self.browser.opening().filter(|request| {
+            !self.browser.shown() || request.since.elapsed() >= worker::SHOW_AFTER
+        })
     }
 
     fn loading(&self) -> Option<&Path> {
@@ -394,27 +405,35 @@ impl Filepad {
         if let Some(listed) = self.lister.poll()
             && let Some(request) = self.browser.accept(listed.id)
         {
-            self.apply_listing(request, listed.result);
+            self.apply_listing(request, listed.result, listed.gone);
             if self.browser.take_again() {
                 self.reload();
             }
         }
         if let Some(request) = self.browser.opening()
-            && let Some(left) = SPINNER_AFTER.checked_sub(request.since.elapsed())
+            && let Some(left) = worker::SHOW_AFTER.checked_sub(request.since.elapsed())
         {
             ctx.request_repaint_after(left);
         }
     }
 
-    fn apply_listing(&mut self, request: Request, result: io::Result<Folder>) {
+    fn apply_listing(
+        &mut self,
+        request: Request,
+        result: io::Result<Folder>,
+        gone: Option<PathBuf>,
+    ) {
         let folder = match result {
             Ok(folder) => folder,
             Err(err) => {
-                self.show_error(format!("Can't open {}: {err}", request.dir.display()));
-                let (cwd, trash) = (self.browser.cwd().to_owned(), self.in_trash());
-                self.watch_place(&cwd, trash);
-                if self.browser.recovers(&request, Path::is_dir) {
-                    self.reload();
+                match self.browser.failed(&request, gone) {
+                    Failed::Climb(dir) => self.climb(dir),
+                    failed => {
+                        self.show_error(format!("Can't open {}: {err}", request.dir.display()));
+                        if failed == Failed::Recover {
+                            self.reload();
+                        }
+                    }
                 }
                 return;
             }
@@ -456,9 +475,9 @@ impl Filepad {
         }
     }
 
-    fn activate(&mut self, index: usize, ctx: &egui::Context) {
+    fn activate(&mut self, index: usize) {
         match self.tile(index) {
-            Some(Tile::Action(action)) => self.run_action(action, ctx),
+            Some(Tile::Action(action)) => self.run_action(action),
             Some(Tile::Entry(entry)) if self.select_mode => {
                 if entry.kind != Kind::Parent {
                     self.toggle_selected(index);
@@ -539,21 +558,44 @@ impl Filepad {
         }
     }
 
-    fn poll_mover(&mut self) {
-        let mut finished = None;
+    fn poll_mover(&mut self) -> bool {
+        let (mut took, mut finished, mut moved) = (false, None, false);
         if let Some(session) = self.session_mut()
             && let EmbeddedApp::Mover(mover) = &mut session.app
         {
-            finished = mover.poll();
+            (took, finished) = mover.poll();
+            moved = (finished.is_some() || !mover.working()) && mover.moved_any();
             let last = mover.controls().len().saturating_sub(1);
             session.control = session.control.min(last);
         }
-        if let Some(text) = finished {
-            self.close_app();
-            if !text.is_empty() {
-                self.show_info(text);
-            }
+        if moved && self.staged.as_ref().is_some_and(|s| s.op == StageOp::Cut) {
+            self.staged = None;
         }
+        match finished {
+            Some(Ended::Done(text)) => {
+                self.close_app();
+                if !text.is_empty() {
+                    self.show_info(text);
+                }
+            }
+            Some(Ended::Refused(refusal)) => {
+                self.close_app();
+                match refusal {
+                    Refusal::AlreadyHere(_) => self.show_info(refusal.to_string()),
+                    Refusal::IntoItself(_) | Refusal::Taken(_) => {
+                        self.show_error(refusal.to_string());
+                    }
+                }
+            }
+            None => {}
+        }
+        took
+    }
+
+    pub(super) fn poll_operations(&mut self) -> bool {
+        let took = self.poll_mover() | self.poll_updater();
+        self.hold_suspend();
+        took
     }
 
     fn hold_suspend(&mut self) {
@@ -583,9 +625,8 @@ impl Filepad {
     }
 
     fn reload(&mut self) {
-        match self.browser.refresh(Instant::now(), Path::is_dir) {
+        match self.browser.refresh(Instant::now()) {
             Refresh::Skip => {}
-            Refresh::Climb(dir) => self.open(dir, None),
             Refresh::List => self.send_listing(),
         }
     }
@@ -595,11 +636,11 @@ impl eframe::App for Filepad {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.scale
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
-        self.poll_mover();
-        self.poll_updater();
-        self.hold_suspend();
+        if ctx.input(|i| i.viewport().visible() == Some(false)) {
+            self.poll_operations();
+        }
         self.poll_listing(ctx);
-        if !self.opening() && self.watch.take_changed() {
+        if !self.opening() && self.lister.take_changed() {
             self.reload();
         }
         self.poll_storage();
@@ -622,9 +663,9 @@ impl eframe::App for Filepad {
             self.apply(input, ui);
         }
 
-        let mover_hidden = matches!(self.app(), Some(EmbeddedApp::Mover(mover)) if !mover.shown());
+        let hidden = self.app().is_some_and(|app| !app.shown());
         match &self.screen {
-            Screen::App(_) if !mover_hidden => self.app_view(ui, frame),
+            Screen::App(_) if !hidden => self.app_view(ui, frame),
             _ => {
                 self.sidebar(ui);
                 self.top_bar(ui);
@@ -635,11 +676,13 @@ impl eframe::App for Filepad {
                     Screen::Browser(Overlay::Drive { .. }) => self.drive_popup(ui),
                     Screen::Browser(Overlay::Folder { .. }) => self.folder_popup(ui),
                     Screen::Browser(Overlay::Message(_)) => self.message_popup(ui),
+                    Screen::Browser(Overlay::Working(_)) => self.working_popup(ui),
                     _ => {}
                 }
             }
         }
 
+        self.poll_jobs(ui.ctx());
         self.dev.tick(ui.ctx());
     }
 

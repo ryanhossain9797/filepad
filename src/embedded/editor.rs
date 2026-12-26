@@ -1,6 +1,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use egui::Ui;
 
@@ -11,6 +12,7 @@ use crate::platform::clipboard::Clipboard;
 use crate::platform::fs as native;
 use crate::ui::keyboard::Meta;
 use crate::ui::widgets::Icon;
+use crate::worker::{Job, Pending, SHOW_AFTER, Wake};
 
 const MAX_SIZE: u64 = 1024 * 1024;
 
@@ -43,8 +45,12 @@ pub enum Closing {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
+    Stay,
+    Opened,
     Saved(String),
     Failed(String),
+    Busy(String),
+    Unopened(String),
     Asked,
     Resumed,
     Close {
@@ -70,6 +76,91 @@ pub enum Error {
     Io(#[from] io::Error),
 }
 
+pub struct Loaded {
+    text: String,
+    crlf: bool,
+    read_only: bool,
+}
+
+pub struct Draft {
+    path: PathBuf,
+    name: String,
+    text: String,
+    crlf: bool,
+}
+
+pub trait Disk: Send + Sync {
+    fn load(&self, path: &Path, name: &str) -> Result<Loaded, Error>;
+    fn write(&self, draft: &Draft) -> Result<(), Error>;
+}
+
+pub struct Files;
+
+impl Disk for Files {
+    fn load(&self, path: &Path, name: &str) -> Result<Loaded, Error> {
+        load(path, name)
+    }
+
+    fn write(&self, draft: &Draft) -> Result<(), Error> {
+        write(draft)
+    }
+}
+
+pub fn load(path: &Path, name: &str) -> Result<Loaded, Error> {
+    let meta = fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(Error::NotAFile(name.to_owned()));
+    }
+    if meta.len() > MAX_SIZE {
+        return Err(Error::TooLarge(name.to_owned()));
+    }
+    let bytes = fs::read(path)?;
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Err(Error::NotText(name.to_owned()));
+    };
+    let crlf = text.contains("\r\n") && text.matches("\r\n").count() == text.matches('\n').count();
+    let text = if crlf {
+        text.replace("\r\n", "\n")
+    } else {
+        text
+    };
+    Ok(Loaded {
+        text,
+        crlf,
+        read_only: !native::writable(path),
+    })
+}
+
+pub fn write(draft: &Draft) -> Result<(), Error> {
+    if !native::writable(&draft.path) {
+        return Err(Error::ReadOnly(draft.name.clone()));
+    }
+    let target = fs::canonicalize(&draft.path)?;
+    let permissions = fs::metadata(&target)?.permissions();
+    let contents = if draft.crlf {
+        draft.text.replace('\n', "\r\n")
+    } else {
+        draft.text.clone()
+    };
+    ops::replace_via_part(&target, |part| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(part)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        fs::set_permissions(part, permissions)
+    })
+    .map_err(|source| Error::Save {
+        name: draft.name.clone(),
+        source,
+    })?;
+    ops::sync_folder_of(&target);
+    Ok(())
+}
+
+struct Saving {
+    job: Job<(), Result<(), Error>>,
+    text: String,
+}
+
 pub struct Editor {
     pub path: PathBuf,
     pub name: String,
@@ -77,55 +168,135 @@ pub struct Editor {
     saved: String,
     crlf: bool,
     read_only: bool,
+    loaded: bool,
     closing: Option<Closing>,
+    opening: Option<Pending<Result<Loaded, Error>>>,
+    saving: Option<Saving>,
+    disk: Arc<dyn Disk>,
+    wake: Wake,
     top: f32,
     cursor_to_start: bool,
 }
 
 impl Editor {
-    pub fn open(path: &Path, name: String) -> Result<Self, Error> {
-        let meta = fs::metadata(path)?;
-        if !meta.is_file() {
-            return Err(Error::NotAFile(name));
-        }
-        if meta.len() > MAX_SIZE {
-            return Err(Error::TooLarge(name));
-        }
-        let bytes = fs::read(path)?;
-        let Ok(text) = String::from_utf8(bytes) else {
-            return Err(Error::NotText(name));
-        };
-        let crlf =
-            text.contains("\r\n") && text.matches("\r\n").count() == text.matches('\n').count();
-        let text = if crlf {
-            text.replace("\r\n", "\n")
-        } else {
-            text
-        };
-        let read_only = !native::writable(path);
-        Ok(Self {
-            read_only,
+    pub fn open_with(
+        path: &Path,
+        name: String,
+        ctx: &egui::Context,
+        disk: Arc<dyn Disk>,
+        wake: Wake,
+    ) -> Self {
+        ctx.request_repaint_after(SHOW_AFTER);
+        Self::open_on(path, name, disk, wake)
+    }
+
+    fn open_on(path: &Path, name: String, disk: Arc<dyn Disk>, wake: Wake) -> Self {
+        let (from, called, reader) = (path.to_path_buf(), name.clone(), Arc::clone(&disk));
+        let crashed = format!("Couldn't open {name}: reading it crashed");
+        let opening = Pending::spawn(
+            "editor-open",
+            Arc::clone(&wake),
+            move |_| reader.load(&from, &called),
+            move || Err(Error::Io(io::Error::other(crashed))),
+        );
+        Self {
             path: path.to_path_buf(),
             name,
-            saved: text.clone(),
-            text,
-            crlf,
+            text: String::new(),
+            saved: String::new(),
+            crlf: false,
+            read_only: false,
+            loaded: false,
             closing: None,
+            opening: Some(opening),
+            saving: None,
+            disk,
+            wake,
             top: 0.0,
             cursor_to_start: true,
-        })
+        }
+    }
+
+    #[cfg(test)]
+    pub fn set_disk(&mut self, disk: Arc<dyn Disk>) {
+        self.disk = disk;
+    }
+
+    pub fn poll(&mut self) -> Option<Outcome> {
+        if let Some(opening) = &self.opening {
+            let loaded = opening.result()?;
+            self.opening = None;
+            return match loaded {
+                Ok(loaded) => {
+                    self.saved.clone_from(&loaded.text);
+                    self.text = loaded.text;
+                    self.crlf = loaded.crlf;
+                    self.read_only = loaded.read_only;
+                    self.loaded = true;
+                    self.cursor_to_start = true;
+                    Some(Outcome::Opened)
+                }
+                Err(why) => Some(Outcome::Unopened(why.to_string())),
+            };
+        }
+        let saving = self.saving.as_ref()?;
+        let result = saving.job.result()?;
+        let saving = self.saving.take()?;
+        match result {
+            Ok(()) => {
+                self.saved = saving.text;
+                self.read_only = false;
+                let saved = format!("Saved {}", self.name);
+                match self.closing {
+                    Some(closing) if !self.is_dirty() => {
+                        self.closing = None;
+                        Some(Outcome::Close {
+                            closing,
+                            saved: Some(saved),
+                        })
+                    }
+                    Some(closing) => Some(self.ask(closing)),
+                    None => Some(Outcome::Saved(saved)),
+                }
+            }
+            Err(why) => {
+                if matches!(why, Error::ReadOnly(_)) {
+                    self.read_only = true;
+                }
+                Some(Outcome::Failed(why.to_string()))
+            }
+        }
+    }
+
+    pub fn opening(&self) -> bool {
+        self.opening.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn busy(&self) -> bool {
+        self.opening.is_some() || self.saving.is_some()
+    }
+
+    pub fn shown(&self) -> bool {
+        self.opening.as_ref().is_none_or(Pending::shown)
     }
 
     pub fn is_dirty(&self) -> bool {
         self.text != self.saved
+            || self
+                .saving
+                .as_ref()
+                .is_some_and(|saving| saving.text != self.text)
     }
 
     pub fn typing(&self) -> bool {
-        self.closing.is_none()
+        self.loaded && self.closing.is_none()
     }
 
     pub fn controls(&self) -> &'static [Control] {
-        if self.closing.is_some() {
+        if !self.loaded {
+            &[Control::Close]
+        } else if self.closing.is_some() {
             &[Control::Save, Control::Discard, Control::Cancel]
         } else {
             &[Control::Save, Control::Close, Control::Keyboard]
@@ -133,26 +304,33 @@ impl Editor {
     }
 
     pub fn question(&self) -> Option<String> {
-        self.closing
-            .map(|_| format!("Save the changes to {}?", self.name))
+        self.closing?;
+        Some(if self.saving_current() {
+            format!("Saving {}…", self.name)
+        } else {
+            format!("Save the changes to {}?", self.name)
+        })
+    }
+
+    fn saving_current(&self) -> bool {
+        self.saving
+            .as_ref()
+            .is_some_and(|saving| saving.text == self.text)
+    }
+
+    fn still_saving(&self) -> Outcome {
+        Outcome::Busy(format!("Still saving {}", self.name))
     }
 
     pub fn run(&mut self, control: Control) -> Outcome {
         match control {
-            Control::Save => match self.save() {
-                Ok(()) => {
-                    let saved = format!("Saved {}", self.name);
-                    match self.closing.take() {
-                        Some(closing) => Outcome::Close {
-                            closing,
-                            saved: Some(saved),
-                        },
-                        None => Outcome::Saved(saved),
-                    }
-                }
-                Err(why) => Outcome::Failed(why.to_string()),
-            },
+            Control::Save => self.save(),
+            Control::Close if self.saving_current() => {
+                self.closing = Some(Closing::Screen);
+                Outcome::Asked
+            }
             Control::Close => self.ask(Closing::Screen),
+            Control::Discard if self.saving.is_some() => self.still_saving(),
             Control::Discard => Outcome::Close {
                 closing: self.closing.take().unwrap_or(Closing::Screen),
                 saved: None,
@@ -165,6 +343,37 @@ impl Editor {
         }
     }
 
+    fn save(&mut self) -> Outcome {
+        if !self.loaded {
+            return Outcome::Stay;
+        }
+        if self.saving.is_some() {
+            if !self.saving_current() {
+                return self.still_saving();
+            }
+            return Outcome::Stay;
+        }
+        let draft = Draft {
+            path: self.path.clone(),
+            name: self.name.clone(),
+            text: self.text.clone(),
+            crlf: self.crlf,
+        };
+        let crashed = format!("Couldn't save {}: saving it crashed", self.name);
+        let disk = Arc::clone(&self.disk);
+        let job = Job::spawn(
+            "editor-save",
+            Arc::clone(&self.wake),
+            move |_, _| disk.write(&draft),
+            move || Err(Error::Io(io::Error::other(crashed))),
+        );
+        self.saving = Some(Saving {
+            job,
+            text: self.text.clone(),
+        });
+        Outcome::Stay
+    }
+
     pub fn back(&mut self) -> Outcome {
         self.run(if self.closing.is_some() {
             Control::Cancel
@@ -174,6 +383,13 @@ impl Editor {
     }
 
     pub fn quit(&mut self) -> Quit {
+        if self.saving_current() {
+            self.closing = Some(Closing::Quit);
+            return Quit::Asked(format!(
+                "Saving {}. Filepad quits once it's saved",
+                self.name
+            ));
+        }
         match self.ask(Closing::Quit) {
             Outcome::Asked => Quit::Asked(format!(
                 "Save or discard the changes to {} before quitting",
@@ -196,36 +412,16 @@ impl Editor {
     }
 
     pub fn title(&self) -> String {
+        let busy = if self.opening.is_some() {
+            " · opening"
+        } else if self.saving.is_some() {
+            " · saving"
+        } else {
+            ""
+        };
         let dirty = if self.is_dirty() { " · unsaved" } else { "" };
         let read_only = if self.read_only { " · read-only" } else { "" };
-        format!("Edit · {}{read_only}{dirty}", self.name)
-    }
-
-    fn save(&mut self) -> Result<(), Error> {
-        self.read_only = !native::writable(&self.path);
-        if self.read_only {
-            return Err(Error::ReadOnly(self.name.clone()));
-        }
-        let target = fs::canonicalize(&self.path)?;
-        let permissions = fs::metadata(&target)?.permissions();
-        let contents = if self.crlf {
-            self.text.replace('\n', "\r\n")
-        } else {
-            self.text.clone()
-        };
-        ops::replace_via_part(&target, |part| {
-            let mut file = OpenOptions::new().write(true).create_new(true).open(part)?;
-            file.write_all(contents.as_bytes())?;
-            file.sync_all()?;
-            fs::set_permissions(part, permissions)
-        })
-        .map_err(|source| Error::Save {
-            name: self.name.clone(),
-            source,
-        })?;
-        ops::sync_folder_of(&target);
-        self.saved = self.text.clone();
-        Ok(())
+        format!("Edit · {}{read_only}{busy}{dirty}", self.name)
     }
 
     pub fn text_id() -> egui::Id {
@@ -261,6 +457,10 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        if self.opening.is_some() {
+            ui.centered_and_justified(|ui| ui.add(egui::Spinner::new().size(32.0)));
+            return;
+        }
         let margin = ui.text_style_height(&egui::TextStyle::Monospace) * 0.5;
         let area = egui::ScrollArea::vertical()
             .id_salt("editor")
