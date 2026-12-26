@@ -45,14 +45,7 @@ fn only_apps_that_take_text_get_the_keyboard() {
     let editor = EmbeddedApp::Editor(editor);
     assert!(editor.typing());
     assert!(EmbeddedApp::Terminal.typing());
-    assert!(
-        EmbeddedApp::Name(NameApp::create(
-            tmp.path().to_owned(),
-            true,
-            std::sync::Arc::new(|| {})
-        ))
-        .typing()
-    );
+    assert!(EmbeddedApp::Name(NameApp::create(tmp.path().to_owned(), true)).typing());
     assert!(mover(asking()).typing());
     assert!(!mover(Phase::Running).typing());
     assert!(!updater(updater::Phase::Offer).typing());
@@ -64,14 +57,7 @@ fn only_apps_that_take_text_get_the_keyboard() {
 #[test]
 fn the_name_field_is_the_name_app_or_the_password_being_asked() {
     let tmp = tempfile::tempdir().unwrap();
-    assert!(
-        EmbeddedApp::Name(NameApp::create(
-            tmp.path().to_owned(),
-            false,
-            std::sync::Arc::new(|| {})
-        ))
-        .has_name_field()
-    );
+    assert!(EmbeddedApp::Name(NameApp::create(tmp.path().to_owned(), false)).has_name_field());
     assert!(mover(asking()).has_name_field());
     assert!(!mover(Phase::Confirming).has_name_field());
     assert!(!EmbeddedApp::Terminal.has_name_field());

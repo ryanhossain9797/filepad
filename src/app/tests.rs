@@ -76,6 +76,7 @@ impl Pad {
             app.browser.pending().is_none()
                 && !matches!(&app.screen, Screen::Browser(Overlay::Item(menu)) if menu.is_reading())
                 && !matches!(app.app(), Some(EmbeddedApp::Editor(editor)) if editor.busy())
+                && !matches!(app.app(), Some(EmbeddedApp::Name(name)) if name.creating())
         });
         self.harness.run_steps(2);
     }
@@ -315,45 +316,26 @@ fn new_folder_opens_the_name_app_and_creates_it() {
     assert_eq!(pad.selected_name(), "New folder");
 }
 
-fn until_suggested(pad: &mut Pad, name: &str) {
-    pad.until(
-        "the suggestion",
-        |app| matches!(app.app(), Some(EmbeddedApp::Name(n)) if n.text == name),
-    );
-}
-
 #[test]
-fn a_suggestion_taken_before_create_gets_the_next_free_name() {
+fn new_folder_opens_without_a_number_and_takes_the_next_free_name_at_create() {
     let mut pad = Pad::new(|home| {
         folders(home);
         fs::create_dir(home.join("New folder")).unwrap();
     });
     pad.presses(&[Up, Right, Right, A]);
-    until_suggested(&mut pad, "New folder (2)");
-    fs::create_dir(pad.path("New folder (2)")).unwrap();
-    pad.presses(&[Right; 7]);
-    pad.press(A);
-    assert!(pad.app().app().is_none());
-    assert!(pad.path("New folder (2) (2)").is_dir());
-    assert_eq!(
-        pad.notice().as_deref(),
-        Some("Created New folder (2) (2) (New folder (2) was taken)")
-    );
-}
-
-#[test]
-fn new_folder_suggests_and_takes_a_free_name() {
-    let mut pad = Pad::new(|home| {
-        folders(home);
-        fs::create_dir(home.join("New folder")).unwrap();
-    });
-    pad.presses(&[Up, Right, Right, A]);
-    until_suggested(&mut pad, "New folder (2)");
+    let Some(EmbeddedApp::Name(name)) = pad.app().app() else {
+        panic!("the Name app didn't open");
+    };
+    assert_eq!(name.text, "New folder");
     pad.presses(&[Right; 7]);
     pad.press(A);
     assert!(pad.app().app().is_none());
     assert!(pad.path("New folder (2)").is_dir());
     assert_eq!(pad.selected_name(), "New folder (2)");
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Created New folder (2) (New folder was taken)")
+    );
 }
 
 #[test]
@@ -2279,34 +2261,37 @@ fn an_edit_that_cant_open_returns_to_the_files_with_the_reason() {
 }
 
 #[test]
-fn a_key_typed_in_the_frame_the_suggestion_lands_is_kept() {
+fn create_runs_on_a_worker_and_the_controls_wait_for_it() {
     let mut pad = Pad::new(folders);
     let (release, gate) = std::sync::mpsc::channel::<()>();
-    let (woke, landed) = std::sync::mpsc::channel::<()>();
-    let woke = std::sync::Mutex::new(woke);
-    let name = crate::embedded::NameApp::suggesting(
-        pad.home.path().to_owned(),
-        true,
-        std::sync::Arc::new(move || {
-            let _ = woke.lock().unwrap().send(());
-        }),
-        move |wanted| {
-            gate.recv().unwrap();
-            wanted.with_file_name("New folder (2)")
+    let gate = std::sync::Mutex::new(gate);
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = std::sync::Arc::clone(&calls);
+    let mut name = crate::embedded::NameApp::create(pad.home.path().to_owned(), true);
+    name.text = "Photos".to_owned();
+    name.creating_with(
+        crate::embedded::wake(&pad.harness.ctx),
+        move |dir, name, folder| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            gate.lock().unwrap().recv().unwrap();
+            crate::files::ops::create(dir, name, folder)
         },
     );
     pad.harness.state_mut().open_app(EmbeddedApp::Name(name));
     pad.harness.run_steps(2);
+    for button in [B, B, A, B] {
+        for pressed in [true, false] {
+            pad.buttons.send(PadEvent { button, pressed }).unwrap();
+            pad.harness.run_steps(2);
+        }
+    }
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Name(name)) if name.creating()));
+    assert!(!pad.path("Photos").exists());
     release.send(()).unwrap();
-    landed
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the suggestion never arrived");
-    pad.harness.event(egui::Event::Text("P".into()));
-    pad.harness.step();
-    pad.harness.event(egui::Event::Text("h".into()));
-    pad.harness.step();
-    let Some(EmbeddedApp::Name(name)) = pad.app().app() else {
-        panic!("the Name app closed");
-    };
-    assert_eq!(name.text, "Ph");
+    pad.settle();
+    assert!(pad.app().app().is_none());
+    assert!(pad.path("Photos").is_dir());
+    assert_eq!(pad.selected_name(), "Photos");
+    assert_eq!(pad.notice().as_deref(), Some("Created Photos"));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

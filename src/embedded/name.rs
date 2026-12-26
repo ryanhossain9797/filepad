@@ -1,9 +1,11 @@
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use egui::{Key, RichText, Ui};
 
 use super::{Button, CANCEL, KEYBOARD};
-use crate::files::ops;
+use crate::files::ops::{self, NameError};
 use crate::ui::widgets::Icon;
 use crate::worker::{Job, Wake};
 
@@ -45,7 +47,13 @@ pub struct NameApp {
     pub text: String,
     pub select_chars: Option<usize>,
     pub error: Option<String>,
-    suggestion: Option<Job<(), PathBuf>>,
+    creating: Option<Creating>,
+}
+
+struct Creating {
+    job: Job<(), Result<PathBuf, NameError>>,
+    wanted: String,
+    since: Instant,
 }
 
 impl NameApp {
@@ -60,7 +68,7 @@ impl NameApp {
             dir: from.parent().map_or_default(PathBuf::from),
             purpose: Purpose::Rename { from, name },
             error: None,
-            suggestion: None,
+            creating: None,
         }
     }
 
@@ -71,59 +79,75 @@ impl NameApp {
             dir: folder,
             purpose: Purpose::Label { label },
             error: None,
-            suggestion: None,
+            creating: None,
         }
     }
 
-    pub fn create(dir: PathBuf, folder: bool, wake: Wake) -> Self {
-        Self::suggesting(dir, folder, wake, |wanted| ops::free_name(&wanted))
-    }
-
-    pub fn suggesting(
-        dir: PathBuf,
-        folder: bool,
-        wake: Wake,
-        probe: impl FnOnce(PathBuf) -> PathBuf + Send + 'static,
-    ) -> Self {
-        let (purpose, suggested) = if folder {
+    pub fn create(dir: PathBuf, folder: bool) -> Self {
+        let (purpose, text) = if folder {
             (Purpose::NewFolder, "New folder")
         } else {
             (Purpose::NewFile, "New file.txt")
         };
-        let wanted = dir.join(suggested);
-        let fallback = wanted.clone();
-        let suggestion = Job::spawn(
-            "name-suggestion",
-            wake,
-            move |_, _| probe(wanted),
-            move || fallback,
-        );
         Self {
-            select_chars: Some(selection(suggested, folder)),
+            select_chars: Some(selection(text, folder)),
             purpose,
             dir,
-            text: suggested.to_owned(),
+            text: text.to_owned(),
             error: None,
-            suggestion: Some(suggestion),
+            creating: None,
         }
     }
 
-    pub fn poll(&mut self) -> bool {
-        let Some(path) = self.suggestion.as_ref().and_then(Job::result) else {
-            return false;
-        };
-        self.suggestion = None;
-        if let Some(name) = path.file_name() {
-            self.text = name.to_string_lossy().into_owned();
-            let folder = matches!(self.purpose, Purpose::NewFolder);
-            self.select_chars = Some(selection(&self.text, folder));
+    pub fn start_creating(&mut self, wake: Wake) {
+        self.creating_with(wake, ops::create);
+    }
+
+    pub fn creating_with(
+        &mut self,
+        wake: Wake,
+        create: impl FnOnce(&Path, &str, bool) -> Result<PathBuf, NameError> + Send + 'static,
+    ) {
+        if self.creating.is_some() {
+            return;
         }
-        true
+        let folder = matches!(self.purpose, Purpose::NewFolder);
+        let (dir, wanted) = (self.dir.clone(), self.text.clone());
+        let name = wanted.clone();
+        let crashed = format!("Couldn't create {wanted}: creating it crashed");
+        let job = Job::spawn(
+            "name-create",
+            wake,
+            move |_, _| create(&dir, &name, folder),
+            move || Err(NameError::Io(io::Error::other(crashed))),
+        );
+        self.error = None;
+        self.creating = Some(Creating {
+            job,
+            wanted,
+            since: Instant::now(),
+        });
+    }
+
+    pub fn creating(&self) -> bool {
+        self.creating.is_some()
+    }
+
+    pub fn note(&self) -> Option<String> {
+        self.creating
+            .as_ref()
+            .filter(|creating| creating.since.elapsed() >= super::mover::SHOW_AFTER)
+            .map(|creating| format!("Creating {}…", creating.wanted))
+    }
+
+    pub fn poll(&mut self) -> Option<(String, Result<PathBuf, NameError>)> {
+        let result = self.creating.as_ref()?.job.result()?;
+        let creating = self.creating.take()?;
+        Some((creating.wanted, result))
     }
 
     pub fn edited(&mut self) {
         self.error = None;
-        self.suggestion = None;
     }
 
     pub fn compress(dir: PathBuf, items: Vec<PathBuf>, title: String, single_file: bool) -> Self {
@@ -150,7 +174,7 @@ impl NameApp {
             purpose: Purpose::Compress { items, title },
             dir,
             error: None,
-            suggestion: None,
+            creating: None,
         }
     }
 
@@ -164,7 +188,7 @@ impl NameApp {
                 archive,
                 reveal: false,
             },
-            suggestion: None,
+            creating: None,
         }
     }
 
