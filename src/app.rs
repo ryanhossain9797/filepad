@@ -335,7 +335,7 @@ impl Filepad {
         self.browser.trashed()
     }
 
-    fn send_listing(&self) {
+    fn send_listing(&mut self) {
         let Some(request) = self.browser.pending() else {
             return;
         };

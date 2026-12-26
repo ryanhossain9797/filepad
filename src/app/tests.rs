@@ -2025,17 +2025,18 @@ type Listing = std::io::Result<Vec<crate::files::entries::Entry>>;
 fn gated(
     folder: &'static str,
 ) -> (
-    impl Fn(&Path) -> Listing + Send + 'static,
+    impl Fn(&Path) -> Listing + Send + Sync + 'static,
     mpsc::Receiver<()>,
     Sender<()>,
 ) {
     let (read, was_read) = mpsc::channel();
     let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
     let list = move |dir: &Path| {
         let entries = crate::files::entries::load_dir(dir);
         if dir.ends_with(folder) {
             let _ = read.send(());
-            let _ = gate.recv();
+            let _ = gate.lock().unwrap().recv();
         }
         entries
     };
