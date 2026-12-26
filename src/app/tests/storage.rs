@@ -271,7 +271,11 @@ fn opening_and_canceling_an_embedded_app_cancels_pending_mount_navigation() {
     update(&mut pad, vec![volume("usb", "USB", None)]);
     pad.harness.state_mut().open_volume(0);
     let request = requests.try_recv().unwrap();
-    let name = crate::embedded::NameApp::create(pad.home.path().to_owned(), false);
+    let name = crate::embedded::NameApp::create(
+        pad.home.path().to_owned(),
+        false,
+        crate::embedded::wake(&pad.harness.ctx),
+    );
     pad.harness.state_mut().open_app(EmbeddedApp::Name(name));
     pad.presses(&[B, B]);
     assert!(pad.app().app().is_none());

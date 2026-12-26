@@ -310,6 +310,32 @@ fn new_folder_opens_the_name_app_and_creates_it() {
     assert_eq!(pad.selected_name(), "New folder");
 }
 
+fn until_suggested(pad: &mut Pad, name: &str) {
+    pad.until(
+        "the suggestion",
+        |app| matches!(app.app(), Some(EmbeddedApp::Name(n)) if n.text == name),
+    );
+}
+
+#[test]
+fn a_suggestion_taken_before_create_gets_the_next_free_name() {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        fs::create_dir(home.join("New folder")).unwrap();
+    });
+    pad.presses(&[Up, Right, Right, A]);
+    until_suggested(&mut pad, "New folder (2)");
+    fs::create_dir(pad.path("New folder (2)")).unwrap();
+    pad.presses(&[Right; 7]);
+    pad.press(A);
+    assert!(pad.app().app().is_none());
+    assert!(pad.path("New folder (2) (2)").is_dir());
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Created New folder (2) (2) (New folder (2) was taken)")
+    );
+}
+
 #[test]
 fn new_folder_suggests_and_takes_a_free_name() {
     let mut pad = Pad::new(|home| {
@@ -317,10 +343,7 @@ fn new_folder_suggests_and_takes_a_free_name() {
         fs::create_dir(home.join("New folder")).unwrap();
     });
     pad.presses(&[Up, Right, Right, A]);
-    let Some(EmbeddedApp::Name(name)) = pad.app().app() else {
-        panic!("the Name app didn't open");
-    };
-    assert_eq!(name.text, "New folder (2)");
+    until_suggested(&mut pad, "New folder (2)");
     pad.presses(&[Right; 7]);
     pad.press(A);
     assert!(pad.app().app().is_none());
@@ -2018,9 +2041,12 @@ fn pasting_a_folder_back_through_a_link_to_its_own_folder_keeps_it() {
     pad.press(A);
     assert!(pad.stage_popup_open());
     pad.press(A);
-    pad.settle();
+    pad.until("the refusal", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
     assert!(pad.path("alpha/empty").is_dir());
     assert_eq!(pad.notice().as_deref(), Some("empty already here"));
+    assert!(pad.app().staged.is_some());
 }
 
 #[test]

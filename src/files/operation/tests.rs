@@ -612,9 +612,7 @@ fn a_failure_followed_by_stop_stays_a_failure_with_its_reason() {
     let tmp = tempfile::tempdir().unwrap();
     let (a, b) = (tmp.path().join("a.txt"), tmp.path().join("b.txt"));
     fs::write(&a, "alpha").unwrap();
-    fs::write(&b, "beta").unwrap();
     fs::create_dir(tmp.path().join("to")).unwrap();
-    fs::write(tmp.path().join("to/b.txt"), "taken").unwrap();
     let mut report = stops_when(|_, state| matches!(state, State::Failed(_)));
     let result = Operation::Copy {
         pairs: vec![
@@ -627,12 +625,12 @@ fn a_failure_followed_by_stop_stays_a_failure_with_its_reason() {
     let Err(Error::Copy { source, .. }) = &result else {
         panic!("{result:?}");
     };
-    assert_eq!(source.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
     assert!(report.stopped);
     assert_eq!(report.log[..3], ["0 Working", "0 Done", "1 Working"]);
     assert!(report.log[3].starts_with("1 Failed("), "{:?}", report.log);
     assert_eq!(read(&tmp.path().join("to/a.txt")), "alpha");
-    assert_eq!(read(&tmp.path().join("to/b.txt")), "taken");
+    assert!(!tmp.path().join("to/b.txt").exists());
 }
 
 #[test]
@@ -763,7 +761,7 @@ fn a_merge_stopped_partway_keeps_what_moved_and_says_it_stopped() {
     fs::create_dir_all(&to).unwrap();
     let mut report = StopsAfterChecks {
         checks: std::cell::Cell::new(0),
-        after: 6,
+        after: 8,
     };
     let result = Operation::Move {
         pairs: vec![(from.clone(), to.clone())],
@@ -856,4 +854,158 @@ fn a_broken_tar_header_read_before_stop_stays_a_failure() {
     );
     let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
     assert_eq!(left.len(), 1);
+}
+
+struct GatedChecks {
+    calls: std::cell::Cell<usize>,
+    gate_at: usize,
+    reached: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    log: Vec<String>,
+}
+
+impl super::Report for GatedChecks {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn item(&mut self, index: usize, state: State) {
+        self.log.push(format!("{index} {state:?}"));
+    }
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.calls.set(self.calls.get() + 1);
+        if self.calls.get() == self.gate_at {
+            self.reached.send(()).unwrap();
+            self.release.recv().unwrap();
+        }
+        self.stop.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+#[test]
+fn a_paste_can_be_stopped_while_it_is_still_checking() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("from")).unwrap();
+    fs::create_dir(tmp.path().join("to")).unwrap();
+    let pairs: Vec<(PathBuf, PathBuf)> = ["a", "b", "c"]
+        .iter()
+        .map(|name| {
+            let from = tmp.path().join("from").join(name);
+            fs::write(&from, *name).unwrap();
+            (from, tmp.path().join("to").join(name))
+        })
+        .collect();
+    let (reached, waiting) = std::sync::mpsc::channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut report = GatedChecks {
+        calls: std::cell::Cell::new(0),
+        gate_at: 3,
+        reached,
+        release: gate,
+        stop: std::sync::Arc::clone(&stop),
+        log: Vec::new(),
+    };
+    let operation = Operation::Move {
+        pairs,
+        conflict: Conflict::Fail,
+    };
+    let result = std::thread::scope(|scope| {
+        let running = scope.spawn(|| operation.run(&mut report));
+        waiting.recv().unwrap();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        release.send(()).unwrap();
+        running.join().unwrap()
+    });
+    let Err(err @ Error::Cancelled(_)) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(err.to_string(), "Cancelled moving 3 items");
+    assert_eq!(report.log, Vec::<String>::new());
+    for name in ["a", "b", "c"] {
+        assert!(tmp.path().join("from").join(name).exists());
+    }
+    assert_eq!(fs::read_dir(tmp.path().join("to")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_conflict_on_the_last_source_leaves_the_earlier_ones_untouched() {
+    for copy in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("from")).unwrap();
+        fs::create_dir(tmp.path().join("to")).unwrap();
+        fs::write(tmp.path().join("to/c"), "taken").unwrap();
+        let pairs: Vec<(PathBuf, PathBuf)> = ["a", "b", "c"]
+            .iter()
+            .map(|name| {
+                let from = tmp.path().join("from").join(name);
+                fs::write(&from, *name).unwrap();
+                (from, tmp.path().join("to").join(name))
+            })
+            .collect();
+        let conflict = Conflict::Fail;
+        let operation = if copy {
+            Operation::Copy { pairs, conflict }
+        } else {
+            Operation::Move { pairs, conflict }
+        };
+        let ran = run(operation, Vec::new());
+        let Err(err @ Error::Refused(super::Refusal::Taken(_))) = &ran.result else {
+            panic!("{:?}", ran.result);
+        };
+        assert_eq!(err.to_string(), "Something called c is already here");
+        assert_eq!(ran.log, Vec::<String>::new());
+        assert!(!tmp.path().join("to/a").exists());
+        assert!(!tmp.path().join("to/b").exists());
+        assert!(tmp.path().join("from/a").exists());
+        assert!(tmp.path().join("from/b").exists());
+        assert_eq!(read(&tmp.path().join("to/c")), "taken");
+    }
+}
+
+#[test]
+fn a_paste_into_its_own_folder_is_refused_even_through_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    fs::write(&a, "alpha").unwrap();
+    std::os::unix::fs::symlink(tmp.path(), tmp.path().join("link")).unwrap();
+    for to in [a.clone(), tmp.path().join("link/a")] {
+        let ran = run(
+            Operation::Move {
+                pairs: vec![(a.clone(), to)],
+                conflict: Conflict::Overwrite,
+            },
+            Vec::new(),
+        );
+        let Err(err @ Error::Refused(super::Refusal::AlreadyHere(_))) = &ran.result else {
+            panic!("{:?}", ran.result);
+        };
+        assert_eq!(err.to_string(), "a already here");
+        assert_eq!(read(&a), "alpha");
+    }
+}
+
+#[test]
+fn a_folder_is_never_pasted_inside_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let photos = tmp.path().join("photos");
+    fs::create_dir(&photos).unwrap();
+    let ran = run(
+        Operation::Copy {
+            pairs: vec![(photos.clone(), photos.join("photos"))],
+            conflict: Conflict::Fail,
+        },
+        Vec::new(),
+    );
+    let Err(err @ Error::Refused(super::Refusal::IntoItself(_))) = &ran.result else {
+        panic!("{:?}", ran.result);
+    };
+    assert_eq!(err.to_string(), "Can't paste photos inside itself");
+    assert_eq!(fs::read_dir(&photos).unwrap().count(), 0);
 }

@@ -5,6 +5,7 @@ use egui::{Key, RichText, Ui};
 use super::{Button, CANCEL, KEYBOARD};
 use crate::files::ops;
 use crate::ui::widgets::Icon;
+use crate::worker::{Job, Message, Wake};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -44,6 +45,7 @@ pub struct NameApp {
     pub text: String,
     pub select_chars: Option<usize>,
     pub error: Option<String>,
+    suggestion: Option<Job<(), PathBuf>>,
 }
 
 impl NameApp {
@@ -58,6 +60,7 @@ impl NameApp {
             dir: from.parent().map_or_default(PathBuf::from),
             purpose: Purpose::Rename { from, name },
             error: None,
+            suggestion: None,
         }
     }
 
@@ -68,32 +71,68 @@ impl NameApp {
             dir: folder,
             purpose: Purpose::Label { label },
             error: None,
+            suggestion: None,
         }
     }
 
-    pub fn create(dir: PathBuf, folder: bool) -> Self {
+    pub fn create(dir: PathBuf, folder: bool, wake: Wake) -> Self {
+        Self::suggesting(dir, folder, wake, |wanted| ops::free_name(&wanted))
+    }
+
+    fn suggesting(
+        dir: PathBuf,
+        folder: bool,
+        wake: Wake,
+        probe: impl FnOnce(PathBuf) -> PathBuf + Send + 'static,
+    ) -> Self {
         let (purpose, suggested) = if folder {
             (Purpose::NewFolder, "New folder")
         } else {
             (Purpose::NewFile, "New file.txt")
         };
-        let text = ops::free_name(&dir.join(suggested))
-            .file_name()
-            .map_or_else(
-                || suggested.to_owned(),
-                |n| n.to_string_lossy().into_owned(),
-            );
-        let selected = match text.rsplit_once('.') {
-            Some((stem, _)) if !folder => stem,
-            _ => text.as_str(),
-        };
+        let wanted = dir.join(suggested);
+        let fallback = wanted.clone();
+        let suggestion = Job::spawn(
+            "name-suggestion",
+            wake,
+            move |_, _| probe(wanted),
+            move || fallback,
+        );
         Self {
-            select_chars: Some(selected.chars().count()),
+            select_chars: Some(selection(suggested, folder)),
             purpose,
             dir,
-            text,
+            text: suggested.to_owned(),
             error: None,
+            suggestion: Some(suggestion),
         }
+    }
+
+    pub fn poll(&mut self) {
+        let Some(suggestion) = &self.suggestion else {
+            return;
+        };
+        let Some(path) = suggestion
+            .poll()
+            .into_iter()
+            .find_map(|message| match message {
+                Message::Finished(path) => Some(path),
+                Message::Progress(()) => None,
+            })
+        else {
+            return;
+        };
+        self.suggestion = None;
+        if let Some(name) = path.file_name() {
+            self.text = name.to_string_lossy().into_owned();
+            let folder = matches!(self.purpose, Purpose::NewFolder);
+            self.select_chars = Some(selection(&self.text, folder));
+        }
+    }
+
+    pub fn edited(&mut self) {
+        self.error = None;
+        self.suggestion = None;
     }
 
     pub fn compress(dir: PathBuf, items: Vec<PathBuf>, title: String, single_file: bool) -> Self {
@@ -120,6 +159,7 @@ impl NameApp {
             purpose: Purpose::Compress { items, title },
             dir,
             error: None,
+            suggestion: None,
         }
     }
 
@@ -133,6 +173,7 @@ impl NameApp {
                 archive,
                 reveal: false,
             },
+            suggestion: None,
         }
     }
 
@@ -198,7 +239,7 @@ pub fn name_field(ui: &mut Ui, rename: &mut NameApp) -> bool {
             state.store(ui.ctx(), id);
         }
         if response.changed() {
-            rename.error = None;
+            rename.edited();
         }
         cancelled = ui.input(|i| i.key_pressed(Key::Escape));
         ui.add_space(12.0);
@@ -226,3 +267,15 @@ pub fn name_field(ui: &mut Ui, rename: &mut NameApp) -> bool {
     });
     cancelled
 }
+
+fn selection(text: &str, folder: bool) -> usize {
+    match text.rsplit_once('.') {
+        Some((stem, _)) if !folder && !stem.is_empty() => stem,
+        _ => text,
+    }
+    .chars()
+    .count()
+}
+
+#[cfg(test)]
+mod tests;

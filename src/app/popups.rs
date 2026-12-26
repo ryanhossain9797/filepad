@@ -1,12 +1,11 @@
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use egui::Ui;
 
 use super::item_menu::{Context, ItemAction, ItemMenu, Subject};
 use super::staging::{StageAction, StageOp, Staged};
-use super::{Filepad, Focus, Overlay, Screen, display_name, entries_at};
+use super::{Filepad, Focus, Overlay, Screen, entries_at};
 use crate::embedded::editor::Editor;
 use crate::embedded::viewer::{self, Viewer};
 use crate::embedded::{EmbeddedApp, NameApp};
@@ -320,44 +319,8 @@ impl Filepad {
         let Some(staged) = &self.staged else {
             return;
         };
-        let is_copy = staged.op == StageOp::Copy;
-        if ops::same_folder(&staged.from_dir, self.browser.cwd())
-            && !(is_copy && conflict == Conflict::Rename)
-        {
-            self.show_info(format!("{} already here", staged.title()));
-            return;
-        }
-        let pairs: Vec<(PathBuf, PathBuf)> = staged
-            .items
-            .iter()
-            .map(|item| {
-                let name = item.path.file_name().unwrap_or_default();
-                (item.path.clone(), self.browser.cwd().join(name))
-            })
-            .collect();
-        if let Some((outer, _)) = pairs.iter().find(|(from, to)| ops::is_inside(to, from)) {
-            self.show_error(format!("Can't paste {} inside itself", display_name(outer)));
-            return;
-        }
-        if conflict == Conflict::Fail
-            && let Some((_, to)) = pairs
-                .iter()
-                .find(|(_, to)| fs::symlink_metadata(to).is_ok())
-        {
-            self.show_error(format!(
-                "Something called {} is already here",
-                display_name(to)
-            ));
-            return;
-        }
-        if !is_copy {
-            self.unstage();
-        }
+        let operation = staged.paste(self.browser.cwd(), conflict);
         self.focus = Focus::Grid;
-        self.start(if is_copy {
-            Operation::Copy { pairs, conflict }
-        } else {
-            Operation::Move { pairs, conflict }
-        });
+        self.start(operation);
     }
 }

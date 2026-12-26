@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::{Button, CANCEL, CLOSE, KEYBOARD, NameApp, Purpose};
-use crate::files::operation::{Event, Operation, State, Task};
+use crate::files::operation::{Error, Event, Operation, Refusal, State, Task};
 use crate::ui::widgets::Icon;
 use crate::worker::Message;
 
@@ -55,9 +55,15 @@ pub enum Phase {
     Ended(String),
 }
 
+pub enum Ended {
+    Done(String),
+    Refused(Refusal),
+}
+
 pub struct Mover {
     pub title: String,
     verb: &'static str,
+    moves: bool,
     task: Task,
     archives: Vec<PathBuf>,
     pub items: Vec<(String, State)>,
@@ -75,6 +81,7 @@ impl Mover {
         };
         let title = operation.title();
         let verb = operation.verb();
+        let moves = matches!(operation, Operation::Move { .. });
         let items = operation
             .items()
             .into_iter()
@@ -84,6 +91,7 @@ impl Mover {
         Self {
             title,
             verb,
+            moves,
             task: Task::start(operation, super::wake(ctx)),
             archives,
             items,
@@ -94,6 +102,14 @@ impl Mover {
         }
     }
 
+    pub fn moved_any(&self) -> bool {
+        self.moves
+            && self
+                .items
+                .iter()
+                .any(|(_, state)| matches!(state, State::Done | State::As(_) | State::Partly(_)))
+    }
+
     pub fn shown(&self) -> bool {
         !matches!(self.phase, Phase::Running) || self.started.elapsed() >= SHOW_AFTER
     }
@@ -102,7 +118,7 @@ impl Mover {
         !matches!(self.phase, Phase::Ended(_))
     }
 
-    pub fn poll(&mut self) -> Option<String> {
+    pub fn poll(&mut self) -> Option<Ended> {
         for message in self.task.poll() {
             match message {
                 Message::Progress(Event::Bytes { done, total }) => {
@@ -128,7 +144,11 @@ impl Mover {
                     let archive = self.archives.get(index).cloned().unwrap_or_default();
                     self.phase = Phase::Asking(NameApp::password(archive, wrong));
                 }
-                Message::Finished(Ok(text)) => return Some(text),
+                Message::Finished(Ok(text)) => return Some(Ended::Done(text)),
+                Message::Finished(Err(Error::Refused(refusal))) => {
+                    self.phase = Phase::Ended(refusal.to_string());
+                    return Some(Ended::Refused(refusal));
+                }
                 Message::Finished(Err(err)) => self.phase = Phase::Ended(err.to_string()),
             }
         }

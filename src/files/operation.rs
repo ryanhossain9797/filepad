@@ -47,6 +47,8 @@ pub enum Error {
     Crashed { subject: String },
     #[error("Cancelled {0}")]
     Cancelled(String),
+    #[error(transparent)]
+    Refused(#[from] Refusal),
     #[error("Extracted {done} of {total}. {first}{}", more_failed(*.more))]
     SomeExtracted {
         done: usize,
@@ -54,6 +56,26 @@ pub enum Error {
         first: Box<Error>,
         more: usize,
     },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("{0} already here")]
+    AlreadyHere(String),
+    #[error("Can't paste {0} inside itself")]
+    IntoItself(String),
+    #[error("Something called {0} is already here")]
+    Taken(String),
+}
+
+impl Refusal {
+    fn nameless(&self) -> &'static str {
+        match self {
+            Refusal::AlreadyHere(_) => "refused: already there",
+            Refusal::IntoItself(_) => "refused: into itself",
+            Refusal::Taken(_) => "refused: the name is taken",
+        }
+    }
 }
 
 fn more_failed(more: usize) -> String {
@@ -311,6 +333,7 @@ impl Error {
             }
             Error::Crashed { .. } => "crashed".to_owned(),
             Error::Cancelled(_) => "cancelled".to_owned(),
+            Error::Refused(refusal) => refusal.nameless().to_owned(),
             Error::SomeExtracted {
                 done, total, first, ..
             } => format!(
@@ -379,6 +402,7 @@ fn transfer(
             .map(|(from, _)| ops::size_of(from).unwrap_or(0))
             .sum()
     };
+    check(pairs, conflict, copy, subject, report)?;
     let mut total = copy.then(|| sizes(pairs));
     let (mut done, mut skipped, mut left, mut renamed) = (0, 0, false, Vec::new());
     let mut special = 0;
@@ -460,6 +484,53 @@ fn transfer(
         ops::skipped_note(skipped),
         left_note(left)
     ))
+}
+
+fn check(
+    pairs: &[(PathBuf, PathBuf)],
+    conflict: Conflict,
+    copy: bool,
+    subject: &str,
+    report: &dyn Report,
+) -> Result<(), Error> {
+    if !(copy && conflict == Conflict::Rename) {
+        let mut known: Option<(&Path, &Path, bool)> = None;
+        for (from, to) in pairs {
+            let (Some(source), Some(target)) = (from.parent(), to.parent()) else {
+                continue;
+            };
+            if from.file_name() != to.file_name() {
+                continue;
+            }
+            let same = match known {
+                Some((s, t, same)) if s == source && t == target => same,
+                _ => {
+                    go_on(report)?;
+                    let same = ops::same_folder(source, target);
+                    known = Some((source, target, same));
+                    same
+                }
+            };
+            if same {
+                return Err(Refusal::AlreadyHere(subject.to_owned()).into());
+            }
+        }
+    }
+    for (from, to) in pairs {
+        go_on(report)?;
+        if ops::is_inside(to, from) {
+            return Err(Refusal::IntoItself(name(from)).into());
+        }
+    }
+    if conflict == Conflict::Fail {
+        for (_, to) in pairs {
+            go_on(report)?;
+            if fs::symlink_metadata(to).is_ok() {
+                return Err(Refusal::Taken(name(to)).into());
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default)]

@@ -27,14 +27,15 @@ use self::browser::{Browser, Cursor, Keep, Page, Refresh, Request, Restore, Up, 
 use self::item_menu::ItemMenu;
 use self::message::Message;
 use self::sidebar::FolderAction;
-use self::staging::StageAction;
-use self::staging::Staged;
+use self::staging::{StageAction, StageOp, Staged};
 use crate::dev::Tools;
+use crate::embedded::mover::Ended;
 use crate::embedded::player::{Video, engine::Event};
 use crate::embedded::terminal::Terminal;
 use crate::embedded::{EmbeddedApp, Quit};
 use crate::files::entries::{Entry, Kind};
 use crate::files::listing::{Folder, Lister};
+use crate::files::operation::Refusal;
 use crate::files::trash;
 use crate::files::watch::Watch;
 use crate::input::Mapper;
@@ -540,19 +541,35 @@ impl Filepad {
     }
 
     fn poll_mover(&mut self) {
-        let mut finished = None;
+        let (mut finished, mut moved) = (None, false);
         if let Some(session) = self.session_mut()
             && let EmbeddedApp::Mover(mover) = &mut session.app
         {
             finished = mover.poll();
+            moved = (finished.is_some() || !mover.working()) && mover.moved_any();
             let last = mover.controls().len().saturating_sub(1);
             session.control = session.control.min(last);
         }
-        if let Some(text) = finished {
-            self.close_app();
-            if !text.is_empty() {
-                self.show_info(text);
+        if moved && self.staged.as_ref().is_some_and(|s| s.op == StageOp::Cut) {
+            self.staged = None;
+        }
+        match finished {
+            Some(Ended::Done(text)) => {
+                self.close_app();
+                if !text.is_empty() {
+                    self.show_info(text);
+                }
             }
+            Some(Ended::Refused(refusal)) => {
+                self.close_app();
+                match refusal {
+                    Refusal::AlreadyHere(_) => self.show_info(refusal.to_string()),
+                    Refusal::IntoItself(_) | Refusal::Taken(_) => {
+                        self.show_error(refusal.to_string());
+                    }
+                }
+            }
+            None => {}
         }
     }
 
@@ -597,6 +614,9 @@ impl eframe::App for Filepad {
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
         self.poll_mover();
         self.poll_updater();
+        if let Some(EmbeddedApp::Name(name)) = self.app_mut() {
+            name.poll();
+        }
         self.hold_suspend();
         self.poll_listing(ctx);
         if !self.opening() && self.watch.take_changed() {

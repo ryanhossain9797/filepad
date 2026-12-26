@@ -272,6 +272,7 @@ impl Filepad {
                 self.open_app(EmbeddedApp::Name(NameApp::create(
                     self.browser.cwd().to_owned(),
                     folder,
+                    crate::embedded::wake(ctx),
                 )));
             }
             Action::Terminal => self.open_terminal(ctx),
