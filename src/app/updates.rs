@@ -105,22 +105,22 @@ impl Filepad {
         }));
     }
 
-    pub(super) fn poll_updater(&mut self) {
+    pub(super) fn poll_updater(&mut self) -> bool {
         let Some(session) = self.session_mut() else {
-            return;
+            return false;
         };
         let EmbeddedApp::Updater(updater) = &mut session.app else {
-            return;
+            return false;
         };
-        let outcome = updater.poll();
+        let (took, outcome) = updater.poll();
         let release = updater.release.clone();
         session.control = session
             .control
             .min(updater.controls().len().saturating_sub(1));
-        self.stale_input |= outcome.is_some();
         if let Some(Finished::Installed) = outcome {
             self.finish_update(release);
         }
+        took
     }
 
     pub(super) fn finish_update(&mut self, release: Release) {

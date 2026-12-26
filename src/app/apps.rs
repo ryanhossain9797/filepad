@@ -240,6 +240,9 @@ impl Filepad {
     }
 
     pub(super) fn poll_jobs(&mut self, ctx: &egui::Context) {
+        if self.poll_operations() {
+            ctx.request_repaint();
+        }
         if self.poll_working() {
             ctx.request_repaint();
             return;

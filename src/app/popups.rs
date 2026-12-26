@@ -255,7 +255,10 @@ impl Filepad {
                     &one.name,
                     "Making it executable",
                     working::error(crashed),
-                    move |_| {
+                    move |stop| {
+                        if stop.requested() {
+                            return working::nothing();
+                        }
                         let made = ops::make_executable(&path);
                         Box::new(move |app: &mut Filepad| {
                             match made {

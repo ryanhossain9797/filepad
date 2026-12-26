@@ -138,7 +138,6 @@ pub struct Filepad {
     settings: Settings,
     egui_ctx: egui::Context,
     wake: Wake,
-    stale_input: bool,
     disk: std::sync::Arc<dyn crate::embedded::editor::Disk>,
     programs: std::sync::Arc<dyn self::run::Programs>,
     video: Video,
@@ -247,7 +246,6 @@ impl Filepad {
             settings,
             egui_ctx: cc.egui_ctx.clone(),
             wake: crate::embedded::wake(&cc.egui_ctx),
-            stale_input: false,
             disk: std::sync::Arc::new(crate::embedded::editor::Files),
             programs: std::sync::Arc::new(self::run::System),
             video: Video::new(cc),
@@ -560,17 +558,16 @@ impl Filepad {
         }
     }
 
-    fn poll_mover(&mut self) {
-        let (mut finished, mut moved) = (None, false);
+    fn poll_mover(&mut self) -> bool {
+        let (mut took, mut finished, mut moved) = (false, None, false);
         if let Some(session) = self.session_mut()
             && let EmbeddedApp::Mover(mover) = &mut session.app
         {
-            finished = mover.poll();
+            (took, finished) = mover.poll();
             moved = (finished.is_some() || !mover.working()) && mover.moved_any();
             let last = mover.controls().len().saturating_sub(1);
             session.control = session.control.min(last);
         }
-        self.stale_input |= finished.is_some();
         if moved && self.staged.as_ref().is_some_and(|s| s.op == StageOp::Cut) {
             self.staged = None;
         }
@@ -592,6 +589,13 @@ impl Filepad {
             }
             None => {}
         }
+        took
+    }
+
+    pub(super) fn poll_operations(&mut self) -> bool {
+        let took = self.poll_mover() | self.poll_updater();
+        self.hold_suspend();
+        took
     }
 
     fn hold_suspend(&mut self) {
@@ -632,9 +636,9 @@ impl eframe::App for Filepad {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.scale
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
-        self.poll_mover();
-        self.poll_updater();
-        self.hold_suspend();
+        if ctx.input(|i| i.viewport().visible() == Some(false)) {
+            self.poll_operations();
+        }
         self.poll_listing(ctx);
         if !self.opening() && self.lister.take_changed() {
             self.reload();

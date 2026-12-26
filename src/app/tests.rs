@@ -2492,8 +2492,10 @@ fn closing_runs_card_before_the_check_finishes_never_starts_the_program(
     assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
 }
 
-#[test]
-fn a_press_in_the_frame_an_update_finishes_never_reaches_restart() {
+#[rstest]
+#[case::installed(true)]
+#[case::failed(false)]
+fn a_press_in_the_frame_an_update_ends_goes_to_cancel_not_what_replaces_it(#[case] installs: bool) {
     let mut pad = Pad::new(folders);
     pad.harness.state_mut().update =
         crate::update::Update::with(crate::update::Checked::Newer(crate::update::Release {
@@ -2520,7 +2522,11 @@ fn a_press_in_the_frame_an_update_finishes_never_reaches_restart() {
             }),
             move |_, _| {
                 gate.lock().unwrap().recv().unwrap();
-                Ok(())
+                if installs {
+                    Ok(())
+                } else {
+                    Err(crate::update::install::Error::Crashed)
+                }
             },
             || Err(crate::update::install::Error::Crashed),
         ),
@@ -2539,6 +2545,61 @@ fn a_press_in_the_frame_an_update_finishes_never_reaches_restart() {
     let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
         panic!("the updater closed");
     };
-    assert!(matches!(updater.phase, Phase::Installed));
+    assert_eq!(matches!(updater.phase, Phase::Installed), installs);
+    assert_eq!(matches!(updater.phase, Phase::Failed(_)), !installs);
     assert_eq!(pad.notice(), None);
+    assert_eq!(pad.app().settings.ignore_until, None);
+}
+
+#[test]
+fn an_update_ending_after_the_frame_was_drawn_asks_for_another() {
+    let mut pad = Pad::new(folders);
+    pad.harness.state_mut().update =
+        crate::update::Update::with(crate::update::Checked::Newer(crate::update::Release {
+            version: "9.9.9".to_owned(),
+            ..crate::update::Release::default()
+        }));
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    pad.go_to_action(Action::Updates);
+    pad.press(A);
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let delivered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = std::sync::Arc::clone(&delivered);
+    let Some(EmbeddedApp::Updater(updater)) = pad.harness.state_mut().app_mut() else {
+        panic!("Updates didn't open the updater");
+    };
+    updater.phase = Phase::Updating {
+        job: Job::spawn(
+            "test-update",
+            std::sync::Arc::new(move || {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }),
+            move |_, _| {
+                gate.lock().unwrap().recv().unwrap();
+                Ok(())
+            },
+            || Err(crate::update::install::Error::Crashed),
+        ),
+        bytes: (0, 0),
+        stopping: false,
+    };
+    pad.harness.run_steps(3);
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while delivered.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the update never finished");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    pad.harness.step();
+    assert!(matches!(
+        pad.app().app(),
+        Some(EmbeddedApp::Updater(updater)) if matches!(updater.phase, Phase::Installed)
+    ));
+    assert_eq!(
+        pad.harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        Duration::ZERO,
+        "the end landed after the frame was drawn and asked for no other"
+    );
 }

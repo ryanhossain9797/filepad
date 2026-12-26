@@ -117,8 +117,10 @@ impl Mover {
         !matches!(self.phase, Phase::Ended(_))
     }
 
-    pub fn poll(&mut self) -> Option<Ended> {
-        for message in self.task.poll() {
+    pub fn poll(&mut self) -> (bool, Option<Ended>) {
+        let messages = self.task.poll();
+        let took = !messages.is_empty();
+        for message in messages {
             match message {
                 Message::Progress(Event::Bytes { done, total }) => {
                     let now = Instant::now();
@@ -143,15 +145,15 @@ impl Mover {
                     let archive = self.archives.get(index).cloned().unwrap_or_default();
                     self.phase = Phase::Asking(NameApp::password(archive, wrong));
                 }
-                Message::Finished(Ok(text)) => return Some(Ended::Done(text)),
+                Message::Finished(Ok(text)) => return (took, Some(Ended::Done(text))),
                 Message::Finished(Err(Error::Refused(refusal))) => {
                     self.phase = Phase::Ended(refusal.to_string());
-                    return Some(Ended::Refused(refusal));
+                    return (took, Some(Ended::Refused(refusal)));
                 }
                 Message::Finished(Err(err)) => self.phase = Phase::Ended(err.to_string()),
             }
         }
-        None
+        (took, None)
     }
 
     pub fn controls(&self) -> &'static [Control] {

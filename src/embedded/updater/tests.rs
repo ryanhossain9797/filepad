@@ -162,7 +162,7 @@ fn settle(updater: &mut Updater) -> Option<Finished> {
             started.elapsed() < Duration::from_secs(10),
             "the update never finished"
         );
-        if let Some(finished) = updater.poll() {
+        if let Some(finished) = updater.poll().1 {
             return Some(finished);
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -184,7 +184,7 @@ fn a_controlled_update_shows_its_progress_then_installs() {
             started.elapsed() < Duration::from_secs(10),
             "no progress arrived"
         );
-        assert!(updater.poll().is_none());
+        assert!(updater.poll().1.is_none());
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(updater.lines().1, progress((5, 10)));

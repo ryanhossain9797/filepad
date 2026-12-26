@@ -151,28 +151,30 @@ impl Updater {
         }
     }
 
-    pub fn poll(&mut self) -> Option<Finished> {
+    pub fn poll(&mut self) -> (bool, Option<Finished>) {
         let Phase::Updating { job, bytes, .. } = &mut self.phase else {
-            return None;
+            return (false, None);
         };
-        for message in job.poll() {
+        let messages = job.poll();
+        let took = !messages.is_empty();
+        for message in messages {
             match message {
                 Message::Progress(progress) => *bytes = progress,
                 Message::Finished(Ok(())) => {
                     self.phase = Phase::Installed;
-                    return Some(Finished::Installed);
+                    return (took, Some(Finished::Installed));
                 }
                 Message::Finished(Err(why)) if why.is_cancelled() => {
                     self.phase = Phase::Offer;
-                    return None;
+                    break;
                 }
                 Message::Finished(Err(why)) => {
                     self.phase = Phase::Failed(why.to_string());
-                    return None;
+                    break;
                 }
             }
         }
-        None
+        (took, None)
     }
 
     pub fn lines(&self) -> (String, String, Vec<String>) {
