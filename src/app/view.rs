@@ -1,7 +1,7 @@
 use egui::{Color32, FontId, Ui, Vec2, vec2};
 
 use super::actions::Tile;
-use super::{Filepad, Focus, GAP, Page, Screen, View};
+use super::{Filepad, Focus, GAP, Page, View};
 use crate::files::entries::{self, Entry, Kind};
 use crate::files::trash;
 use crate::ui::layout;
@@ -78,7 +78,7 @@ impl Filepad {
         [clicked, double_clicked, right_clicked]: [Option<usize>; 3],
         ctx: &egui::Context,
     ) {
-        if matches!(self.screen, Screen::App(_)) {
+        if self.ignores_clicks() {
             return;
         }
         if self.click_drops_move(clicked.or(double_clicked).or(right_clicked).is_some())

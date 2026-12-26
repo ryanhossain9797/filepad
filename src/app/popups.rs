@@ -14,7 +14,9 @@ use crate::files::facts::Facts;
 use crate::files::operation::Operation;
 use crate::files::ops::{self, Conflict};
 use crate::files::trash;
-use crate::ui::popup::{Header, Outcome, Popup};
+use crate::ui::popup::{Header, Outcome, Popup, waiting};
+
+const READING: &str = "Reading the file…    B  Close";
 
 impl Filepad {
     pub(super) fn popup_targets(&self) -> Vec<PathBuf> {
@@ -46,6 +48,17 @@ impl Filepad {
             self.show_overlay(Overlay::Item(ItemMenu::trashed(targets)));
             return;
         }
+        let context = Context {
+            steam: self.steam.is_some(),
+        };
+        if let [entry] = entries[..]
+            && entry.kind == Kind::File
+            && Facts::reads(entry, true)
+        {
+            let menu = ItemMenu::reading(targets, entry.clone(), context, &self.egui_ctx);
+            self.show_overlay(Overlay::Item(menu));
+            return;
+        }
         let alone = entries.len() == 1;
         let subjects: Vec<Subject> = entries
             .iter()
@@ -56,9 +69,6 @@ impl Filepad {
                 },
             })
             .collect();
-        let context = Context {
-            steam: self.steam.is_some(),
-        };
         self.show_overlay(Overlay::Item(ItemMenu::new(targets, &subjects, context)));
     }
 
@@ -112,6 +122,12 @@ impl Filepad {
             [one] => Header::One(one, detail, self.thumbnails.get(one)),
             many => Header::Many(many.len(), detail),
         };
+        if menu.is_reading() {
+            if menu.shown() && waiting(ui.ctx(), "item-popup", &header, READING) {
+                self.close_overlay();
+            }
+            return;
+        }
         let outcome = menu.popup.show(ui.ctx(), &header);
         self.on_popup(outcome);
     }
@@ -181,6 +197,7 @@ impl Filepad {
                 let staged = Staged {
                     op,
                     from_dir: self.browser.cwd().to_owned(),
+                    from_resolved: self.browser.resolved().to_owned(),
                     items: entries,
                 };
                 self.show_info(staged.notice());
@@ -254,13 +271,10 @@ impl Filepad {
             }
             ItemAction::View => self.open_viewer(&one.path),
             ItemAction::Run => self.run_program(one.path.clone(), &one.name),
-            ItemAction::Edit => match Editor::open(&one.path, one.name.clone()) {
-                Ok(editor) => {
-                    self.leave_select_mode();
-                    self.open_app(EmbeddedApp::Editor(editor));
-                }
-                Err(why) => self.show_error(why),
-            },
+            ItemAction::Edit => {
+                let editor = Editor::open(&one.path, one.name.clone(), &self.egui_ctx);
+                self.open_app(EmbeddedApp::Editor(editor));
+            }
             ItemAction::Cut
             | ItemAction::Copy
             | ItemAction::Extract

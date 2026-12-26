@@ -26,8 +26,12 @@ impl Facts {
         self.program && self.executable == Some(true)
     }
 
+    pub fn reads(entry: &Entry, alone: bool) -> bool {
+        alone && entry.sniff
+    }
+
     pub fn of(entry: &Entry, alone: bool) -> Self {
-        let start = (alone && entry.sniff)
+        let start = Self::reads(entry, alone)
             .then(|| read_start(&entry.path))
             .flatten();
         match start {
@@ -52,7 +56,7 @@ impl Facts {
         }
     }
 
-    fn from_name(entry: &Entry) -> Self {
+    pub fn from_name(entry: &Entry) -> Self {
         let path = &entry.path;
         let file_type = FileType::of(path, false);
         Self {

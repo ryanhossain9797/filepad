@@ -37,7 +37,6 @@ use crate::files::entries::{Entry, Kind};
 use crate::files::listing::{Folder, Lister};
 use crate::files::operation::Refusal;
 use crate::files::trash;
-use crate::files::watch::Watch;
 use crate::input::Mapper;
 use crate::input::gamepad::Gamepads;
 use crate::platform::clipboard::Clipboard;
@@ -126,7 +125,6 @@ pub struct Filepad {
     screen: Screen,
     staged: Option<Staged>,
     inhibit: Option<Inhibitor>,
-    watch: Watch,
     lister: Lister,
     steam: Option<Steam>,
     update: Update,
@@ -232,7 +230,6 @@ impl Filepad {
             screen: Screen::Browser(Overlay::None),
             staged: None,
             inhibit: None,
-            watch: Watch::new(cc.egui_ctx.clone()),
             lister: Lister::spawn(cc.egui_ctx.clone()),
             steam: steam_client::steam().cloned(),
             update: Update::default(),
@@ -332,25 +329,15 @@ impl Filepad {
         self.browser.trashed()
     }
 
-    fn send_listing(&mut self) {
+    fn send_listing(&self) {
         let Some(request) = self.browser.pending() else {
             return;
         };
-        let (id, dir, trash) = (request.id, request.dir.clone(), request.trash);
-        self.watch_place(&dir, trash);
-        if trash {
-            self.lister.request_trash(id);
+        if request.trash {
+            self.lister.request_trash(request.id);
         } else {
-            self.lister.request(id, dir);
+            self.lister.request(request.id, request.dir.clone());
         }
-    }
-
-    fn watch_place(&mut self, dir: &Path, trash: bool) {
-        self.watch.follow(&if trash {
-            dir.join("info")
-        } else {
-            dir.to_owned()
-        });
     }
 
     fn cursor(&self) -> Cursor {
@@ -366,6 +353,14 @@ impl Filepad {
 
     fn opening(&self) -> bool {
         self.browser.opening().is_some()
+    }
+
+    fn ignores_clicks(&self) -> bool {
+        match &self.screen {
+            Screen::App(_) => true,
+            Screen::Browser(Overlay::Item(menu)) => !menu.shown(),
+            Screen::Browser(_) => false,
+        }
     }
 
     fn loading_request(&self) -> Option<&Request> {
@@ -412,8 +407,6 @@ impl Filepad {
             Ok(folder) => folder,
             Err(err) => {
                 self.show_error(format!("Can't open {}: {err}", request.dir.display()));
-                let (cwd, trash) = (self.browser.cwd().to_owned(), self.in_trash());
-                self.watch_place(&cwd, trash);
                 if self.browser.recovers(&request, Path::is_dir) {
                     self.reload();
                 }
@@ -617,9 +610,13 @@ impl eframe::App for Filepad {
         if let Some(EmbeddedApp::Name(name)) = self.app_mut() {
             name.poll();
         }
+        if let Screen::Browser(Overlay::Item(menu)) = &mut self.screen {
+            menu.poll();
+        }
+        self.poll_editor(ctx);
         self.hold_suspend();
         self.poll_listing(ctx);
-        if !self.opening() && self.watch.take_changed() {
+        if !self.opening() && self.lister.take_changed() {
             self.reload();
         }
         self.poll_storage();
@@ -642,9 +639,9 @@ impl eframe::App for Filepad {
             self.apply(input, ui);
         }
 
-        let mover_hidden = matches!(self.app(), Some(EmbeddedApp::Mover(mover)) if !mover.shown());
+        let hidden = self.app().is_some_and(|app| !app.shown());
         match &self.screen {
-            Screen::App(_) if !mover_hidden => self.app_view(ui, frame),
+            Screen::App(_) if !hidden => self.app_view(ui, frame),
             _ => {
                 self.sidebar(ui);
                 self.top_bar(ui);

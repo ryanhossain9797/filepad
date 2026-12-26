@@ -37,7 +37,7 @@ impl Filepad {
         self.notice = None;
         match &mut self.screen {
             Screen::Browser(Overlay::Item(menu)) => {
-                let outcome = menu.popup.handle(input);
+                let outcome = menu.handle(input);
                 self.on_popup(outcome);
                 return;
             }

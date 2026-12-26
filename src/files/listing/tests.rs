@@ -1,4 +1,6 @@
 use std::fs;
+use std::path::Path;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::Lister;
@@ -64,4 +66,30 @@ fn requests_superseded_while_queued_are_skipped() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!ids.contains(&2) && !ids.contains(&3), "{ids:?}");
+}
+
+#[test]
+fn the_watch_is_live_before_the_folder_is_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (read, was_read) = mpsc::channel();
+    let (release, gate) = mpsc::channel::<()>();
+    let lister = Lister::spawn_with(egui::Context::default(), move |dir: &Path| {
+        let entries = crate::files::entries::load_dir(dir);
+        let _ = read.send(());
+        let _ = gate.recv();
+        entries
+    });
+    lister.request(1, tmp.path().to_path_buf());
+    was_read.recv_timeout(Duration::from_secs(10)).unwrap();
+    fs::write(tmp.path().join("late.txt"), "x").unwrap();
+    release.send(()).unwrap();
+    let listed = wait(&lister);
+    assert_eq!(listed.id, 1);
+    let folder = listed.result.unwrap();
+    assert!(!folder.entries.iter().any(|e| e.name == "late.txt"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !lister.take_changed() {
+        assert!(Instant::now() < deadline, "the change was never noticed");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

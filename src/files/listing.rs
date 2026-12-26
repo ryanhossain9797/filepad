@@ -7,8 +7,7 @@ use ::trash::TrashItem;
 
 use crate::files::entries::{Entry, load_dir};
 use crate::files::trash;
-
-pub type List = fn(&Path) -> io::Result<Vec<Entry>>;
+use crate::files::watch::{Changed, Watch};
 
 pub struct Listed {
     pub id: u64,
@@ -29,6 +28,7 @@ enum Request {
 pub struct Lister {
     requests: Sender<(u64, Request)>,
     listed: Receiver<Listed>,
+    changed: Changed,
 }
 
 impl Lister {
@@ -36,9 +36,14 @@ impl Lister {
         Self::spawn_with(ctx, load_dir)
     }
 
-    pub fn spawn_with(ctx: egui::Context, list: List) -> Self {
+    pub fn spawn_with(
+        ctx: egui::Context,
+        list: impl Fn(&Path) -> io::Result<Vec<Entry>> + Send + 'static,
+    ) -> Self {
         let (requests, queue) = mpsc::channel::<(u64, Request)>();
         let (send, listed) = mpsc::channel();
+        let mut watch = Watch::new(ctx.clone());
+        let changed = watch.changed();
         thread::Builder::new()
             .name("folder-listing".into())
             .spawn(move || {
@@ -48,18 +53,25 @@ impl Lister {
                     }
                     let (id, request) = request;
                     let result = match request {
-                        Request::Folder(dir) => list(&dir).map(|entries| Folder {
-                            entries,
-                            resolved: std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone()),
-                            trashed: Vec::new(),
-                        }),
-                        Request::Trash => trash::list()
-                            .map(|(entries, trashed)| Folder {
+                        Request::Folder(dir) => {
+                            watch.follow(&dir);
+                            list(&dir).map(|entries| Folder {
                                 entries,
-                                resolved: trash::home(),
-                                trashed,
+                                resolved: std::fs::canonicalize(&dir)
+                                    .unwrap_or_else(|_| dir.clone()),
+                                trashed: Vec::new(),
                             })
-                            .map_err(io::Error::other),
+                        }
+                        Request::Trash => {
+                            watch.follow(&trash::home().join("info"));
+                            trash::list()
+                                .map(|(entries, trashed)| Folder {
+                                    entries,
+                                    resolved: trash::home(),
+                                    trashed,
+                                })
+                                .map_err(io::Error::other)
+                        }
                     };
                     if send.send(Listed { id, result }).is_err() {
                         return;
@@ -68,7 +80,11 @@ impl Lister {
                 }
             })
             .expect("failed to spawn folder lister");
-        Self { requests, listed }
+        Self {
+            requests,
+            listed,
+            changed,
+        }
     }
 
     pub fn request(&self, id: u64, dir: PathBuf) {
@@ -81,6 +97,10 @@ impl Lister {
 
     pub fn poll(&self) -> Option<Listed> {
         self.listed.try_iter().last()
+    }
+
+    pub fn take_changed(&self) -> bool {
+        self.changed.take()
     }
 }
 

@@ -74,6 +74,7 @@ impl StageOp {
 pub struct Staged {
     pub op: StageOp,
     pub from_dir: PathBuf,
+    pub from_resolved: PathBuf,
     pub items: Vec<Entry>,
 }
 

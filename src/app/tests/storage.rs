@@ -736,3 +736,101 @@ fn a_partition_still_mounting_is_named_with_the_drive_being_removed() {
         Some("Wait for SAVES to finish mounting before removing GAMES")
     );
 }
+
+fn stage_copy_of_first_entry(pad: &mut Pad, folder: &str) {
+    let folder = pad.path(folder);
+    pad.harness.state_mut().open(folder, None);
+    pad.settle();
+    pad.go_to_first_entry();
+    pad.press(Start);
+    pad.pick("Copy");
+    pad.press(A);
+    assert!(pad.app().staged.is_some());
+}
+
+#[test]
+fn removing_a_drive_drops_a_clipboard_staged_through_a_link_even_after_the_link_is_gone() {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        std::os::unix::fs::symlink(home.join("alpha"), home.join("usb")).unwrap();
+    });
+    let (storage, _, releases, _events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let alpha = pad.path("alpha");
+    update(&mut pad, vec![volume("usb", "USB Games", Some(alpha))]);
+    stage_copy_of_first_entry(&mut pad, "usb");
+    assert_eq!(pad.app().staged.as_ref().unwrap().from_dir, pad.path("usb"));
+    let home = pad.home.path().to_path_buf();
+    pad.harness.state_mut().open(home, None);
+    pad.settle();
+    fs::remove_file(pad.path("usb")).unwrap();
+    pad.harness.state_mut().remove_safely("usb");
+    assert!(pad.app().staged.is_none());
+    assert_eq!(releases.try_recv().unwrap(), "usb");
+    assert_eq!(pad.notice().as_deref(), Some("Removing USB Games safely…"));
+}
+
+#[rstest]
+#[case::on_the_same_drive("stick", true)]
+#[case::on_another_drive("other", false)]
+fn a_clipboard_from_a_sibling_partition_is_dropped_and_one_from_elsewhere_stays(
+    #[case] drive: &str,
+    #[case] dropped: bool,
+) {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        fs::write(home.join("beta/save.txt"), "save\n").unwrap();
+    });
+    let (storage, _, releases, _events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let mut first = volume("p1", "GAMES", Some(pad.path("alpha")));
+    let mut second = volume("p2", "SAVES", Some(pad.path("beta")));
+    first.drive = "stick".into();
+    second.drive = drive.into();
+    update(&mut pad, vec![first, second]);
+    stage_copy_of_first_entry(&mut pad, "beta");
+    let home = pad.home.path().to_path_buf();
+    pad.harness.state_mut().open(home, None);
+    pad.settle();
+    pad.harness.state_mut().remove_safely("p1");
+    assert_eq!(releases.try_recv().unwrap(), "p1");
+    assert_eq!(pad.app().staged.is_none(), dropped);
+}
+
+#[test]
+fn the_terminal_inside_a_drive_keeps_it_from_being_removed() {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        std::os::unix::fs::symlink(home.join("alpha"), home.join("usb")).unwrap();
+    });
+    let (storage, _, releases, _events) = Storage::recording_releases();
+    pad.harness.state_mut().storage = storage;
+    let alpha = pad.path("alpha");
+    update(
+        &mut pad,
+        vec![volume("usb", "USB Games", Some(alpha.clone()))],
+    );
+    let usb = pad.path("usb");
+    pad.harness.state_mut().open(usb.clone(), None);
+    pad.settle();
+    pad.go_to_action(Action::Terminal);
+    pad.press(A);
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Terminal)));
+    pad.presses(&[B, A]);
+    assert!(pad.app().app().is_none());
+    pad.until("the shell to be in the drive", |app| {
+        app.terminal.cwd().as_deref() == Some(alpha.as_path())
+    });
+    assert_eq!(pad.app().browser.cwd(), usb);
+    pad.harness.state_mut().remove_safely("usb");
+    assert!(releases.try_recv().is_err());
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("The terminal is in USB Games: change its folder or exit it first")
+    );
+    assert!(!pad.app().storage.is_releasing("usb"));
+    pad.go_to_action(Action::Terminal);
+    pad.press(A);
+    pad.presses(&[Right, A]);
+    assert!(pad.app().terminal.cwd().is_none());
+}

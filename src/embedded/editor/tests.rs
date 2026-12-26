@@ -1,12 +1,299 @@
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use super::{Closing, Control, Editor, Error, MAX_SIZE, Outcome};
+use super::{Closing, Control, Disk, Draft, Editor, Error, Files, Loaded, MAX_SIZE, Outcome};
 use crate::embedded::Quit;
 
+fn open_on(path: &Path, disk: Arc<dyn Disk>) -> Editor {
+    Editor::open_on(path, "file".into(), disk, Arc::new(|| {}))
+}
+
+fn finish(editor: &mut Editor) -> Option<Outcome> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut last = None;
+    while editor.busy() {
+        assert!(Instant::now() < deadline, "the editor's job never finished");
+        if let Some(outcome) = editor.poll() {
+            last = Some(outcome);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    last
+}
+
 fn open(path: &Path) -> Editor {
-    Editor::open(path, "file".into()).unwrap()
+    let mut editor = open_on(path, Arc::new(Files));
+    assert_eq!(finish(&mut editor), Some(Outcome::Opened));
+    editor
+}
+
+fn save(editor: &mut Editor) -> Option<Outcome> {
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    finish(editor)
+}
+
+#[derive(Default)]
+struct Gate {
+    load: Option<Mutex<Receiver<()>>>,
+    write: Option<Mutex<Receiver<()>>>,
+    writes: AtomicUsize,
+}
+
+impl Gate {
+    fn on_load() -> (Arc<Self>, Sender<()>) {
+        let (release, held) = mpsc::channel();
+        let gate = Self {
+            load: Some(Mutex::new(held)),
+            ..Self::default()
+        };
+        (Arc::new(gate), release)
+    }
+
+    fn on_write() -> (Arc<Self>, Sender<()>) {
+        let (release, held) = mpsc::channel();
+        let gate = Self {
+            write: Some(Mutex::new(held)),
+            ..Self::default()
+        };
+        (Arc::new(gate), release)
+    }
+
+    fn writes(&self) -> usize {
+        self.writes.load(Ordering::SeqCst)
+    }
+}
+
+fn wait(held: Option<&Mutex<Receiver<()>>>) {
+    if let Some(held) = held {
+        let _ = held.lock().unwrap().recv();
+    }
+}
+
+impl Disk for Gate {
+    fn load(&self, path: &Path, name: &str) -> Result<Loaded, Error> {
+        wait(self.load.as_ref());
+        super::load(path, name)
+    }
+
+    fn write(&self, draft: &Draft) -> Result<(), Error> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        wait(self.write.as_ref());
+        super::write(draft)
+    }
+}
+
+fn held_save(dir: &Path) -> (Editor, Arc<Gate>, Sender<()>) {
+    let path = dir.join("notes.txt");
+    fs::write(&path, "saved").unwrap();
+    let (gate, release) = Gate::on_write();
+    let mut editor = open_on(&path, gate.clone());
+    assert_eq!(finish(&mut editor), Some(Outcome::Opened));
+    editor.text.push_str(" and more");
+    (editor, gate, release)
+}
+
+#[test]
+fn opening_waits_on_the_worker_and_close_drops_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.txt");
+    fs::write(&path, "hello\n").unwrap();
+    let (gate, release) = Gate::on_load();
+    let mut editor = open_on(&path, gate);
+    assert_eq!(editor.controls(), [Control::Close]);
+    assert!(!editor.typing());
+    assert!(editor.title().contains("opening"), "{}", editor.title());
+    assert!(!editor.is_dirty());
+    assert_eq!(editor.poll(), None);
+    assert_eq!(
+        editor.back(),
+        Outcome::Close {
+            closing: Closing::Screen,
+            saved: None
+        }
+    );
+    drop(editor);
+    release.send(()).unwrap();
+
+    let (gate, release) = Gate::on_load();
+    let mut editor = open_on(&path, gate);
+    release.send(()).unwrap();
+    assert_eq!(finish(&mut editor), Some(Outcome::Opened));
+    assert_eq!(editor.text, "hello\n");
+    assert!(editor.typing());
+    assert!(!editor.is_dirty());
+    assert_eq!(
+        editor.controls(),
+        [Control::Save, Control::Close, Control::Keyboard]
+    );
+}
+
+#[test]
+fn a_file_that_cant_be_opened_comes_back_as_unopened() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut editor = open_on(&tmp.path().join("gone.txt"), Arc::new(Files));
+    let Some(Outcome::Unopened(why)) = finish(&mut editor) else {
+        panic!("a missing file opened");
+    };
+    assert!(why.contains("No such file"), "{why}");
+}
+
+#[test]
+fn a_save_in_flight_keeps_later_edits_unsaved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, _gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    assert!(editor.title().contains("saving"), "{}", editor.title());
+    editor.text.push_str(" later");
+    assert_eq!(editor.poll(), None);
+    release.send(()).unwrap();
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Saved("Saved file".into()))
+    );
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("notes.txt")).unwrap(),
+        "saved and more"
+    );
+    assert!(editor.is_dirty());
+    assert!(!editor.title().contains("saving"));
+}
+
+#[test]
+fn repeated_save_writes_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, gate, release) = held_save(tmp.path());
+    for _ in 0..3 {
+        assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    }
+    for _ in 0..3 {
+        release.send(()).unwrap();
+    }
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Saved("Saved file".into()))
+    );
+    assert_eq!(gate.writes(), 1);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("notes.txt")).unwrap(),
+        "saved and more"
+    );
+}
+
+#[test]
+fn a_save_that_fails_in_flight_keeps_the_draft_and_the_question() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, _gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    assert_eq!(editor.question().as_deref(), Some("Saving file…"));
+    let path = tmp.path().join("notes.txt");
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    release.send(()).unwrap();
+    let Some(Outcome::Failed(why)) = finish(&mut editor) else {
+        panic!("the save didn't fail");
+    };
+    assert!(why.starts_with("Couldn't save file"), "{why}");
+    assert_eq!(editor.text, "saved and more");
+    assert!(editor.is_dirty());
+    assert_eq!(
+        editor.controls(),
+        [Control::Save, Control::Discard, Control::Cancel]
+    );
+    assert_eq!(
+        editor.question().as_deref(),
+        Some("Save the changes to file?")
+    );
+    assert_eq!(
+        editor.run(Control::Discard),
+        Outcome::Close {
+            closing: Closing::Screen,
+            saved: None
+        }
+    );
+}
+
+#[test]
+fn a_close_or_quit_finishes_only_after_its_save_succeeds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, _gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    assert_eq!(
+        editor.run(Control::Discard),
+        Outcome::Busy("Still saving file".into())
+    );
+    let Quit::Asked(why) = editor.quit() else {
+        panic!("quitting during a save didn't wait for it");
+    };
+    assert!(why.contains("quits once"), "{why}");
+    assert_eq!(editor.poll(), None);
+    release.send(()).unwrap();
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Close {
+            closing: Closing::Quit,
+            saved: Some("Saved file".into())
+        })
+    );
+
+    let (mut editor, _gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    assert_eq!(editor.run(Control::Close), Outcome::Stay);
+    release.send(()).unwrap();
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Close {
+            closing: Closing::Screen,
+            saved: Some("Saved file".into())
+        })
+    );
+
+    let (mut editor, _gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    editor.text.push_str(" later");
+    assert_eq!(
+        editor.run(Control::Save),
+        Outcome::Busy("Still saving file".into())
+    );
+    assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    assert!(matches!(editor.quit(), Quit::Asked(why) if why.contains("before quitting")));
+    release.send(()).unwrap();
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Saved("Saved file".into()))
+    );
+    assert_eq!(
+        editor.question().as_deref(),
+        Some("Save the changes to file?")
+    );
+    assert!(editor.is_dirty());
+}
+
+#[test]
+fn a_failed_quit_save_stays_open_and_forgets_the_quit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, _gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    assert!(matches!(editor.quit(), Quit::Asked(_)));
+    let path = tmp.path().join("notes.txt");
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    release.send(()).unwrap();
+    assert!(matches!(finish(&mut editor), Some(Outcome::Failed(_))));
+    assert_eq!(
+        editor.run(Control::Discard),
+        Outcome::Close {
+            closing: Closing::Screen,
+            saved: None
+        }
+    );
 }
 
 #[test]
@@ -18,7 +305,7 @@ fn crlf_files_are_edited_with_lf_and_saved_with_crlf() {
     assert_eq!(editor.text, "one\ntwo\n");
     editor.text.push_str("three\n");
     assert!(editor.is_dirty());
-    editor.save().unwrap();
+    assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
     assert!(!editor.is_dirty());
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
@@ -33,7 +320,7 @@ fn mixed_line_endings_are_kept_as_they_are() {
     fs::write(&path, "one\r\ntwo\nthree").unwrap();
     let mut editor = open(&path);
     assert_eq!(editor.text, "one\r\ntwo\nthree");
-    editor.save().unwrap();
+    assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
     assert_eq!(fs::read_to_string(&path).unwrap(), "one\r\ntwo\nthree");
 }
 
@@ -47,7 +334,7 @@ fn saving_keeps_permissions_and_follows_symlinks() {
     symlink(&target, &link).unwrap();
     let mut editor = open(&link);
     editor.text.push_str("echo bye\n");
-    editor.save().unwrap();
+    assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     assert_eq!(fs::read_to_string(&target).unwrap(), "echo hi\necho bye\n");
     let mode = fs::metadata(&target).unwrap().permissions().mode();
@@ -69,8 +356,10 @@ fn read_only_files_are_never_replaced() {
     assert!(editor.read_only);
     assert!(editor.title().contains("read-only"));
     editor.text.push_str(" changed");
-    let err = editor.save().err().unwrap();
-    assert!(matches!(err, Error::ReadOnly(_)), "{err:?}");
+    assert_eq!(
+        save(&mut editor),
+        Some(Outcome::Failed("file is read-only".into()))
+    );
     assert_eq!(fs::read_to_string(&path).unwrap(), "original");
 }
 
@@ -81,7 +370,7 @@ fn binary_and_oversized_files_are_refused() {
     fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
     let big = tmp.path().join("big.txt");
     fs::write(&big, "x".repeat(usize::try_from(MAX_SIZE).unwrap() + 1)).unwrap();
-    let refused = |path: &Path| Editor::open(path, "name".into()).err().unwrap();
+    let refused = |path: &Path| super::load(path, "name").err().unwrap();
     assert!(matches!(refused(&binary), Error::NotText(_)));
     assert!(matches!(refused(&big), Error::TooLarge(_)));
     assert!(matches!(refused(tmp.path()), Error::NotAFile(_)));
@@ -169,11 +458,11 @@ fn save_and_discard_finish_the_close_or_the_quit_that_asked() {
     let mut editor = edited(tmp.path());
     assert_eq!(editor.run(Control::Close), Outcome::Asked);
     assert_eq!(
-        editor.run(Control::Save),
-        Outcome::Close {
+        save(&mut editor),
+        Some(Outcome::Close {
             closing: Closing::Screen,
             saved: Some("Saved file".into())
-        }
+        })
     );
     assert_eq!(
         fs::read_to_string(tmp.path().join("notes.txt")).unwrap(),
@@ -184,11 +473,11 @@ fn save_and_discard_finish_the_close_or_the_quit_that_asked() {
     assert_eq!(editor.run(Control::Close), Outcome::Asked);
     assert!(matches!(editor.quit(), Quit::Asked(_)));
     assert_eq!(
-        editor.run(Control::Save),
-        Outcome::Close {
+        save(&mut editor),
+        Some(Outcome::Close {
             closing: Closing::Quit,
             saved: Some("Saved file".into())
-        }
+        })
     );
 }
 
@@ -196,10 +485,7 @@ fn save_and_discard_finish_the_close_or_the_quit_that_asked() {
 fn saving_while_editing_stays_open() {
     let tmp = tempfile::tempdir().unwrap();
     let mut editor = edited(tmp.path());
-    assert_eq!(
-        editor.run(Control::Save),
-        Outcome::Saved("Saved file".into())
-    );
+    assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
     assert!(editor.typing());
     assert!(!editor.is_dirty());
 }
@@ -215,8 +501,8 @@ fn a_failed_save_keeps_the_draft_and_the_question() {
     )
     .unwrap();
     assert_eq!(
-        editor.run(Control::Save),
-        Outcome::Failed("file is read-only".into())
+        save(&mut editor),
+        Some(Outcome::Failed("file is read-only".into()))
     );
     assert!(!editor.typing());
     assert_eq!(editor.text, "saved and more");
@@ -228,4 +514,42 @@ fn a_failed_save_keeps_the_draft_and_the_question() {
             saved: None
         }
     );
+}
+
+#[test]
+fn an_editor_that_couldnt_open_offers_only_close_and_never_saves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("blob");
+    fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+    let gate = Arc::new(Gate::default());
+    let mut editor = open_on(&path, gate.clone());
+    assert!(matches!(finish(&mut editor), Some(Outcome::Unopened(_))));
+    assert_eq!(editor.controls(), [Control::Close]);
+    assert!(!editor.typing());
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    assert_eq!(editor.poll(), None);
+    assert_eq!(gate.writes(), 0);
+    assert_eq!(fs::read(&path).unwrap(), [0xff, 0xfe, 0x00]);
+}
+
+#[test]
+fn closing_or_quitting_after_undoing_back_to_the_saved_text_waits_for_the_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, _gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    editor.text = "saved".into();
+    assert!(editor.is_dirty());
+    assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    assert_eq!(editor.run(Control::Cancel), Outcome::Resumed);
+    assert!(matches!(editor.quit(), Quit::Asked(_)));
+    release.send(()).unwrap();
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Saved("Saved file".into()))
+    );
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("notes.txt")).unwrap(),
+        "saved and more"
+    );
+    assert!(editor.is_dirty());
 }

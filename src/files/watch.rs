@@ -17,6 +17,14 @@ pub struct Watch {
     changed: Arc<AtomicBool>,
 }
 
+pub struct Changed(Arc<AtomicBool>);
+
+impl Changed {
+    pub fn take(&self) -> bool {
+        self.0.swap(false, Ordering::Relaxed)
+    }
+}
+
 impl Watch {
     pub fn new(ctx: egui::Context) -> Self {
         let (tx, rx) = mpsc::channel();
@@ -61,8 +69,8 @@ impl Watch {
         self.changed.store(false, Ordering::Relaxed);
     }
 
-    pub fn take_changed(&self) -> bool {
-        self.changed.swap(false, Ordering::Relaxed)
+    pub fn changed(&self) -> Changed {
+        Changed(Arc::clone(&self.changed))
     }
 }
 

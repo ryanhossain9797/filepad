@@ -97,6 +97,14 @@ impl EmbeddedApp {
         }
     }
 
+    pub fn shown(&self) -> bool {
+        match self {
+            EmbeddedApp::Mover(mover) => mover.shown(),
+            EmbeddedApp::Editor(editor) => editor.shown(),
+            _ => true,
+        }
+    }
+
     pub fn holds_suspend(&self) -> bool {
         match self {
             EmbeddedApp::Mover(mover) => mover.working(),

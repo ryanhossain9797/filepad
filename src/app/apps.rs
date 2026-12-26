@@ -137,7 +137,7 @@ impl Filepad {
             return;
         };
         let count = session.app.buttons().len();
-        if matches!(&session.app, EmbeddedApp::Mover(mover) if !mover.shown()) || count == 0 {
+        if !session.app.shown() || count == 0 {
             return;
         }
         let confirming = matches!(&session.app, EmbeddedApp::Editor(e) if !e.typing());
@@ -194,7 +194,7 @@ impl Filepad {
             EmbeddedApp::Player(_) | EmbeddedApp::Viewer(_) => None,
         });
         if let Some(handled) = handled {
-            self.handle_app(handled, ui);
+            self.handle_app(handled, &ctx);
         }
     }
 
@@ -208,11 +208,20 @@ impl Filepad {
             EmbeddedApp::Player(_) | EmbeddedApp::Viewer(_) => None,
         });
         if let Some(handled) = handled {
-            self.handle_app(handled, ui);
+            self.handle_app(handled, ui.ctx());
         }
     }
 
-    fn handle_app(&mut self, handled: Handled, ui: &Ui) {
+    pub(super) fn poll_editor(&mut self, ctx: &egui::Context) {
+        let Some(EmbeddedApp::Editor(editor)) = self.app_mut() else {
+            return;
+        };
+        if let Some(outcome) = editor.poll() {
+            self.handle_app(Handled::Editor(outcome), ctx);
+        }
+    }
+
+    fn handle_app(&mut self, handled: Handled, ctx: &egui::Context) {
         match handled {
             Handled::Name(
                 name::Control::Rename | name::Control::Create | name::Control::Compress,
@@ -232,7 +241,9 @@ impl Filepad {
                 self.close_app();
                 self.terminal.exit();
             }
-            Handled::Mover(mover::Outcome::Stay) | Handled::Updater(updater::Outcome::Stay) => {}
+            Handled::Mover(mover::Outcome::Stay)
+            | Handled::Updater(updater::Outcome::Stay)
+            | Handled::Editor(editor::Outcome::Stay) => {}
             Handled::Mover(mover::Outcome::Focus)
             | Handled::Updater(updater::Outcome::Focus)
             | Handled::Editor(editor::Outcome::Asked) => {
@@ -247,9 +258,15 @@ impl Filepad {
                     self.show_error(why);
                 }
             }
-            Handled::Updater(updater::Outcome::Restart) => self.restart(ui.ctx()),
+            Handled::Updater(updater::Outcome::Restart) => self.restart(ctx),
             Handled::Editor(editor::Outcome::Saved(saved)) => self.show_info(saved),
             Handled::Editor(editor::Outcome::Failed(why)) => self.show_error(why),
+            Handled::Editor(editor::Outcome::Opened) => self.leave_select_mode(),
+            Handled::Editor(editor::Outcome::Busy(why)) => self.show_info(why),
+            Handled::Editor(editor::Outcome::Unopened(why)) => {
+                self.screen = Screen::Browser(Overlay::None);
+                self.show_error(why);
+            }
             Handled::Editor(editor::Outcome::Resumed) => {
                 self.focus_first_control();
                 let visible = self.settings.keyboard_visible;
@@ -263,7 +280,7 @@ impl Filepad {
                 }
                 self.close_app();
                 if closing == Closing::Quit {
-                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
             }
         }
@@ -278,7 +295,7 @@ impl Filepad {
     pub(super) fn submit(&mut self, ui: &Ui) {
         if let Some(EmbeddedApp::Mover(mover)) = self.app_mut() {
             let outcome = mover.run(mover::Control::Extract);
-            self.handle_app(Handled::Mover(outcome), ui);
+            self.handle_app(Handled::Mover(outcome), ui.ctx());
         } else {
             self.submit_name();
         }
@@ -480,6 +497,9 @@ fn chrome(
             hint("A  Select    B  Hide    Start  Keyboard    Right stick  Scroll"),
             None,
         ),
+        EmbeddedApp::Editor(editor) if editor.opening() => {
+            (editor.title(), "A  Close    B  Close", None)
+        }
         EmbeddedApp::Editor(editor) if !editor.typing() => (
             editor.title(),
             "A  Select    B  Back to editing",
