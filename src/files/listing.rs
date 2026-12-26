@@ -10,6 +10,7 @@ use ::trash::TrashItem;
 use crate::files::entries::{Entry, load_dir};
 use crate::files::trash;
 use crate::files::watch::{Changed, Watch};
+use crate::worker::Wake;
 
 pub struct Listed {
     pub id: u64,
@@ -39,7 +40,7 @@ struct Worker {
 pub struct Lister {
     worker: Worker,
     list: List,
-    ctx: egui::Context,
+    wake: Wake,
     send: Sender<Listed>,
     listed: Receiver<Listed>,
     latest: u64,
@@ -54,12 +55,19 @@ impl Lister {
         ctx: egui::Context,
         list: impl Fn(&Path) -> io::Result<Vec<Entry>> + Send + Sync + 'static,
     ) -> Self {
+        Self::waking(Arc::new(move || ctx.request_repaint()), list)
+    }
+
+    pub fn waking(
+        wake: Wake,
+        list: impl Fn(&Path) -> io::Result<Vec<Entry>> + Send + Sync + 'static,
+    ) -> Self {
         let list: List = Arc::new(list);
         let (send, listed) = mpsc::channel();
         Self {
-            worker: worker(&ctx, Arc::clone(&list), send.clone()),
+            worker: worker(&wake, Arc::clone(&list), send.clone()),
             list,
-            ctx,
+            wake,
             send,
             listed,
             latest: 0,
@@ -77,7 +85,7 @@ impl Lister {
     fn send_request(&mut self, id: u64, request: Request) {
         self.latest = id;
         if self.worker.busy.load(Ordering::Acquire) {
-            self.worker = worker(&self.ctx, Arc::clone(&self.list), self.send.clone());
+            self.worker = worker(&self.wake, Arc::clone(&self.list), self.send.clone());
         }
         self.worker.busy.store(true, Ordering::Release);
         let _ = self.worker.requests.send((id, request));
@@ -95,13 +103,13 @@ impl Lister {
     }
 }
 
-fn worker(ctx: &egui::Context, list: List, send: Sender<Listed>) -> Worker {
+fn worker(wake: &Wake, list: List, send: Sender<Listed>) -> Worker {
     let (requests, queue) = mpsc::channel::<(u64, Request)>();
-    let mut watch = Watch::new(ctx.clone());
+    let mut watch = Watch::new(Arc::clone(wake));
     let changed = watch.changed();
     let busy = Arc::new(AtomicBool::new(false));
     let done = Arc::clone(&busy);
-    let ctx = ctx.clone();
+    let wake = Arc::clone(wake);
     thread::Builder::new()
         .name("folder-listing".into())
         .spawn(move || {
@@ -135,7 +143,7 @@ fn worker(ctx: &egui::Context, list: List, send: Sender<Listed>) -> Worker {
                 if send.send(Listed { id, result, gone }).is_err() {
                     return;
                 }
-                ctx.request_repaint();
+                wake();
             }
         })
         .expect("failed to spawn folder lister");

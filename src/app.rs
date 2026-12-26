@@ -17,7 +17,7 @@ mod working;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ::trash::TrashItem;
 
@@ -52,11 +52,11 @@ use crate::ui::popup::Popup;
 use crate::ui::scale::Scale;
 use crate::ui::thumbnails::Thumbnails;
 use crate::update::{Release, Update};
+use crate::worker::{self, Wake};
 
 pub const VERSION: &str = concat!("Filepad ", env!("CARGO_PKG_VERSION"));
 const GAP: f32 = 12.0;
 const SIDEBAR_WIDTH: f32 = 240.0;
-const SPINNER_AFTER: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
@@ -137,6 +137,10 @@ pub struct Filepad {
     terminal: Terminal,
     settings: Settings,
     egui_ctx: egui::Context,
+    wake: Wake,
+    stale_input: bool,
+    disk: std::sync::Arc<dyn crate::embedded::editor::Disk>,
+    programs: std::sync::Arc<dyn self::run::Programs>,
     video: Video,
     thumbnails: Thumbnails,
 }
@@ -242,6 +246,10 @@ impl Filepad {
             terminal: Terminal::new(),
             settings,
             egui_ctx: cc.egui_ctx.clone(),
+            wake: crate::embedded::wake(&cc.egui_ctx),
+            stale_input: false,
+            disk: std::sync::Arc::new(crate::embedded::editor::Files),
+            programs: std::sync::Arc::new(self::run::System),
             video: Video::new(cc),
             thumbnails: Thumbnails::new(&cc.egui_ctx, None),
         };
@@ -367,16 +375,15 @@ impl Filepad {
     fn ignores_clicks(&self) -> bool {
         match &self.screen {
             Screen::App(_) => true,
-            Screen::Browser(Overlay::Item(menu)) => !menu.shown(),
             Screen::Browser(Overlay::Working(working)) => !working.shown(),
             Screen::Browser(_) => false,
         }
     }
 
     fn loading_request(&self) -> Option<&Request> {
-        self.browser
-            .opening()
-            .filter(|request| !self.browser.shown() || request.since.elapsed() >= SPINNER_AFTER)
+        self.browser.opening().filter(|request| {
+            !self.browser.shown() || request.since.elapsed() >= worker::SHOW_AFTER
+        })
     }
 
     fn loading(&self) -> Option<&Path> {
@@ -406,7 +413,7 @@ impl Filepad {
             }
         }
         if let Some(request) = self.browser.opening()
-            && let Some(left) = SPINNER_AFTER.checked_sub(request.since.elapsed())
+            && let Some(left) = worker::SHOW_AFTER.checked_sub(request.since.elapsed())
         {
             ctx.request_repaint_after(left);
         }
@@ -563,6 +570,7 @@ impl Filepad {
             let last = mover.controls().len().saturating_sub(1);
             session.control = session.control.min(last);
         }
+        self.stale_input |= finished.is_some();
         if moved && self.staged.as_ref().is_some_and(|s| s.op == StageOp::Cut) {
             self.staged = None;
         }

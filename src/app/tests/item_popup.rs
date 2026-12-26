@@ -231,7 +231,18 @@ fn tap(pad: &mut Pad, button: PadButton) {
 }
 
 fn reading(pad: &Pad) -> bool {
-    pad.item_menu().is_some_and(ItemMenu::is_reading)
+    matches!(pad.app().screen, Screen::Browser(Overlay::Working(_)))
+}
+
+fn wait_for(wakes: &std::sync::atomic::AtomicUsize, count: usize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while wakes.load(std::sync::atomic::Ordering::SeqCst) < count {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the abandoned job never delivered"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -240,7 +251,6 @@ fn known_types_open_the_popup_in_the_same_frame() {
     highlight(&mut pad, "b.txt");
     send(&mut pad, Start, true);
     let menu = pad.item_menu().expect("the item popup is open");
-    assert!(!menu.is_reading());
     assert!(menu.popup.enabled_labels().contains(&"Edit"));
 }
 
@@ -257,7 +267,7 @@ fn a_nameless_file_is_read_off_the_ui_thread_and_input_stays_live() {
     assert_eq!(pad.app().grid_sel, tile);
     pad.until(
         "the reading card",
-        |app| matches!(&app.screen, Screen::Browser(Overlay::Item(menu)) if menu.shown()),
+        |app| matches!(&app.screen, Screen::Browser(Overlay::Working(working)) if working.shown()),
     );
     pad.harness.run_steps(2);
     assert!(
@@ -266,10 +276,9 @@ fn a_nameless_file_is_read_off_the_ui_thread_and_input_stays_live() {
             .is_some()
     );
     held.release();
-    pad.until(
-        "the read",
-        |app| !matches!(&app.screen, Screen::Browser(Overlay::Item(menu)) if menu.is_reading()),
-    );
+    pad.until("the read", |app| {
+        !matches!(&app.screen, Screen::Browser(Overlay::Working(_)))
+    });
     let popup = pad.item_popup().expect("the item popup is open");
     assert_eq!(popup.selected_label(), "Play");
     assert!(popup.enabled_labels().contains(&"Play"));
@@ -281,12 +290,14 @@ fn closing_the_popup_while_reading_discards_the_result() {
     let (mut pad, held) = held_blob();
     highlight(&mut pad, "blob");
     let (tile, focus) = (pad.app().grid_sel, pad.app().focus);
+    let wakes = pad.count_wakes();
     tap(&mut pad, Start);
     assert!(reading(&pad));
     tap(&mut pad, B);
     assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
     held.release();
-    pad.harness.run_steps(5);
+    wait_for(&wakes, 1);
+    pad.harness.run_steps(2);
     assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
     assert_eq!(pad.notice(), None);
     assert_eq!((pad.app().grid_sel, pad.app().focus), (tile, focus));
@@ -296,6 +307,7 @@ fn closing_the_popup_while_reading_discards_the_result() {
 fn switching_files_while_reading_never_applies_the_old_files_facts() {
     let (mut pad, held) = held_blob();
     highlight(&mut pad, "blob");
+    let wakes = pad.count_wakes();
     tap(&mut pad, Start);
     assert!(reading(&pad));
     tap(&mut pad, B);
@@ -303,7 +315,8 @@ fn switching_files_while_reading_never_applies_the_old_files_facts() {
     tap(&mut pad, Start);
     assert!(!reading(&pad));
     held.release();
-    pad.harness.run_steps(5);
+    wait_for(&wakes, 1);
+    pad.harness.run_steps(2);
     assert_eq!(targets(&pad), ["note.txt"]);
     assert!(!pad.item_popup().unwrap().enabled_labels().contains(&"Play"));
 }
@@ -358,4 +371,21 @@ fn compress_checks_the_name_on_the_worker_then_writes_the_zip_in_the_mover() {
     pad.until("the Mover to finish", |app| app.app().is_none());
     let zip = fs::read(pad.path("c.zip")).unwrap();
     assert!(zip.starts_with(b"PK"));
+}
+
+#[test]
+fn a_press_in_the_frame_a_read_lands_goes_to_the_card_not_the_popup_it_opens() {
+    let (mut pad, held) = held_blob();
+    highlight(&mut pad, "blob");
+    let wakes = pad.count_wakes();
+    tap(&mut pad, Start);
+    assert!(reading(&pad));
+    held.release();
+    wait_for(&wakes, 1);
+    send(&mut pad, A, true);
+    send(&mut pad, A, false);
+    let popup = pad.item_popup().expect("the read opened the item popup");
+    assert_eq!(popup.selected_label(), "Play");
+    assert!(pad.app().app().is_none());
+    assert_eq!(pad.notice(), None);
 }

@@ -99,6 +99,41 @@ impl<P, R> Job<P, R> {
     }
 }
 
+pub const SHOW_AFTER: Duration = Duration::from_millis(150);
+
+pub struct Pending<R> {
+    job: Job<(), R>,
+    since: Instant,
+}
+
+impl<R: Send + 'static> Pending<R> {
+    pub fn spawn(
+        name: &str,
+        wake: Wake,
+        work: impl FnOnce(&Stop) -> R + Send + 'static,
+        crashed: impl FnOnce() -> R + Send + 'static,
+    ) -> Self {
+        Self {
+            job: Job::spawn(name, wake, move |_, stop| work(stop), crashed),
+            since: Instant::now(),
+        }
+    }
+}
+
+impl<R> Pending<R> {
+    pub fn result(&self) -> Option<R> {
+        self.job.result()
+    }
+
+    pub fn shown(&self) -> bool {
+        self.since.elapsed() >= SHOW_AFTER
+    }
+
+    pub fn stop(&self) {
+        self.job.stop();
+    }
+}
+
 #[derive(Default)]
 pub struct Throttle {
     last: Option<Instant>,

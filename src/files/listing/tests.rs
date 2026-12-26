@@ -66,27 +66,62 @@ fn a_gone_folder_names_the_nearest_folder_left_and_an_unreadable_one_names_none(
     assert_eq!(listed.gone, None);
 }
 
-#[test]
-fn requests_superseded_while_queued_are_skipped() {
-    fn slow(dir: &std::path::Path) -> std::io::Result<Vec<crate::files::entries::Entry>> {
-        std::thread::sleep(Duration::from_millis(200));
-        crate::files::entries::load_dir(dir)
-    }
-    let tmp = tempfile::tempdir().unwrap();
-    let mut lister = Lister::spawn_with(egui::Context::default(), slow);
-    for id in 1..=4 {
-        lister.request(id, tmp.path().to_path_buf());
-    }
-    let mut ids = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while ids.last() != Some(&4) {
-        assert!(Instant::now() < deadline);
-        if let Some(listed) = lister.poll() {
-            ids.push(listed.id);
-        }
+fn counting() -> (
+    crate::worker::Wake,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = std::sync::Arc::clone(&count);
+    let wake: crate::worker::Wake = std::sync::Arc::new(move || {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    (wake, count)
+}
+
+fn wait_for(count: &std::sync::atomic::AtomicUsize, at_least: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while count.load(std::sync::atomic::Ordering::SeqCst) < at_least {
+        assert!(Instant::now() < deadline, "the listings never delivered");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(!ids.contains(&2) && !ids.contains(&3), "{ids:?}");
+}
+
+#[test]
+fn a_burst_lists_every_request_but_only_the_newest_result_is_taken() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut releases, mut gates) = (Vec::new(), Vec::new());
+    for id in 1..=4 {
+        fs::create_dir(tmp.path().join(id.to_string())).unwrap();
+        let (release, gate) = mpsc::channel::<()>();
+        releases.push(release);
+        gates.push(std::sync::Mutex::new(gate));
+    }
+    let (read, was_read) = mpsc::channel();
+    let (wake, delivered) = counting();
+    let mut lister = Lister::waking(wake, move |dir: &Path| {
+        let id: usize = dir.file_name().unwrap().to_str().unwrap().parse().unwrap();
+        let _ = read.send(id);
+        let _ = gates[id - 1].lock().unwrap().recv();
+        crate::files::entries::load_dir(dir)
+    });
+    for id in 1..=4 {
+        lister.request(id as u64, tmp.path().join(id.to_string()));
+    }
+    let mut started: Vec<usize> = (0..4)
+        .map(|_| was_read.recv_timeout(Duration::from_secs(10)).unwrap())
+        .collect();
+    started.sort_unstable();
+    assert_eq!(started, [1, 2, 3, 4]);
+    releases[3].send(()).unwrap();
+    wait_for(&delivered, 1);
+    assert_eq!(lister.poll().map(|listed| listed.id), Some(4));
+    for release in &releases[..3] {
+        release.send(()).unwrap();
+    }
+    wait_for(&delivered, 4);
+    if let Some(late) = lister.poll() {
+        panic!("the superseded listing {} came through", late.id);
+    }
 }
 
 #[test]
@@ -149,17 +184,15 @@ fn a_stuck_listing_never_holds_up_the_next_and_its_late_result_is_dropped() {
     fs::create_dir(tmp.path().join("next")).unwrap();
     let (read, was_read) = mpsc::channel();
     let (release, gate) = mpsc::channel::<()>();
-    let (done, finished) = mpsc::channel();
     let gate = std::sync::Mutex::new(gate);
-    let mut lister = Lister::spawn_with(egui::Context::default(), move |dir: &Path| {
+    let (wake, delivered) = counting();
+    let mut lister = Lister::waking(wake, move |dir: &Path| {
         if !dir.ends_with("stuck") {
             return crate::files::entries::load_dir(dir);
         }
         let _ = read.send(());
         let _ = gate.lock().unwrap().recv();
-        let entries = crate::files::entries::load_dir(dir);
-        let _ = done.send(());
-        entries
+        crate::files::entries::load_dir(dir)
     });
     lister.request(1, tmp.path().join("stuck"));
     was_read.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -167,6 +200,11 @@ fn a_stuck_listing_never_holds_up_the_next_and_its_late_result_is_dropped() {
     let listed = wait(&lister);
     assert_eq!(listed.id, 2);
     assert!(listed.result.is_ok());
+    release.send(()).unwrap();
+    wait_for(&delivered, 2);
+    if let Some(late) = lister.poll() {
+        panic!("the stuck listing's result {} came through", late.id);
+    }
     fs::write(tmp.path().join("next/new.txt"), "x").unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while !lister.take_changed() {
@@ -175,14 +213,5 @@ fn a_stuck_listing_never_holds_up_the_next_and_its_late_result_is_dropped() {
             "the new folder's change was never noticed"
         );
         std::thread::sleep(Duration::from_millis(10));
-    }
-    release.send(()).unwrap();
-    finished.recv_timeout(Duration::from_secs(10)).unwrap();
-    let quiet = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < quiet {
-        if let Some(late) = lister.poll() {
-            panic!("the stuck listing's result {} came through", late.id);
-        }
-        std::thread::sleep(Duration::from_millis(5));
     }
 }

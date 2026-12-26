@@ -117,6 +117,7 @@ impl Filepad {
         session.control = session
             .control
             .min(updater.controls().len().saturating_sub(1));
+        self.stale_input |= outcome.is_some();
         if let Some(Finished::Installed) = outcome {
             self.finish_update(release);
         }

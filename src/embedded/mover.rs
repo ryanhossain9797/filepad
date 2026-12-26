@@ -5,9 +5,8 @@ use std::time::{Duration, Instant};
 use super::{Button, CANCEL, CLOSE, KEYBOARD, NameApp, Purpose};
 use crate::files::operation::{Error, Event, Operation, Refusal, State, Task};
 use crate::ui::widgets::Icon;
-use crate::worker::Message;
+use crate::worker::{Message, SHOW_AFTER};
 
-pub const SHOW_AFTER: Duration = Duration::from_millis(150);
 const SPEED_WINDOW: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

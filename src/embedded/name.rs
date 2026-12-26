@@ -1,13 +1,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use egui::{Key, RichText, Ui};
 
 use super::{Button, CANCEL, KEYBOARD};
 use crate::files::ops::{self, NameError};
 use crate::ui::widgets::Icon;
-use crate::worker::{Job, Wake};
+use crate::worker::{Pending, Wake};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -51,9 +50,8 @@ pub struct NameApp {
 }
 
 struct Busy {
-    job: Job<(), Result<PathBuf, NameError>>,
+    job: Pending<Result<PathBuf, NameError>>,
     wanted: String,
-    since: Instant,
 }
 
 impl NameApp {
@@ -123,18 +121,14 @@ impl NameApp {
         let (dir, wanted) = (self.dir.clone(), self.text.clone());
         let name = wanted.clone();
         let crashed = format!("Couldn't {} {wanted}: it crashed", self.verb());
-        let job = Job::spawn(
+        let job = Pending::spawn(
             "name-submit",
             wake,
-            move |_, _| work(&dir, &name),
+            move |_| work(&dir, &name),
             move || Err(NameError::Io(io::Error::other(crashed))),
         );
         self.error = None;
-        self.busy = Some(Busy {
-            job,
-            wanted,
-            since: Instant::now(),
-        });
+        self.busy = Some(Busy { job, wanted });
     }
 
     fn verb(&self) -> &'static str {
@@ -150,10 +144,7 @@ impl NameApp {
     }
 
     pub fn note(&self) -> Option<String> {
-        let busy = self
-            .busy
-            .as_ref()
-            .filter(|busy| busy.since.elapsed() >= super::mover::SHOW_AFTER)?;
+        let busy = self.busy.as_ref().filter(|busy| busy.job.shown())?;
         let verb = match self.purpose {
             Purpose::Rename { .. } => "Renaming to",
             Purpose::Compress { .. } => "Checking",

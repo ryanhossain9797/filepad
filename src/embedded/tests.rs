@@ -34,7 +34,14 @@ fn only_apps_that_take_text_get_the_keyboard() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("notes.txt");
     fs::write(&path, "text").unwrap();
-    let mut editor = Editor::open(&path, "notes.txt".into(), &egui::Context::default());
+    let ctx = egui::Context::default();
+    let mut editor = Editor::open_with(
+        &path,
+        "notes.txt".into(),
+        &ctx,
+        std::sync::Arc::new(crate::embedded::editor::Files),
+        crate::embedded::wake(&ctx),
+    );
     assert!(!editor.typing());
     let deadline = Instant::now() + Duration::from_secs(10);
     while editor.busy() {

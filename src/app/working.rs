@@ -1,13 +1,11 @@
 use std::path::PathBuf;
-use std::time::Instant;
 
 use egui::Ui;
 
-use super::{Filepad, Overlay, SPINNER_AFTER, Screen};
-use crate::embedded;
+use super::{Filepad, Overlay, Screen};
 use crate::input::Input;
 use crate::ui::popup::{Header, waiting};
-use crate::worker::{Job, Stop};
+use crate::worker::{self, Pending, Stop};
 
 pub(super) type Then = Box<dyn FnOnce(&mut Filepad) + Send>;
 
@@ -15,13 +13,12 @@ pub(super) struct Working {
     target: PathBuf,
     name: String,
     help: String,
-    job: Job<(), Then>,
-    since: Instant,
+    job: Pending<Then>,
 }
 
 impl Working {
     pub(super) fn shown(&self) -> bool {
-        self.since.elapsed() >= SPINNER_AFTER
+        self.job.shown()
     }
 }
 
@@ -35,28 +32,26 @@ pub(super) fn nothing() -> Then {
     Box::new(|_: &mut Filepad| {})
 }
 
+pub(super) fn error(text: String) -> impl FnOnce() -> Then + Send + 'static {
+    move || -> Then { Box::new(move |app: &mut Filepad| app.show_error(text)) }
+}
+
 impl Filepad {
     pub(super) fn work(
         &mut self,
         target: PathBuf,
         name: &str,
         doing: &str,
-        crashed: String,
+        crashed: impl FnOnce() -> Then + Send + 'static,
         work: impl FnOnce(&Stop) -> Then + Send + 'static,
     ) {
-        let job = Job::spawn(
-            "item-work",
-            embedded::wake(&self.egui_ctx),
-            move |_, stop| work(stop),
-            move || -> Then { Box::new(move |app: &mut Filepad| app.show_error(crashed)) },
-        );
-        self.egui_ctx.request_repaint_after(SPINNER_AFTER);
+        let job = Pending::spawn("item-work", self.wake.clone(), work, crashed);
+        self.egui_ctx.request_repaint_after(worker::SHOW_AFTER);
         self.show_overlay(Overlay::Working(Working {
             target,
             name: name.to_owned(),
             help: format!("{doing}…    B  Close"),
             job,
-            since: Instant::now(),
         }));
     }
 

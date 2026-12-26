@@ -1,14 +1,8 @@
 use std::path::PathBuf;
-use std::time::Instant;
 
-use super::SPINNER_AFTER;
-use crate::embedded;
-use crate::files::entries::Entry;
 use crate::files::facts::Facts;
-use crate::input::Input;
-use crate::ui::popup::{Choice, Confirm, Outcome, Popup};
+use crate::ui::popup::{Choice, Confirm, Popup};
 use crate::ui::widgets::Icon;
-use crate::worker::Job;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ItemAction {
@@ -133,13 +127,6 @@ impl ItemAction {
 pub(super) struct ItemMenu {
     pub targets: Vec<PathBuf>,
     pub popup: Popup<ItemAction>,
-    reading: Option<Reading>,
-}
-
-struct Reading {
-    job: Job<(), Facts>,
-    since: Instant,
-    context: Context,
 }
 
 impl ItemMenu {
@@ -154,63 +141,18 @@ impl ItemMenu {
         Self {
             popup: Popup::with_enable_all("item-popup", choices),
             targets,
-            reading: None,
         }
     }
 
-    pub(super) fn reading(
+    pub(super) fn opens(
         targets: Vec<PathBuf>,
-        entry: Entry,
+        facts: Facts,
         context: Context,
-        ctx: &egui::Context,
-    ) -> Self {
-        let named = Facts::from_name(&entry);
-        let job = Job::spawn(
-            "inspect",
-            embedded::wake(ctx),
-            move |_, _| Facts::of(&entry, true),
-            move || named,
-        );
-        ctx.request_repaint_after(SPINNER_AFTER);
-        Self {
-            reading: Some(Reading {
-                job,
-                since: Instant::now(),
-                context,
-            }),
-            ..Self::new(targets, &[Subject::File(named)], context)
-        }
-    }
-
-    pub(super) fn poll(&mut self) -> bool {
-        let Some(reading) = &self.reading else {
-            return false;
-        };
-        let Some(facts) = reading.job.result() else {
-            return false;
-        };
-        let context = reading.context;
-        let targets = std::mem::take(&mut self.targets);
-        *self = Self::new(targets, &[Subject::File(facts)], context);
-        true
-    }
-
-    pub(super) fn is_reading(&self) -> bool {
-        self.reading.is_some()
-    }
-
-    pub(super) fn shown(&self) -> bool {
-        self.reading
-            .as_ref()
-            .is_none_or(|reading| reading.since.elapsed() >= SPINNER_AFTER)
-    }
-
-    pub(super) fn handle(&mut self, input: Input) -> Outcome<ItemAction> {
-        match (&self.reading, input) {
-            (None, input) => self.popup.handle(input),
-            (Some(_), Input::Back | Input::Menu) => Outcome::Close,
-            (Some(_), _) => Outcome::Stay,
-        }
+    ) -> super::working::Then {
+        Box::new(move |app: &mut super::Filepad| {
+            let menu = Self::new(targets, &[Subject::File(facts)], context);
+            app.show_overlay(super::Overlay::Item(menu));
+        })
     }
 
     pub(super) fn trashed(targets: Vec<PathBuf>) -> Self {
@@ -221,7 +163,6 @@ impl ItemMenu {
         Self {
             popup: Popup::new("item-popup", choices),
             targets,
-            reading: None,
         }
     }
 
@@ -230,7 +171,6 @@ impl ItemMenu {
         Self {
             popup: Popup::confirm("item-popup", choice),
             targets,
-            reading: None,
         }
     }
 }

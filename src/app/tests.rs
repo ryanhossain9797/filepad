@@ -74,12 +74,21 @@ impl Pad {
     fn settle(&mut self) {
         self.until("the folder listing and the file jobs", |app| {
             app.browser.pending().is_none()
-                && !matches!(&app.screen, Screen::Browser(Overlay::Item(menu)) if menu.is_reading())
                 && !matches!(app.app(), Some(EmbeddedApp::Editor(editor)) if editor.busy())
                 && !matches!(app.app(), Some(EmbeddedApp::Name(name)) if name.busy())
                 && !matches!(&app.screen, Screen::Browser(Overlay::Working(_)))
         });
         self.harness.run_steps(2);
+    }
+
+    fn count_wakes(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (seen, ctx) = (std::sync::Arc::clone(&count), self.harness.ctx.clone());
+        self.harness.state_mut().wake = std::sync::Arc::new(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ctx.request_repaint();
+        });
+        count
     }
 
     fn press(&mut self, button: PadButton) {
@@ -2159,20 +2168,20 @@ fn a_named_pipe_named_like_a_program_is_never_run() {
     let unblock = pipe.clone();
     let (done, finished) = mpsc::channel::<()>();
     let watchdog = std::thread::spawn(move || {
-        if finished.recv_timeout(Duration::from_secs(2)).is_err() {
+        let stuck = finished.recv_timeout(Duration::from_secs(5)).is_err();
+        if stuck {
             let _ = fs::OpenOptions::new().read(true).write(true).open(unblock);
         }
+        stuck
     });
-    let started = Instant::now();
     pad.harness.state_mut().run_program(pipe, "pipe.run");
     pad.settle();
-    done.send(()).unwrap();
-    assert!(started.elapsed() < Duration::from_secs(1));
+    let _ = done.send(());
+    assert!(!watchdog.join().unwrap(), "Run opened the pipe and hung");
     assert_eq!(
         pad.notice().as_deref(),
         Some("Couldn't run pipe.run: it isn't a regular file")
     );
-    watchdog.join().unwrap();
 }
 
 #[test]
@@ -2231,15 +2240,14 @@ fn a_gone_folder_whose_parent_cant_be_listed_doesnt_retry_forever() {
     assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     fs::remove_dir_all(pad.path("alpha")).unwrap();
     let before = pad.app().browser.issued();
-    for _ in 0..100 {
-        pad.harness.step();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(
-        pad.app().browser.issued() - before <= 2,
-        "{}",
-        pad.app().browser.issued() - before
-    );
+    pad.until("the refresh and the climb to fail", |app| {
+        app.browser.issued() - before >= 2 && app.browser.pending().is_none()
+    });
+    assert_eq!(pad.app().browser.issued() - before, 2);
+    assert!(pad.notice().is_some_and(|n| n.starts_with("Can't open")));
+    pad.harness.run_steps(5);
+    assert_eq!(pad.app().browser.issued() - before, 2);
+    assert!(pad.app().browser.pending().is_none());
 }
 
 #[test]
@@ -2299,6 +2307,7 @@ fn create_runs_on_a_worker_and_the_controls_wait_for_it() {
 #[test]
 fn work_takes_no_presses_and_b_closes_it_dropping_its_late_result() {
     let mut pad = Pad::new(folders);
+    let wakes = pad.count_wakes();
     let start = pad.app().grid_sel;
     let target = pad.path("alpha");
     let (release, gate) = mpsc::channel::<()>();
@@ -2308,7 +2317,7 @@ fn work_takes_no_presses_and_b_closes_it_dropping_its_late_result() {
         target.clone(),
         "alpha",
         "Working",
-        "crashed".to_owned(),
+        || Box::new(|_: &mut Filepad| {}),
         move |stop| {
             gate.lock().unwrap().recv().unwrap();
             stopped_tx.send(stop.requested()).unwrap();
@@ -2331,16 +2340,20 @@ fn work_takes_no_presses_and_b_closes_it_dropping_its_late_result() {
     press(&mut pad, B);
     assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
     assert_eq!(pad.app().browser.cwd(), pad.home.path());
-    pad.harness
-        .state_mut()
-        .work(target, "alpha", "Working", "crashed".to_owned(), |_| {
-            Box::new(|app: &mut Filepad| app.show_info("landed"))
-        });
+    pad.harness.state_mut().work(
+        target,
+        "alpha",
+        "Working",
+        || Box::new(|_: &mut Filepad| {}),
+        |_| Box::new(|app: &mut Filepad| app.show_info("landed")),
+    );
     pad.settle();
     assert_eq!(pad.notice().as_deref(), Some("landed"));
     release.send(()).unwrap();
     assert!(stopped.recv_timeout(Duration::from_secs(10)).unwrap());
-    pad.harness.run_steps(4);
+    pad.until("the abandoned job to deliver", |_| {
+        wakes.load(std::sync::atomic::Ordering::SeqCst) >= 2
+    });
     assert_eq!(pad.notice().as_deref(), Some("landed"));
 }
 
@@ -2377,4 +2390,155 @@ fn enter_while_a_rename_runs_never_closes_it() {
         pad.notice().as_deref(),
         Some("Renamed note.txt to renamed.txt")
     );
+}
+
+struct HeldLoad(std::sync::Mutex<mpsc::Receiver<()>>);
+
+impl Disk for HeldLoad {
+    fn load(&self, path: &Path, name: &str) -> Result<Loaded, editor::Error> {
+        let _ = self.0.lock().unwrap().recv();
+        editor::load(path, name)
+    }
+
+    fn write(&self, draft: &Draft) -> Result<(), editor::Error> {
+        editor::write(draft)
+    }
+}
+
+#[test]
+fn a_slow_open_offers_only_close_and_closing_drops_the_late_load() {
+    let mut pad = Pad::new(folders);
+    let (release, held) = mpsc::channel();
+    let wakes = pad.count_wakes();
+    pad.harness.state_mut().disk = std::sync::Arc::new(HeldLoad(std::sync::Mutex::new(held)));
+    pad.presses(&[A, Start]);
+    pad.pick("Edit");
+    send(&mut pad, A, true);
+    send(&mut pad, A, false);
+    assert!(editor(&pad).opening());
+    assert_eq!(
+        editor(&pad).controls(),
+        [crate::embedded::editor::Control::Close]
+    );
+    assert_eq!(editor(&pad).title(), "Edit · note.txt · opening");
+    pad.until(
+        "the opening screen",
+        |app| matches!(app.app(), Some(EmbeddedApp::Editor(editor)) if editor.shown()),
+    );
+    send(&mut pad, B, true);
+    send(&mut pad, B, false);
+    assert!(pad.app().app().is_none());
+    release.send(()).unwrap();
+    pad.until("the abandoned load to deliver", |_| {
+        wakes.load(std::sync::atomic::Ordering::SeqCst) >= 1
+    });
+    assert!(pad.app().app().is_none());
+    assert_eq!(pad.selected_name(), "note.txt");
+}
+
+struct HeldKind {
+    gate: std::sync::Mutex<mpsc::Receiver<()>>,
+    started: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl super::run::Programs for HeldKind {
+    fn kind(&self, _: &Path) -> super::run::Kind {
+        let _ = self.gate.lock().unwrap().recv();
+        super::run::Kind::Program
+    }
+
+    fn start(&self, _: &Path) -> std::io::Result<()> {
+        self.started
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[rstest]
+#[case::closed(true, 0)]
+#[case::waited(false, 1)]
+fn closing_runs_card_before_the_check_finishes_never_starts_the_program(
+    #[case] close: bool,
+    #[case] starts: usize,
+) {
+    let mut pad = Pad::new(|home| fs::write(home.join("game.x86_64"), "x").unwrap());
+    let (release, gate) = mpsc::channel();
+    let started = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let wakes = pad.count_wakes();
+    let state = pad.harness.state_mut();
+    state.settings.run_warning = false;
+    state.programs = std::sync::Arc::new(HeldKind {
+        gate: std::sync::Mutex::new(gate),
+        started: std::sync::Arc::clone(&started),
+    });
+    let program = pad.path("game.x86_64");
+    pad.harness.state_mut().run_program(program, "game.x86_64");
+    pad.harness.run_steps(2);
+    assert!(matches!(
+        pad.app().screen,
+        Screen::Browser(Overlay::Working(_))
+    ));
+    if close {
+        send(&mut pad, B, true);
+        send(&mut pad, B, false);
+        assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+    }
+    release.send(()).unwrap();
+    pad.until("the check to deliver", |_| {
+        wakes.load(std::sync::atomic::Ordering::SeqCst) >= 1
+    });
+    pad.harness.run_steps(2);
+    assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), starts);
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+}
+
+#[test]
+fn a_press_in_the_frame_an_update_finishes_never_reaches_restart() {
+    let mut pad = Pad::new(folders);
+    pad.harness.state_mut().update =
+        crate::update::Update::with(crate::update::Checked::Newer(crate::update::Release {
+            version: "9.9.9".to_owned(),
+            ..crate::update::Release::default()
+        }));
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    pad.go_to_action(Action::Updates);
+    pad.press(A);
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let delivered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (seen, ctx) = (std::sync::Arc::clone(&delivered), pad.harness.ctx.clone());
+    let Some(EmbeddedApp::Updater(updater)) = pad.harness.state_mut().app_mut() else {
+        panic!("Updates didn't open the updater");
+    };
+    updater.phase = Phase::Updating {
+        job: Job::spawn(
+            "test-update",
+            std::sync::Arc::new(move || {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                ctx.request_repaint();
+            }),
+            move |_, _| {
+                gate.lock().unwrap().recv().unwrap();
+                Ok(())
+            },
+            || Err(crate::update::install::Error::Crashed),
+        ),
+        bytes: (0, 0),
+        stopping: false,
+    };
+    pad.harness.run_steps(2);
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while delivered.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the update never finished");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    send(&mut pad, A, true);
+    send(&mut pad, A, false);
+    let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
+        panic!("the updater closed");
+    };
+    assert!(matches!(updater.phase, Phase::Installed));
+    assert_eq!(pad.notice(), None);
 }

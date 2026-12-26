@@ -14,9 +14,7 @@ use crate::files::facts::Facts;
 use crate::files::operation::Operation;
 use crate::files::ops::{self, Conflict};
 use crate::files::trash;
-use crate::ui::popup::{Header, Outcome, Popup, waiting};
-
-const READING: &str = "Reading the file…    B  Close";
+use crate::ui::popup::{Header, Outcome, Popup};
 
 impl Filepad {
     pub(super) fn popup_targets(&self) -> Vec<PathBuf> {
@@ -53,10 +51,19 @@ impl Filepad {
         };
         if let [entry] = entries[..]
             && entry.kind == Kind::File
-            && Facts::reads(entry, true)
+            && entry.sniff
         {
-            let menu = ItemMenu::reading(targets, entry.clone(), context, &self.egui_ctx);
-            self.show_overlay(Overlay::Item(menu));
+            let entry = entry.clone();
+            let named = Facts::from_name(&entry);
+            let fallback = targets.clone();
+            let (path, name) = (entry.path.clone(), entry.name.clone());
+            self.work(
+                path,
+                &name,
+                "Reading the file",
+                move || ItemMenu::opens(fallback, named, context),
+                move |_| ItemMenu::opens(targets, Facts::of(&entry, true), context),
+            );
             return;
         }
         let alone = entries.len() == 1;
@@ -122,12 +129,6 @@ impl Filepad {
             [one] => Header::One(one, detail, self.thumbnails.get(one)),
             many => Header::Many(many.len(), detail),
         };
-        if menu.is_reading() {
-            if menu.shown() && waiting(ui.ctx(), "item-popup", &header, READING) {
-                self.close_overlay();
-            }
-            return;
-        }
         let outcome = menu.popup.show(ui.ctx(), &header);
         self.on_popup(outcome);
     }
@@ -253,11 +254,8 @@ impl Filepad {
                     path.clone(),
                     &one.name,
                     "Making it executable",
-                    crashed,
-                    move |stop| {
-                        if stop.requested() {
-                            return working::nothing();
-                        }
+                    working::error(crashed),
+                    move |_| {
                         let made = ops::make_executable(&path);
                         Box::new(move |app: &mut Filepad| {
                             match made {
@@ -290,7 +288,13 @@ impl Filepad {
             ItemAction::View => self.open_viewer(&one.path),
             ItemAction::Run => self.run_program(one.path.clone(), &one.name),
             ItemAction::Edit => {
-                let editor = Editor::open(&one.path, one.name.clone(), &self.egui_ctx);
+                let editor = Editor::open_with(
+                    &one.path,
+                    one.name.clone(),
+                    &self.egui_ctx,
+                    std::sync::Arc::clone(&self.disk),
+                    self.wake.clone(),
+                );
                 self.open_app(EmbeddedApp::Editor(editor));
             }
             ItemAction::Cut

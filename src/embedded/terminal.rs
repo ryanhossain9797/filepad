@@ -160,9 +160,10 @@ impl Terminal {
     }
 
     pub fn poll(&mut self) -> Option<String> {
+        self.session.as_ref()?;
         let mut ended = None;
         for (id, event) in self.events.try_iter() {
-            if id != self.next_id || self.session.is_none() {
+            if id != self.next_id {
                 continue;
             }
             match event {

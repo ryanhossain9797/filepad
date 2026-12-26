@@ -2,11 +2,9 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use egui::Ui;
 
-use super::mover::SHOW_AFTER;
 use super::{Button, CANCEL, CLOSE, KEYBOARD, Quit};
 use crate::embedded::typing;
 use crate::files::ops;
@@ -14,7 +12,7 @@ use crate::platform::clipboard::Clipboard;
 use crate::platform::fs as native;
 use crate::ui::keyboard::Meta;
 use crate::ui::widgets::Icon;
-use crate::worker::{Job, Wake};
+use crate::worker::{Job, Pending, SHOW_AFTER, Wake};
 
 const MAX_SIZE: u64 = 1024 * 1024;
 
@@ -96,7 +94,7 @@ pub trait Disk: Send + Sync {
     fn write(&self, draft: &Draft) -> Result<(), Error>;
 }
 
-struct Files;
+pub struct Files;
 
 impl Disk for Files {
     fn load(&self, path: &Path, name: &str) -> Result<Loaded, Error> {
@@ -172,8 +170,7 @@ pub struct Editor {
     read_only: bool,
     loaded: bool,
     closing: Option<Closing>,
-    opening: Option<Job<(), Result<Loaded, Error>>>,
-    since: Instant,
+    opening: Option<Pending<Result<Loaded, Error>>>,
     saving: Option<Saving>,
     disk: Arc<dyn Disk>,
     wake: Wake,
@@ -182,18 +179,24 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn open(path: &Path, name: String, ctx: &egui::Context) -> Self {
+    pub fn open_with(
+        path: &Path,
+        name: String,
+        ctx: &egui::Context,
+        disk: Arc<dyn Disk>,
+        wake: Wake,
+    ) -> Self {
         ctx.request_repaint_after(SHOW_AFTER);
-        Self::open_on(path, name, Arc::new(Files), super::wake(ctx))
+        Self::open_on(path, name, disk, wake)
     }
 
     fn open_on(path: &Path, name: String, disk: Arc<dyn Disk>, wake: Wake) -> Self {
         let (from, called, reader) = (path.to_path_buf(), name.clone(), Arc::clone(&disk));
         let crashed = format!("Couldn't open {name}: reading it crashed");
-        let opening = Job::spawn(
+        let opening = Pending::spawn(
             "editor-open",
             Arc::clone(&wake),
-            move |_, _| reader.load(&from, &called),
+            move |_| reader.load(&from, &called),
             move || Err(Error::Io(io::Error::other(crashed))),
         );
         Self {
@@ -206,7 +209,6 @@ impl Editor {
             loaded: false,
             closing: None,
             opening: Some(opening),
-            since: Instant::now(),
             saving: None,
             disk,
             wake,
@@ -276,7 +278,7 @@ impl Editor {
     }
 
     pub fn shown(&self) -> bool {
-        self.opening.is_none() || self.since.elapsed() >= SHOW_AFTER
+        self.opening.as_ref().is_none_or(Pending::shown)
     }
 
     pub fn is_dirty(&self) -> bool {

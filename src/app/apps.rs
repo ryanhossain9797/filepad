@@ -14,6 +14,7 @@ use crate::files::operation::Operation;
 use crate::files::ops;
 use crate::input::Input;
 use crate::ui::keyboard::Meta;
+use crate::worker;
 
 enum Handled {
     Name(name::Control),
@@ -42,11 +43,8 @@ impl Filepad {
             dir,
             "Terminal",
             "Starting the terminal",
-            crashed,
-            move |stop| {
-                if stop.requested() {
-                    return working::nothing();
-                }
+            working::error(crashed),
+            move |_| {
                 let started = launch.start();
                 Box::new(move |app: &mut Filepad| match started {
                     Ok(started) => {
@@ -264,7 +262,6 @@ impl Filepad {
                 },
                 _ => false,
             },
-            Screen::Browser(Overlay::Item(menu)) => menu.poll(),
             Screen::Browser(_) => false,
         };
         if changed {
@@ -378,7 +375,7 @@ impl Filepad {
             | Purpose::NewFolder
             | Purpose::Compress { .. } => {
                 app.start(embedded::wake(ctx));
-                ctx.request_repaint_after(mover::SHOW_AFTER);
+                ctx.request_repaint_after(worker::SHOW_AFTER);
             }
         }
     }

@@ -15,6 +15,9 @@ impl Filepad {
             self.input.pad(event.button, event.pressed, now);
         }
         let (mut inputs, wake) = self.input.take(now);
+        if std::mem::take(&mut self.stale_input) {
+            inputs.clear();
+        }
         let held = self.input.held(now);
         if let Some(EmbeddedApp::Player(player)) = self.app_mut() {
             player.hold(held);
@@ -37,7 +40,7 @@ impl Filepad {
         self.notice = None;
         match &mut self.screen {
             Screen::Browser(Overlay::Item(menu)) => {
-                let outcome = menu.handle(input);
+                let outcome = menu.popup.handle(input);
                 self.on_popup(outcome);
                 return;
             }

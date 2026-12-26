@@ -259,3 +259,34 @@ fn moving_a_terminal_without_a_shell_is_refused() {
         Err(Stayed::NoShell)
     );
 }
+
+#[test]
+fn a_shell_that_exits_before_it_is_installed_still_reports_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut terminal = Terminal::new();
+    let started = terminal
+        .launch(&egui::Context::default(), tmp.path())
+        .start()
+        .unwrap();
+    let pid = started.0.pty_id();
+    let killed = std::process::Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    eventually("the shell to be reaped", || {
+        !Path::new(&format!("/proc/{pid}")).exists()
+    });
+    for _ in 0..20 {
+        assert_eq!(terminal.poll(), None);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    terminal.install(started);
+    let mut ended = None;
+    eventually("the exit to be reported", || {
+        ended = ended.take().or_else(|| terminal.poll());
+        ended.is_some()
+    });
+    assert_eq!(ended.as_deref(), Some("The shell was stopped"));
+    assert!(terminal.cwd().is_none());
+}

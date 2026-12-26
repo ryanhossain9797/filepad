@@ -26,12 +26,8 @@ impl Facts {
         self.program && self.executable == Some(true)
     }
 
-    pub fn reads(entry: &Entry, alone: bool) -> bool {
-        alone && entry.sniff
-    }
-
     pub fn of(entry: &Entry, alone: bool) -> Self {
-        let start = Self::reads(entry, alone)
+        let start = (alone && entry.sniff)
             .then(|| read_start(&entry.path))
             .flatten();
         match start {

@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::message::{Answer, Message, Pending};
 use super::working::{self, Then};
@@ -36,9 +37,14 @@ impl Filepad {
         let ask = self.settings.run_warning;
         let crashed = format!("Couldn't run {name}: it crashed");
         let owned = name.to_owned();
-        self.work(program.clone(), name, STARTING, crashed, move |stop| {
-            probe(program, owned, ask, stop)
-        });
+        let programs = Arc::clone(&self.programs);
+        self.work(
+            program.clone(),
+            name,
+            STARTING,
+            working::error(crashed),
+            move |stop| probe(&*programs, program, owned, ask, stop),
+        );
     }
 
     fn ask_to_run(&mut self, program: PathBuf, name: &str) {
@@ -68,9 +74,14 @@ impl Filepad {
     pub(super) fn launch(&mut self, program: PathBuf) {
         let name = display_name(&program);
         let crashed = format!("Couldn't run {name}: it crashed");
-        self.work(program.clone(), &name, STARTING, crashed, move |stop| {
-            start(program, stop)
-        });
+        let programs = Arc::clone(&self.programs);
+        self.work(
+            program.clone(),
+            &name,
+            STARTING,
+            working::error(crashed),
+            move |stop| start(&*programs, program, stop),
+        );
     }
 
     fn launched(&mut self, program: &Path, started: io::Result<()>) {
@@ -94,25 +105,50 @@ impl Filepad {
     }
 }
 
-fn probe(program: PathBuf, name: String, ask: bool, stop: &Stop) -> Then {
-    if !fs::metadata(&program).is_ok_and(|meta| meta.is_file()) {
-        return Box::new(move |app: &mut Filepad| {
-            app.show_error(format!("Couldn't run {name}: it isn't a regular file"));
-        });
-    }
-    if ops::is_script(&program) {
-        return Box::new(move |app: &mut Filepad| app.run_script(program, name));
-    }
-    if ask {
-        return Box::new(move |app: &mut Filepad| app.ask_to_run(program, &name));
-    }
-    start(program, stop)
+pub(super) enum Kind {
+    Special,
+    Script,
+    Program,
 }
 
-fn start(program: PathBuf, stop: &Stop) -> Then {
+pub(super) trait Programs: Send + Sync {
+    fn kind(&self, program: &Path) -> Kind;
+    fn start(&self, program: &Path) -> io::Result<()>;
+}
+
+pub(super) struct System;
+
+impl Programs for System {
+    fn kind(&self, program: &Path) -> Kind {
+        if !fs::metadata(program).is_ok_and(|meta| meta.is_file()) {
+            Kind::Special
+        } else if ops::is_script(program) {
+            Kind::Script
+        } else {
+            Kind::Program
+        }
+    }
+
+    fn start(&self, program: &Path) -> io::Result<()> {
+        platform::run_program(program)
+    }
+}
+
+fn probe(programs: &dyn Programs, program: PathBuf, name: String, ask: bool, stop: &Stop) -> Then {
+    match programs.kind(&program) {
+        Kind::Special => Box::new(move |app: &mut Filepad| {
+            app.show_error(format!("Couldn't run {name}: it isn't a regular file"));
+        }),
+        Kind::Script => Box::new(move |app: &mut Filepad| app.run_script(program, name)),
+        Kind::Program if ask => Box::new(move |app: &mut Filepad| app.ask_to_run(program, &name)),
+        Kind::Program => start(programs, program, stop),
+    }
+}
+
+fn start(programs: &dyn Programs, program: PathBuf, stop: &Stop) -> Then {
     if stop.requested() {
         return working::nothing();
     }
-    let started = platform::run_program(&program);
+    let started = programs.start(&program);
     Box::new(move |app: &mut Filepad| app.launched(&program, started))
 }

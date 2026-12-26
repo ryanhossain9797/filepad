@@ -23,7 +23,7 @@ fn a_change_by_another_program_is_noticed_once_and_reading_the_folder_isnt_one()
     for name in &names {
         fs::write(tmp.path().join(name), "x").unwrap();
     }
-    let mut watch = Watch::new(egui::Context::default());
+    let mut watch = Watch::new(std::sync::Arc::new(|| {}));
     watch.follow(&folder);
     fs::read_dir(&folder).unwrap().for_each(drop);
     assert!(!changed_within(
@@ -46,7 +46,7 @@ fn only_the_followed_folder_is_watched() {
     let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
     fs::create_dir(&old).unwrap();
     fs::create_dir(&new).unwrap();
-    let mut watch = Watch::new(egui::Context::default());
+    let mut watch = Watch::new(std::sync::Arc::new(|| {}));
     watch.follow(&old);
     watch.follow(&new);
     fs::write(old.join("a.txt"), "x").unwrap();
@@ -71,11 +71,11 @@ fn a_dropped_watch_lets_go_of_its_inotify_instance() {
     let tmp = tempfile::tempdir().unwrap();
     let before = inotify_instances();
     for _ in 0..300 {
-        let mut watch = Watch::new(egui::Context::default());
+        let mut watch = Watch::new(std::sync::Arc::new(|| {}));
         watch.follow(tmp.path());
     }
     assert!(inotify_instances() < before + 100);
-    let mut watch = Watch::new(egui::Context::default());
+    let mut watch = Watch::new(std::sync::Arc::new(|| {}));
     watch.follow(tmp.path());
     fs::write(tmp.path().join("a.txt"), "x").unwrap();
     assert!(changed_within(&watch.changed(), Duration::from_secs(5)));
@@ -86,7 +86,7 @@ fn a_replaced_folder_is_watched_again_and_the_old_one_no_longer_counts() {
     let tmp = tempfile::tempdir().unwrap();
     let (folder, old) = (tmp.path().join("alpha"), tmp.path().join("old"));
     fs::create_dir(&folder).unwrap();
-    let mut watch = Watch::new(egui::Context::default());
+    let mut watch = Watch::new(std::sync::Arc::new(|| {}));
     watch.follow(&folder);
     fs::rename(&folder, &old).unwrap();
     fs::create_dir(&folder).unwrap();
@@ -106,7 +106,7 @@ fn a_deleted_folder_made_again_is_watched_again_even_with_the_same_identity() {
     let tmp = tempfile::tempdir().unwrap();
     let folder = tmp.path().join("alpha");
     fs::create_dir(&folder).unwrap();
-    let mut watch = Watch::new(egui::Context::default());
+    let mut watch = Watch::new(std::sync::Arc::new(|| {}));
     watch.follow(&folder);
     fs::remove_dir(&folder).unwrap();
     assert!(changed_within(&watch.changed(), Duration::from_secs(5)));
