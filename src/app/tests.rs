@@ -76,7 +76,8 @@ impl Pad {
             app.browser.pending().is_none()
                 && !matches!(&app.screen, Screen::Browser(Overlay::Item(menu)) if menu.is_reading())
                 && !matches!(app.app(), Some(EmbeddedApp::Editor(editor)) if editor.busy())
-                && !matches!(app.app(), Some(EmbeddedApp::Name(name)) if name.creating())
+                && !matches!(app.app(), Some(EmbeddedApp::Name(name)) if name.busy())
+                && !matches!(&app.screen, Screen::Browser(Overlay::Working(_)))
         });
         self.harness.run_steps(2);
     }
@@ -2164,6 +2165,7 @@ fn a_named_pipe_named_like_a_program_is_never_run() {
     });
     let started = Instant::now();
     pad.harness.state_mut().run_program(pipe, "pipe.run");
+    pad.settle();
     done.send(()).unwrap();
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(
@@ -2270,14 +2272,11 @@ fn create_runs_on_a_worker_and_the_controls_wait_for_it() {
     let counted = std::sync::Arc::clone(&calls);
     let mut name = crate::embedded::NameApp::create(pad.home.path().to_owned(), true);
     name.text = "Photos".to_owned();
-    name.creating_with(
-        crate::embedded::wake(&pad.harness.ctx),
-        move |dir, name, folder| {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            gate.lock().unwrap().recv().unwrap();
-            crate::files::ops::create(dir, name, folder)
-        },
-    );
+    name.start_with(crate::embedded::wake(&pad.harness.ctx), move |dir, name| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        gate.lock().unwrap().recv().unwrap();
+        crate::files::ops::create(dir, name, true)
+    });
     pad.harness.state_mut().open_app(EmbeddedApp::Name(name));
     pad.harness.run_steps(2);
     for button in [B, B, A, B] {
@@ -2286,7 +2285,7 @@ fn create_runs_on_a_worker_and_the_controls_wait_for_it() {
             pad.harness.run_steps(2);
         }
     }
-    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Name(name)) if name.creating()));
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Name(name)) if name.busy()));
     assert!(!pad.path("Photos").exists());
     release.send(()).unwrap();
     pad.settle();
@@ -2295,4 +2294,49 @@ fn create_runs_on_a_worker_and_the_controls_wait_for_it() {
     assert_eq!(pad.selected_name(), "Photos");
     assert_eq!(pad.notice().as_deref(), Some("Created Photos"));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn work_takes_no_presses_and_b_closes_it_dropping_its_late_result() {
+    let mut pad = Pad::new(folders);
+    let start = pad.app().grid_sel;
+    let target = pad.path("alpha");
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    pad.harness.state_mut().work(
+        target.clone(),
+        "alpha",
+        "Working",
+        "crashed".to_owned(),
+        move || {
+            gate.lock().unwrap().recv().unwrap();
+            Box::new(|app: &mut Filepad| app.show_info("late"))
+        },
+    );
+    let press = |pad: &mut Pad, button| {
+        for pressed in [true, false] {
+            pad.buttons.send(PadEvent { button, pressed }).unwrap();
+            pad.harness.run_steps(2);
+        }
+    };
+    press(&mut pad, A);
+    press(&mut pad, Right);
+    assert!(matches!(
+        pad.app().screen,
+        Screen::Browser(Overlay::Working(_))
+    ));
+    assert_eq!(pad.app().grid_sel, start);
+    press(&mut pad, B);
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
+    pad.harness
+        .state_mut()
+        .work(target, "alpha", "Working", "crashed".to_owned(), || {
+            Box::new(|app: &mut Filepad| app.show_info("landed"))
+        });
+    pad.settle();
+    assert_eq!(pad.notice().as_deref(), Some("landed"));
+    release.send(()).unwrap();
+    pad.harness.run_steps(4);
+    assert_eq!(pad.notice().as_deref(), Some("landed"));
 }

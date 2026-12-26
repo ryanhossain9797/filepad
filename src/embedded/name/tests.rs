@@ -14,7 +14,7 @@ fn new_file_and_new_folder_open_without_a_number_with_the_stem_selected() {
     let file = NameApp::create(PathBuf::from("/home/deck"), false);
     assert_eq!(file.text, "New file.txt");
     assert_eq!(file.select_chars, Some(8));
-    assert!(!file.creating());
+    assert!(!file.busy());
 }
 
 fn finished(name: &mut NameApp) -> (String, Result<PathBuf, NameError>) {
@@ -36,15 +36,14 @@ fn creating_runs_once_on_the_worker_with_the_name_as_it_was_submitted() {
     let counted = Arc::clone(&calls);
     let mut name = NameApp::create(PathBuf::from("/home/deck"), true);
     name.error = Some("old".to_owned());
-    name.creating_with(Arc::new(|| {}), move |dir: &Path, wanted: &str, folder| {
+    name.start_with(Arc::new(|| {}), move |dir: &Path, wanted: &str| {
         counted.fetch_add(1, Ordering::SeqCst);
         gate.lock().unwrap().recv().unwrap();
-        assert!(folder);
         Ok(dir.join(format!("{wanted} (2)")))
     });
-    assert!(name.creating());
+    assert!(name.busy());
     assert_eq!(name.error, None);
-    name.creating_with(Arc::new(|| {}), |_: &Path, _: &str, _| {
+    name.start_with(Arc::new(|| {}), |_: &Path, _: &str| {
         panic!("a second create started")
     });
     name.text = "Typed meanwhile".to_owned();
@@ -53,18 +52,18 @@ fn creating_runs_once_on_the_worker_with_the_name_as_it_was_submitted() {
     let (wanted, result) = finished(&mut name);
     assert_eq!(wanted, "New folder");
     assert_eq!(result.unwrap(), PathBuf::from("/home/deck/New folder (2)"));
-    assert!(!name.creating());
+    assert!(!name.busy());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
 #[test]
 fn a_crash_while_creating_is_an_error_not_a_hang() {
     let mut name = NameApp::create(PathBuf::from("/home/deck"), false);
-    name.creating_with(Arc::new(|| {}), |_: &Path, _: &str, _| panic!("boom"));
+    name.start_with(Arc::new(|| {}), |_: &Path, _: &str| panic!("boom"));
     let (wanted, result) = finished(&mut name);
     assert_eq!(wanted, "New file.txt");
     assert_eq!(
         result.unwrap_err().to_string(),
-        "Couldn't create New file.txt: creating it crashed"
+        "Couldn't create New file.txt: it crashed"
     );
 }

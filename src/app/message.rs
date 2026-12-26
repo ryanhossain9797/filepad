@@ -58,7 +58,7 @@ impl Filepad {
                 };
                 match (answer, message.pending) {
                     (Answer::Cancel, _) => {}
-                    (Answer::Run, Pending::Run(program)) => self.launch(&program),
+                    (Answer::Run, Pending::Run(program)) => self.launch(program),
                 }
             }
         }

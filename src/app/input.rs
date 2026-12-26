@@ -61,6 +61,10 @@ impl Filepad {
                 self.on_message(outcome);
                 return;
             }
+            Screen::Browser(Overlay::Working(_)) => {
+                self.working_input(input);
+                return;
+            }
             Screen::Browser(Overlay::None) | Screen::App(_) => {}
         }
         if self.moving.is_some() {

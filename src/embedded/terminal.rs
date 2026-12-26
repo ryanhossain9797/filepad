@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -100,16 +99,16 @@ impl Terminal {
         shell::cwd(pid)
     }
 
-    pub fn moved_from(&self, dir: &Path) -> Option<PathBuf> {
+    pub fn moved_from(&self, resolved: &Path) -> Option<PathBuf> {
         let cwd = self.cwd()?;
-        (!same_dir(&cwd, dir) && cwd.is_dir()).then_some(cwd)
+        (cwd != resolved && !shell::deleted(&cwd)).then_some(cwd)
     }
 
-    pub fn cd(&mut self, dir: &Path) -> Result<(), Stayed> {
+    pub fn cd(&mut self, dir: &Path, resolved: &Path) -> Result<(), Stayed> {
         if self.session.is_none() {
             return Err(Stayed::NoShell);
         }
-        if self.cwd().is_none_or(|cwd| same_dir(&cwd, dir)) {
+        if self.cwd().is_none_or(|cwd| cwd == resolved) {
             return Ok(());
         }
         self.type_line(shell::cd_keys(dir))
@@ -200,10 +199,6 @@ impl Terminal {
             );
         });
     }
-}
-
-fn same_dir(a: &Path, b: &Path) -> bool {
-    a == b || fs::canonicalize(a).ok() == fs::canonicalize(b).ok()
 }
 
 #[cfg(test)]

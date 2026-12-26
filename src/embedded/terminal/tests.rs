@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use egui_term::BackendCommand;
 
-use super::{Stayed, Terminal, paste_bytes, same_dir};
+use super::{Stayed, Terminal, paste_bytes};
 use crate::platform::shell::at_prompt;
 
 fn eventually(what: &str, mut done: impl FnMut() -> bool) {
@@ -13,6 +13,10 @@ fn eventually(what: &str, mut done: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    fs::canonicalize(a).ok() == fs::canonicalize(b).ok()
 }
 
 fn pid(terminal: &Terminal) -> u32 {
@@ -42,32 +46,43 @@ fn started_in(dir: &Path) -> Terminal {
 }
 
 #[test]
-fn symlinked_folders_count_as_the_same() {
+fn a_folder_reached_through_a_link_is_the_same_and_a_deleted_one_never_moves_the_files() {
     let tmp = tempfile::tempdir().unwrap();
-    let real = tmp.path().join("real");
+    let real = fs::canonicalize(tmp.path()).unwrap().join("real");
     fs::create_dir(&real).unwrap();
-    std::os::unix::fs::symlink(&real, tmp.path().join("link")).unwrap();
-    assert!(same_dir(&real, &tmp.path().join("link")));
-    assert!(!same_dir(&real, tmp.path()));
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let mut terminal = started_in(&link);
+    assert_eq!(terminal.cwd(), Some(real.clone()));
+    assert!(terminal.moved_from(&real).is_none());
+    assert_eq!(terminal.cd(&link, &real), Ok(()));
+    let gone = real.join("gone");
+    fs::create_dir(&gone).unwrap();
+    type_keys(&mut terminal, "cd gone && rmdir ../gone\r");
+    eventually("the shell's folder to be deleted", || {
+        terminal
+            .cwd()
+            .is_some_and(|cwd| crate::platform::shell::deleted(&cwd))
+            && !gone.exists()
+    });
+    assert!(terminal.moved_from(&real).is_none());
+    terminal.exit();
 }
 
 #[test]
 fn the_shell_follows_cd_and_exit_ends_it() {
     let tmp = tempfile::tempdir().unwrap();
-    let other = tmp.path().join("it's here");
+    let here = fs::canonicalize(tmp.path()).unwrap();
+    let other = here.join("it's here");
     fs::create_dir(&other).unwrap();
-    let mut terminal = started_in(tmp.path());
-    assert!(terminal.moved_from(tmp.path()).is_none());
+    let mut terminal = started_in(&here);
+    assert!(terminal.moved_from(&here).is_none());
 
-    assert_eq!(terminal.cd(&other), Ok(()));
+    assert_eq!(terminal.cd(&other, &other), Ok(()));
     eventually("the cd", || {
         terminal.cwd().is_some_and(|cwd| same_dir(&cwd, &other))
     });
-    assert!(
-        terminal
-            .moved_from(tmp.path())
-            .is_some_and(|dir| same_dir(&dir, &other))
-    );
+    assert_eq!(terminal.moved_from(&here), Some(other.clone()));
 
     let pid = pid(&terminal);
     terminal.exit();
@@ -97,7 +112,7 @@ fn cd_waits_while_a_program_is_running() {
     type_keys(&mut terminal, "sleep 3\r");
     eventually("sleep to start", || !at_prompt(pid));
     let other = tempfile::tempdir().unwrap();
-    assert_eq!(terminal.cd(other.path()), Err(Stayed::Busy));
+    assert_eq!(terminal.cd(other.path(), other.path()), Err(Stayed::Busy));
     eventually("sleep to end", || at_prompt(pid));
     type_keys(&mut terminal, "pwd > seen\r");
     let seen = tmp.path().join("seen");
@@ -214,7 +229,7 @@ fn a_folder_name_never_types_commands_into_the_shell() {
     let odd = tmp.path().join(name);
     fs::create_dir(&odd).unwrap();
     let mut terminal = started_in(tmp.path());
-    assert_eq!(terminal.cd(&odd), Err(Stayed::OddName));
+    assert_eq!(terminal.cd(&odd, &odd), Err(Stayed::OddName));
     type_keys(&mut terminal, "touch done\r");
     eventually("the shell to run the next command", || {
         tmp.path().join("done").exists()
@@ -235,5 +250,8 @@ fn running_a_script_without_a_shell_is_refused() {
 #[test]
 fn moving_a_terminal_without_a_shell_is_refused() {
     let mut terminal = Terminal::new();
-    assert_eq!(terminal.cd(Path::new("/tmp")), Err(Stayed::NoShell));
+    assert_eq!(
+        terminal.cd(Path::new("/tmp"), Path::new("/tmp")),
+        Err(Stayed::NoShell)
+    );
 }

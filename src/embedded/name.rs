@@ -47,10 +47,10 @@ pub struct NameApp {
     pub text: String,
     pub select_chars: Option<usize>,
     pub error: Option<String>,
-    creating: Option<Creating>,
+    busy: Option<Busy>,
 }
 
-struct Creating {
+struct Busy {
     job: Job<(), Result<PathBuf, NameError>>,
     wanted: String,
     since: Instant,
@@ -68,7 +68,7 @@ impl NameApp {
             dir: from.parent().map_or_default(PathBuf::from),
             purpose: Purpose::Rename { from, name },
             error: None,
-            creating: None,
+            busy: None,
         }
     }
 
@@ -79,7 +79,7 @@ impl NameApp {
             dir: folder,
             purpose: Purpose::Label { label },
             error: None,
-            creating: None,
+            busy: None,
         }
     }
 
@@ -95,55 +95,77 @@ impl NameApp {
             dir,
             text: text.to_owned(),
             error: None,
-            creating: None,
+            busy: None,
         }
     }
 
-    pub fn start_creating(&mut self, wake: Wake) {
-        self.creating_with(wake, ops::create);
+    pub fn start(&mut self, wake: Wake) {
+        match &self.purpose {
+            Purpose::Rename { from, .. } => {
+                let from = from.clone();
+                self.start_with(wake, move |_, name| ops::rename(&from, name));
+            }
+            Purpose::NewFile => self.start_with(wake, |dir, name| ops::create(dir, name, false)),
+            Purpose::NewFolder => self.start_with(wake, |dir, name| ops::create(dir, name, true)),
+            Purpose::Compress { .. } => self.start_with(wake, ops::available),
+            Purpose::Label { .. } | Purpose::Password { .. } => {}
+        }
     }
 
-    pub fn creating_with(
+    pub fn start_with(
         &mut self,
         wake: Wake,
-        create: impl FnOnce(&Path, &str, bool) -> Result<PathBuf, NameError> + Send + 'static,
+        work: impl FnOnce(&Path, &str) -> Result<PathBuf, NameError> + Send + 'static,
     ) {
-        if self.creating.is_some() {
+        if self.busy.is_some() {
             return;
         }
-        let folder = matches!(self.purpose, Purpose::NewFolder);
         let (dir, wanted) = (self.dir.clone(), self.text.clone());
         let name = wanted.clone();
-        let crashed = format!("Couldn't create {wanted}: creating it crashed");
+        let crashed = format!("Couldn't {} {wanted}: it crashed", self.verb());
         let job = Job::spawn(
-            "name-create",
+            "name-submit",
             wake,
-            move |_, _| create(&dir, &name, folder),
+            move |_, _| work(&dir, &name),
             move || Err(NameError::Io(io::Error::other(crashed))),
         );
         self.error = None;
-        self.creating = Some(Creating {
+        self.busy = Some(Busy {
             job,
             wanted,
             since: Instant::now(),
         });
     }
 
-    pub fn creating(&self) -> bool {
-        self.creating.is_some()
+    fn verb(&self) -> &'static str {
+        match self.purpose {
+            Purpose::Rename { .. } => "rename to",
+            Purpose::Compress { .. } => "check",
+            _ => "create",
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy.is_some()
     }
 
     pub fn note(&self) -> Option<String> {
-        self.creating
+        let busy = self
+            .busy
             .as_ref()
-            .filter(|creating| creating.since.elapsed() >= super::mover::SHOW_AFTER)
-            .map(|creating| format!("Creating {}…", creating.wanted))
+            .filter(|busy| busy.since.elapsed() >= super::mover::SHOW_AFTER)?;
+        let verb = match self.purpose {
+            Purpose::Rename { .. } => "Renaming to",
+            Purpose::Compress { .. } => "Checking",
+            _ => "Creating",
+        };
+        Some(format!("{verb} {}…", busy.wanted))
     }
 
     pub fn poll(&mut self) -> Option<(String, Result<PathBuf, NameError>)> {
-        let result = self.creating.as_ref()?.job.result()?;
-        let creating = self.creating.take()?;
-        Some((creating.wanted, result))
+        let result = self.busy.as_ref()?.job.result()?;
+        let busy = self.busy.take()?;
+        Some((busy.wanted, result))
     }
 
     pub fn edited(&mut self) {
@@ -174,7 +196,7 @@ impl NameApp {
             purpose: Purpose::Compress { items, title },
             dir,
             error: None,
-            creating: None,
+            busy: None,
         }
     }
 
@@ -188,7 +210,7 @@ impl NameApp {
                 archive,
                 reveal: false,
             },
-            creating: None,
+            busy: None,
         }
     }
 

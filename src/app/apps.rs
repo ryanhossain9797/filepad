@@ -34,7 +34,10 @@ impl Filepad {
             self.show_error(why);
             return false;
         }
-        if let Err(stayed) = self.terminal.cd(self.browser.cwd()) {
+        if let Err(stayed) = self
+            .terminal
+            .cd(self.browser.cwd(), self.browser.resolved())
+        {
             let dir = self.terminal.cwd().unwrap_or_default();
             let reason = match stayed {
                 Stayed::Busy => "A program is running in the terminal",
@@ -82,7 +85,7 @@ impl Filepad {
                 self.notice = self.notice.take().or(notice);
             }
             EmbeddedApp::Terminal => {
-                if let Some(dir) = self.terminal.moved_from(self.browser.cwd()) {
+                if let Some(dir) = self.terminal.moved_from(self.browser.resolved()) {
                     self.open(dir, None);
                 }
             }
@@ -213,11 +216,15 @@ impl Filepad {
     }
 
     pub(super) fn poll_jobs(&mut self, ctx: &egui::Context) {
+        if self.poll_working() {
+            ctx.request_repaint();
+            return;
+        }
         let changed = match &mut self.screen {
             Screen::App(session) => match &mut session.app {
                 EmbeddedApp::Name(name) => match name.poll() {
                     Some((wanted, result)) => {
-                        self.created(&wanted, result);
+                        self.submitted(&wanted, result);
                         true
                     }
                     None => false,
@@ -242,7 +249,7 @@ impl Filepad {
     fn handle_app(&mut self, handled: Handled, ctx: &egui::Context) {
         if let Handled::Name(control) = handled
             && control != name::Control::Keyboard
-            && matches!(self.app(), Some(EmbeddedApp::Name(app)) if app.creating())
+            && matches!(self.app(), Some(EmbeddedApp::Name(app)) if app.busy())
         {
             return;
         }
@@ -329,48 +336,48 @@ impl Filepad {
         let Some(EmbeddedApp::Name(app)) = self.app_mut() else {
             return;
         };
-        let result = match &app.purpose {
-            Purpose::Rename { name, .. } if app.text == *name => {
-                self.close_app();
-                return;
-            }
-            Purpose::Rename { from, name } => ops::rename(from, &app.text)
-                .map(|to| (to, format!("Renamed {name} to {}", app.text))),
+        match &app.purpose {
+            Purpose::Rename { name, .. } if app.text == *name => self.close_app(),
             Purpose::Label { .. } => {
                 let (folder, text) = (app.dir.clone(), app.text.clone());
                 self.close_app();
                 self.label_folder(&folder, &text);
-                return;
             }
-            Purpose::NewFile | Purpose::NewFolder => {
-                app.start_creating(embedded::wake(ctx));
+            Purpose::Password { .. } => {}
+            Purpose::Rename { .. }
+            | Purpose::NewFile
+            | Purpose::NewFolder
+            | Purpose::Compress { .. } => {
+                app.start(embedded::wake(ctx));
                 ctx.request_repaint_after(mover::SHOW_AFTER);
-                return;
             }
-            Purpose::Password { .. } => return,
-            Purpose::Compress { items, .. } => match ops::available(&app.dir, &app.text) {
-                Ok(to) => {
-                    let items = items.clone();
-                    self.close_app();
-                    self.start(Operation::Compress { items, to });
-                    return;
-                }
-                Err(why) => Err(why),
-            },
-        };
-        self.named(result);
+        }
     }
 
-    fn created(&mut self, wanted: &str, result: Result<PathBuf, ops::NameError>) {
-        self.named(result.map(|path| {
-            let created = display_name(&path);
-            let text = if created == wanted {
-                format!("Created {created}")
-            } else {
-                format!("Created {created} ({wanted} was taken)")
-            };
-            (path, text)
-        }));
+    fn submitted(&mut self, wanted: &str, result: Result<PathBuf, ops::NameError>) {
+        let Some(EmbeddedApp::Name(app)) = self.app() else {
+            return;
+        };
+        match (&app.purpose, result) {
+            (Purpose::Compress { items, .. }, Ok(to)) => {
+                let items = items.clone();
+                self.close_app();
+                self.start(Operation::Compress { items, to });
+            }
+            (Purpose::Rename { name, .. }, result) => {
+                let text = format!("Renamed {name} to {wanted}");
+                self.named(result.map(|to| (to, text)));
+            }
+            (_, result) => self.named(result.map(|path| {
+                let created = display_name(&path);
+                let text = if created == wanted {
+                    format!("Created {created}")
+                } else {
+                    format!("Created {created} ({wanted} was taken)")
+                };
+                (path, text)
+            })),
+        }
     }
 
     fn named(&mut self, result: Result<(PathBuf, String), ops::NameError>) {

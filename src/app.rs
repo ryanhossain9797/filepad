@@ -12,6 +12,7 @@ pub mod staging;
 mod storage;
 mod updates;
 mod view;
+mod working;
 
 use std::collections::HashSet;
 use std::io;
@@ -28,6 +29,7 @@ use self::item_menu::ItemMenu;
 use self::message::Message;
 use self::sidebar::FolderAction;
 use self::staging::{StageAction, StageOp, Staged};
+use self::working::Working;
 use crate::dev::Tools;
 use crate::embedded::mover::Ended;
 use crate::embedded::player::{Video, engine::Event};
@@ -91,6 +93,7 @@ enum Overlay {
         popup: Popup<FolderAction>,
     },
     Message(Message),
+    Working(Working),
 }
 
 struct Session {
@@ -365,6 +368,7 @@ impl Filepad {
         match &self.screen {
             Screen::App(_) => true,
             Screen::Browser(Overlay::Item(menu)) => !menu.shown(),
+            Screen::Browser(Overlay::Working(working)) => !working.shown(),
             Screen::Browser(_) => false,
         }
     }
@@ -660,6 +664,7 @@ impl eframe::App for Filepad {
                     Screen::Browser(Overlay::Drive { .. }) => self.drive_popup(ui),
                     Screen::Browser(Overlay::Folder { .. }) => self.folder_popup(ui),
                     Screen::Browser(Overlay::Message(_)) => self.message_popup(ui),
+                    Screen::Browser(Overlay::Working(_)) => self.working_popup(ui),
                     _ => {}
                 }
             }

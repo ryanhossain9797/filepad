@@ -225,7 +225,7 @@ impl Filepad {
         match action {
             ItemAction::AddToSidebar => {
                 self.leave_select_mode();
-                self.add_folder(one.path.clone());
+                self.add_folder(one.path.clone(), one.kind == Kind::Folder);
             }
             ItemAction::Rename => {
                 let app =
@@ -246,14 +246,29 @@ impl Filepad {
                 self.leave_select_mode();
             }
             ItemAction::MakeExecutable => {
-                match ops::make_executable(&one.path) {
-                    Ok(()) => self.show_info(format!("Made {} executable", one.name)),
-                    Err(why) => {
-                        self.show_error(format!("Couldn't make {} executable: {why}", one.name));
-                    }
-                }
                 self.leave_select_mode();
-                self.reload();
+                let (path, name) = (one.path.clone(), one.name.clone());
+                let crashed = format!("Couldn't make {name} executable: it crashed");
+                self.work(
+                    path.clone(),
+                    &one.name,
+                    "Making it executable",
+                    crashed,
+                    move || {
+                        let made = ops::make_executable(&path);
+                        Box::new(move |app: &mut Filepad| {
+                            match made {
+                                Ok(()) => app.show_info(format!("Made {name} executable")),
+                                Err(why) => {
+                                    app.show_error(format!(
+                                        "Couldn't make {name} executable: {why}"
+                                    ));
+                                }
+                            }
+                            app.reload();
+                        })
+                    },
+                );
             }
             ItemAction::Play => {
                 match self.video.open(

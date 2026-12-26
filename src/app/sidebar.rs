@@ -276,9 +276,9 @@ impl Filepad {
         }
     }
 
-    pub(super) fn add_folder(&mut self, path: PathBuf) {
+    pub(super) fn add_folder(&mut self, path: PathBuf, folder: bool) {
         let name = own_name(&path);
-        if !path.is_dir() {
+        if !folder {
             self.show_error(format!("{name} isn't a folder"));
             return;
         }
