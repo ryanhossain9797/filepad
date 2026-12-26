@@ -244,7 +244,13 @@ fn a_close_or_quit_finishes_only_after_its_save_succeeds() {
 
     let (mut editor, _gate, release) = held_save(tmp.path());
     assert_eq!(editor.run(Control::Save), Outcome::Stay);
-    assert_eq!(editor.run(Control::Close), Outcome::Stay);
+    assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    assert_eq!(editor.question().as_deref(), Some("Saving file…"));
+    assert_eq!(
+        editor.controls(),
+        [Control::Save, Control::Discard, Control::Cancel]
+    );
+    assert!(!editor.typing());
     release.send(()).unwrap();
     assert_eq!(
         finish(&mut editor),
@@ -262,21 +268,33 @@ fn a_close_or_quit_finishes_only_after_its_save_succeeds() {
         Outcome::Busy("Still saving file".into())
     );
     assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    assert_eq!(
+        editor.question().as_deref(),
+        Some("Save the changes to file?")
+    );
     assert!(matches!(editor.quit(), Quit::Asked(why) if why.contains("before quitting")));
     release.send(()).unwrap();
-    assert_eq!(
-        finish(&mut editor),
-        Some(Outcome::Saved("Saved file".into()))
-    );
+    assert_eq!(finish(&mut editor), Some(Outcome::Asked));
     assert_eq!(
         editor.question().as_deref(),
         Some("Save the changes to file?")
     );
     assert!(editor.is_dirty());
+
+    let (mut editor, _gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    assert_eq!(editor.back(), Outcome::Asked);
+    assert_eq!(editor.back(), Outcome::Resumed);
+    assert!(editor.typing());
+    release.send(()).unwrap();
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Saved("Saved file".into()))
+    );
 }
 
 #[test]
-fn a_failed_quit_save_stays_open_and_forgets_the_quit() {
+fn a_failed_quit_save_stays_open_and_discard_still_quits() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut editor, _gate, release) = held_save(tmp.path());
     assert_eq!(editor.run(Control::Close), Outcome::Asked);
@@ -288,9 +306,13 @@ fn a_failed_quit_save_stays_open_and_forgets_the_quit() {
     release.send(()).unwrap();
     assert!(matches!(finish(&mut editor), Some(Outcome::Failed(_))));
     assert_eq!(
+        editor.question().as_deref(),
+        Some("Save the changes to file?")
+    );
+    assert_eq!(
         editor.run(Control::Discard),
         Outcome::Close {
-            closing: Closing::Screen,
+            closing: Closing::Quit,
             saved: None
         }
     );
@@ -543,10 +565,7 @@ fn closing_or_quitting_after_undoing_back_to_the_saved_text_waits_for_the_save()
     assert_eq!(editor.run(Control::Cancel), Outcome::Resumed);
     assert!(matches!(editor.quit(), Quit::Asked(_)));
     release.send(()).unwrap();
-    assert_eq!(
-        finish(&mut editor),
-        Some(Outcome::Saved("Saved file".into()))
-    );
+    assert_eq!(finish(&mut editor), Some(Outcome::Asked));
     assert_eq!(
         fs::read_to_string(tmp.path().join("notes.txt")).unwrap(),
         "saved and more"

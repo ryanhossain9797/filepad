@@ -161,7 +161,6 @@ pub fn write(draft: &Draft) -> Result<(), Error> {
 struct Saving {
     job: Job<(), Result<(), Error>>,
     text: String,
-    then: Option<Closing>,
 }
 
 pub struct Editor {
@@ -246,7 +245,7 @@ impl Editor {
                 self.saved = saving.text;
                 self.read_only = false;
                 let saved = format!("Saved {}", self.name);
-                match saving.then {
+                match self.closing {
                     Some(closing) if !self.is_dirty() => {
                         self.closing = None;
                         Some(Outcome::Close {
@@ -303,13 +302,12 @@ impl Editor {
     }
 
     pub fn question(&self) -> Option<String> {
-        match (self.closing, &self.saving) {
-            (None, _) => None,
-            (Some(_), Some(saving)) if saving.then.is_some() => {
-                Some(format!("Saving {}…", self.name))
-            }
-            (Some(_), _) => Some(format!("Save the changes to {}?", self.name)),
-        }
+        self.closing?;
+        Some(if self.saving_current() {
+            format!("Saving {}…", self.name)
+        } else {
+            format!("Save the changes to {}?", self.name)
+        })
     }
 
     fn saving_current(&self) -> bool {
@@ -326,10 +324,8 @@ impl Editor {
         match control {
             Control::Save => self.save(),
             Control::Close if self.saving_current() => {
-                if let Some(saving) = &mut self.saving {
-                    saving.then.get_or_insert(Closing::Screen);
-                }
-                Outcome::Stay
+                self.closing = Some(Closing::Screen);
+                Outcome::Asked
             }
             Control::Close => self.ask(Closing::Screen),
             Control::Discard if self.saving.is_some() => self.still_saving(),
@@ -339,9 +335,6 @@ impl Editor {
             },
             Control::Cancel => {
                 self.closing = None;
-                if let Some(saving) = &mut self.saving {
-                    saving.then = None;
-                }
                 Outcome::Resumed
             }
             Control::Keyboard => Outcome::Keyboard,
@@ -355,9 +348,6 @@ impl Editor {
         if self.saving.is_some() {
             if !self.saving_current() {
                 return self.still_saving();
-            }
-            if let (Some(saving), Some(closing)) = (&mut self.saving, self.closing) {
-                saving.then = Some(closing);
             }
             return Outcome::Stay;
         }
@@ -378,7 +368,6 @@ impl Editor {
         self.saving = Some(Saving {
             job,
             text: self.text.clone(),
-            then: self.closing,
         });
         Outcome::Stay
     }
@@ -393,9 +382,7 @@ impl Editor {
 
     pub fn quit(&mut self) -> Quit {
         if self.saving_current() {
-            if let Some(saving) = &mut self.saving {
-                saving.then = Some(Closing::Quit);
-            }
+            self.closing = Some(Closing::Quit);
             return Quit::Asked(format!(
                 "Saving {}. Filepad quits once it's saved",
                 self.name
