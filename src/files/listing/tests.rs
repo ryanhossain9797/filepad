@@ -114,3 +114,29 @@ fn the_watch_is_live_before_the_folder_is_read() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn listing_the_trash_watches_its_info_folder() {
+    crate::files::trash::tests::in_own_trash(
+        "files::listing::tests::listing_the_trash_watches_its_info_folder",
+        |_| {
+            let info = crate::files::trash::home().join("info");
+            fs::create_dir_all(&info).unwrap();
+            let lister = Lister::spawn(egui::Context::default());
+            lister.request_trash(1);
+            let listed = wait(&lister);
+            assert_eq!(listed.id, 1);
+            assert!(listed.result.is_ok());
+            assert!(!lister.take_changed());
+            fs::write(info.join("x.trashinfo"), "[Trash Info]\n").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !lister.take_changed() {
+                assert!(
+                    Instant::now() < deadline,
+                    "the trash change was never noticed"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        },
+    );
+}
