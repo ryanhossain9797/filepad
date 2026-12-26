@@ -17,12 +17,18 @@ use self::updater::Updater;
 use self::viewer::Viewer;
 use crate::ui::keyboard::{self, Keyboard, Meta, Press};
 use crate::ui::widgets::{self, Icon, Marquee};
+use crate::worker::Wake;
 
 pub type Button = (Icon, &'static str);
 
 pub const CANCEL: Button = (Icon::Back, "Cancel");
 pub const CLOSE: Button = (Icon::Back, "Close");
 pub const KEYBOARD: Button = (Icon::Keyboard, "Keyboard");
+
+pub fn wake(ctx: &egui::Context) -> Wake {
+    let ctx = ctx.clone();
+    std::sync::Arc::new(move || ctx.request_repaint())
+}
 
 pub enum EmbeddedApp {
     Name(NameApp),

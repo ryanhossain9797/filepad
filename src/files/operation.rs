@@ -11,7 +11,6 @@ use crate::files::archive;
 use crate::files::entries;
 use crate::files::ops::{self, Conflict};
 use crate::files::trash;
-use crate::update::{self, Release};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -46,8 +45,6 @@ pub enum Error {
         "Something went wrong inside Filepad while working on {subject}, so it stopped and may have left a partial copy"
     )]
     Crashed { subject: String },
-    #[error("Couldn't update Filepad: {0}")]
-    Update(String),
     #[error("Cancelled {0}")]
     Cancelled(String),
     #[error("Extracted {done} of {total}. {first}{}", more_failed(*.more))]
@@ -107,10 +104,6 @@ pub enum Operation {
         items: Vec<PathBuf>,
         to: PathBuf,
     },
-    Update {
-        release: Release,
-        target: PathBuf,
-    },
 }
 
 impl Operation {
@@ -128,7 +121,6 @@ impl Operation {
             }
             Operation::Extract { archives, .. } => archives.iter().map(|p| name(p)).collect(),
             Operation::Compress { to, .. } => vec![name(to)],
-            Operation::Update { target, .. } => vec![name(target)],
         }
     }
 
@@ -152,7 +144,6 @@ impl Operation {
             Operation::Move { pairs, .. } => format!("Moving {subject} to {}", into(pairs)),
             Operation::Extract { .. } => format!("Extracting {subject}"),
             Operation::Compress { to, .. } => format!("Compressing {subject} into {}", name(to)),
-            Operation::Update { release, .. } => format!("Updating Filepad to {}", release.version),
         }
     }
 
@@ -165,7 +156,6 @@ impl Operation {
             Operation::Move { .. } => "moving",
             Operation::Extract { .. } => "extracting",
             Operation::Compress { .. } => "compressing",
-            Operation::Update { .. } => "updating",
         }
     }
 
@@ -199,8 +189,7 @@ impl Operation {
             Operation::Trash(_)
             | Operation::Delete(_)
             | Operation::Restore(_)
-            | Operation::Purge(_)
-            | Operation::Update { .. } => None,
+            | Operation::Purge(_) => None,
             Operation::Copy { pairs, .. } | Operation::Move { pairs, .. } => {
                 pairs.first().and_then(|(_, to)| to.parent())
             }
@@ -282,39 +271,6 @@ impl Operation {
                     }
                 }
             }
-            Operation::Update { release, target } => {
-                report.item(0, State::Working);
-                let installed = update::install::install(
-                    release,
-                    target,
-                    &update::install::Https,
-                    update::install::KEYS,
-                    report,
-                );
-                updated(release, installed, report)
-            }
-        }
-    }
-}
-
-fn updated(
-    release: &Release,
-    installed: Result<(), update::install::Error>,
-    report: &mut dyn Report,
-) -> Result<String, Error> {
-    match installed {
-        Ok(()) => {
-            report.item(0, State::Done);
-            Ok(format!("Updated to Filepad {}", release.version))
-        }
-        Err(why) => {
-            let cancelled = why.is_cancelled();
-            report.item(0, failed(cancelled, why.to_string()));
-            Err(if cancelled {
-                Error::Cancelled(String::new())
-            } else {
-                Error::Update(why.to_string())
-            })
         }
     }
 }
@@ -336,9 +292,7 @@ impl Error {
             | Error::Copy { source, .. }
             | Error::Move { source, .. }
             | Error::Sync { source, .. } => source.to_string(),
-            Error::Restore { why, .. } | Error::Purge { why, .. } | Error::Update(why) => {
-                why.clone()
-            }
+            Error::Restore { why, .. } | Error::Purge { why, .. } => why.clone(),
             Error::Compress { source, .. } | Error::Extract { source, .. } => source.to_string(),
             other => other.to_string(),
         }
@@ -356,7 +310,6 @@ impl Error {
                 archive_nameless(source)
             }
             Error::Crashed { .. } => "crashed".to_owned(),
-            Error::Update(why) => why.clone(),
             Error::Cancelled(_) => "cancelled".to_owned(),
             Error::SomeExtracted {
                 done, total, first, ..

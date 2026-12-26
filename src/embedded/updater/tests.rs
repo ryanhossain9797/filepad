@@ -1,7 +1,13 @@
+use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
-use super::{Control, Outcome, Phase, Updater, amount, progress};
+use super::{Control, Finished, Outcome, Phase, Updater, amount, progress};
+use crate::files::ops;
 use crate::update::Release;
+use crate::update::install::Error;
+use crate::worker::{Job, Outbox, Stop};
 
 fn updater(target: Option<&str>, skipped: bool, phase: Phase) -> Updater {
     Updater {
@@ -131,4 +137,108 @@ fn the_controls_skip_restart_or_close() {
     assert_eq!(updater.run(Control::Close, &ctx), Outcome::Close);
     assert_eq!(updater.run(Control::Later, &ctx), Outcome::Close);
     assert_eq!(updater.run(Control::Restart, &ctx), Outcome::Restart);
+}
+
+fn controlled(
+    run: impl FnOnce(&Outbox<(u64, u64), Result<(), Error>>, &Stop) -> Result<(), Error>
+    + Send
+    + 'static,
+) -> Updater {
+    updater(
+        APP,
+        false,
+        Phase::Updating {
+            job: Job::spawn("test-update", Arc::new(|| {}), run, || Err(Error::Crashed)),
+            bytes: (0, 0),
+            stopping: false,
+        },
+    )
+}
+
+fn settle(updater: &mut Updater) -> Option<Finished> {
+    let started = Instant::now();
+    while updater.updating() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the update never finished"
+        );
+        if let Some(finished) = updater.poll() {
+            return Some(finished);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    None
+}
+
+#[test]
+fn a_controlled_update_shows_its_progress_then_installs() {
+    let (go, wait) = mpsc::channel::<()>();
+    let mut updater = controlled(move |outbox, _| {
+        outbox.send((5, 10));
+        wait.recv().unwrap();
+        Ok(())
+    });
+    let started = Instant::now();
+    while !matches!(updater.phase, Phase::Updating { bytes: (5, 10), .. }) {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "no progress arrived"
+        );
+        assert!(updater.poll().is_none());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(updater.lines().1, progress((5, 10)));
+    go.send(()).unwrap();
+    assert!(matches!(settle(&mut updater), Some(Finished::Installed)));
+    assert!(matches!(updater.phase, Phase::Installed));
+    assert_eq!(updater.controls(), [Control::Restart, Control::Later]);
+}
+
+#[test]
+fn a_stopped_update_returns_to_the_offer() {
+    let (go, wait) = mpsc::channel::<()>();
+    let mut updater = controlled(move |_, stop| {
+        wait.recv().unwrap();
+        if stop.requested() {
+            return Err(Error::Io(io::Error::other(ops::Cancelled)));
+        }
+        Ok(())
+    });
+    assert_eq!(updater.back(), Outcome::Stay);
+    assert!(matches!(
+        updater.phase,
+        Phase::Updating { stopping: true, .. }
+    ));
+    assert_eq!(updater.controls(), []);
+    go.send(()).unwrap();
+    assert!(settle(&mut updater).is_none());
+    assert!(matches!(updater.phase, Phase::Offer));
+}
+
+#[test]
+fn a_late_stop_keeps_a_finished_install() {
+    let (go, wait) = mpsc::channel::<()>();
+    let mut updater = controlled(move |_, _| {
+        wait.recv().unwrap();
+        Ok(())
+    });
+    updater.back();
+    go.send(()).unwrap();
+    assert!(matches!(settle(&mut updater), Some(Finished::Installed)));
+}
+
+#[test]
+fn a_failure_with_stop_pressed_still_reads_as_the_failure() {
+    let (go, wait) = mpsc::channel::<()>();
+    let mut updater = controlled(move |_, _| {
+        wait.recv().unwrap();
+        Err(Error::BadChecksum)
+    });
+    updater.back();
+    go.send(()).unwrap();
+    assert!(settle(&mut updater).is_none());
+    let Phase::Failed(why) = &updater.phase else {
+        panic!("the failure was lost");
+    };
+    assert_eq!(why, "the download doesn't match its signed checksum");
 }

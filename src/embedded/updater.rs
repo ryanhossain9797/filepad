@@ -2,11 +2,12 @@ use std::path::PathBuf;
 
 use egui::{Align, Label, Layout, RichText, Sense, Ui, vec2};
 
-use super::{Button, CANCEL, CLOSE};
+use super::{Button, CANCEL, CLOSE, wake};
 use crate::files::entries::format_size;
-use crate::files::operation::{Error, Event, Operation, Task};
 use crate::ui::widgets::{self, Icon};
+use crate::update::install::{self, Install};
 use crate::update::{OWN, RELEASES, Release};
+use crate::worker::Message;
 
 const COLUMN: f32 = 640.0;
 const RING: f32 = 200.0;
@@ -15,7 +16,7 @@ const RING_SMALLEST: f32 = 120.0;
 pub enum Phase {
     Offer,
     Updating {
-        task: Task,
+        job: Install,
         bytes: (u64, u64),
         stopping: bool,
     },
@@ -136,44 +137,39 @@ impl Updater {
         let Some(target) = self.target.clone() else {
             return;
         };
-        let operation = Operation::Update {
-            release: self.release.clone(),
-            target,
-        };
         self.phase = Phase::Updating {
-            task: Task::start(operation, ctx.clone()),
+            job: install::start(self.release.clone(), target, wake(ctx)),
             bytes: (0, 0),
             stopping: false,
         };
     }
 
     fn cancel(&mut self) {
-        if let Phase::Updating { task, stopping, .. } = &mut self.phase {
-            task.cancel();
+        if let Phase::Updating { job, stopping, .. } = &mut self.phase {
+            job.stop();
             *stopping = true;
         }
     }
 
     pub fn poll(&mut self) -> Option<Finished> {
-        let Phase::Updating { task, bytes, .. } = &mut self.phase else {
+        let Phase::Updating { job, bytes, .. } = &mut self.phase else {
             return None;
         };
-        for event in task.poll() {
-            match event {
-                Event::Bytes { done, total } => *bytes = (done, total),
-                Event::Finished(Ok(_)) => {
+        for message in job.poll() {
+            match message {
+                Message::Progress(progress) => *bytes = progress,
+                Message::Finished(Ok(())) => {
                     self.phase = Phase::Installed;
                     return Some(Finished::Installed);
                 }
-                Event::Finished(Err(Error::Cancelled(_))) => {
+                Message::Finished(Err(why)) if why.is_cancelled() => {
                     self.phase = Phase::Offer;
                     return None;
                 }
-                Event::Finished(Err(why)) => {
-                    self.phase = Phase::Failed(why.reason());
+                Message::Finished(Err(why)) => {
+                    self.phase = Phase::Failed(why.to_string());
                     return None;
                 }
-                Event::Item(..) | Event::Password { .. } => {}
             }
         }
         None

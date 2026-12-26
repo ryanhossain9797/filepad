@@ -21,11 +21,12 @@ use super::{Filepad, Focus, Overlay, Page, Screen, View};
 use crate::embedded::EmbeddedApp;
 use crate::embedded::updater::Control;
 use crate::embedded::updater::Phase;
-use crate::files::operation::{Operation, Task};
+use crate::embedded::wake;
 use crate::input::gamepad::{Gamepads, PadButton, PadEvent};
 use crate::settings::Settings;
 use crate::ui::popup::Popup;
 use crate::ui::widgets;
+use crate::worker::Job;
 
 struct Pad {
     harness: Harness<'static, Filepad>,
@@ -1653,7 +1654,12 @@ fn an_installed_update_offers_a_restart_and_keeps_the_dot() {
         panic!("Updates didn't open the updater");
     };
     updater.phase = Phase::Updating {
-        task: Task::start(Operation::Delete(Vec::new()), ctx),
+        job: Job::spawn(
+            "test-update",
+            wake(&ctx),
+            |_, _| Ok(()),
+            || Err(crate::update::install::Error::Crashed),
+        ),
         bytes: (0, 0),
         stopping: false,
     };

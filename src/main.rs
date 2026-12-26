@@ -8,6 +8,7 @@ mod platform;
 mod settings;
 mod ui;
 mod update;
+mod worker;
 
 #[cfg(test)]
 mod tests;

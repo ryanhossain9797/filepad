@@ -2,9 +2,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::task::guarded;
+use std::sync::Arc;
+
 use super::{Error, Event, Operation, State, Task};
 use crate::files::ops::Conflict;
+use crate::worker::{Message, Wake};
+
+fn quiet() -> Wake {
+    Arc::new(|| {})
+}
 
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap()
@@ -18,23 +24,23 @@ struct Ran {
 
 fn run(operation: Operation, mut passwords: Vec<&str>) -> Ran {
     let mut states = vec![State::Waiting; operation.items().len()];
-    let task = Task::start(operation, egui::Context::default());
+    let task = Task::start(operation, quiet());
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut log = Vec::new();
     loop {
-        for event in task.poll() {
-            match event {
-                Event::Bytes { .. } => {}
-                Event::Item(index, state) => {
+        for message in task.poll() {
+            match message {
+                Message::Progress(Event::Bytes { .. }) => {}
+                Message::Progress(Event::Item(index, state)) => {
                     log.push(format!("{index} {state:?}"));
                     states[index] = state;
                 }
-                Event::Password { index, wrong } => {
+                Message::Progress(Event::Password { index, wrong }) => {
                     log.push(format!("{index} asked, wrong {wrong}"));
                     let answer = (!passwords.is_empty()).then(|| passwords.remove(0).to_owned());
                     task.answer(answer);
                 }
-                Event::Finished(result) => {
+                Message::Finished(result) => {
                     return Ran {
                         result,
                         states,
@@ -173,16 +179,14 @@ fn a_partly_failed_extract_says_how_many_worked_and_why_the_first_failed() {
 }
 
 #[test]
-fn an_operation_that_panics_finishes_with_an_error() {
-    let result = guarded("photos.zip", || panic!("a bad archive"));
-    let Err(err @ Error::Crashed { .. }) = result else {
-        panic!("{result:?}");
+fn a_crash_says_what_it_may_have_left() {
+    let err = Error::Crashed {
+        subject: "photos.zip".to_owned(),
     };
     assert_eq!(
         err.to_string(),
         "Something went wrong inside Filepad while working on photos.zip, so it stopped and may have left a partial copy"
     );
-    assert_eq!(guarded("x", || Ok("done".to_owned())).unwrap(), "done");
 }
 
 struct CancelAfterFirstChunk {
@@ -254,15 +258,15 @@ fn a_cancelled_task_finishes_as_cancelled() {
             pairs: vec![(from, tmp.path().join("b.txt"))],
             conflict: Conflict::Fail,
         },
-        egui::Context::default(),
+        quiet(),
     );
     task.cancel();
     let deadline = Instant::now() + Duration::from_secs(10);
     let result = loop {
-        if let Some(Event::Finished(result)) = task
+        if let Some(Message::Finished(result)) = task
             .poll()
             .into_iter()
-            .find(|e| matches!(e, Event::Finished(_)))
+            .find(|m| matches!(m, Message::Finished(_)))
         {
             break result;
         }
@@ -679,61 +683,19 @@ fn a_stop_after_another_archive_failed_is_still_a_stop() {
     assert_eq!(left, ["bad.zip", "open.zip"]);
 }
 
-fn release() -> crate::update::Release {
-    crate::update::Release {
-        version: "9.9.9".to_owned(),
-        appimage: None,
-        sums: None,
-        signature: None,
-        highlights: Vec::new(),
-    }
-}
-
-#[test]
-fn a_failed_update_shows_its_failure_even_after_stop() {
-    let mut report = stops_when(|_, _| false);
-    report.stopped = true;
-    let result = super::updated(
-        &release(),
-        Err(crate::update::install::Error::BadChecksum),
-        &mut report,
-    );
-    let Err(Error::Update(why)) = &result else {
-        panic!("{result:?}");
-    };
-    assert_eq!(why, "the download doesn't match its signed checksum");
-    assert_eq!(
-        report.log,
-        ["0 Failed(\"the download doesn't match its signed checksum\")"]
-    );
-}
-
-#[test]
-fn a_stopped_download_is_a_stop() {
-    let mut report = stops_when(|_, _| false);
-    let stopped = std::io::Error::other(crate::files::ops::Cancelled);
-    let result = super::updated(
-        &release(),
-        Err(crate::update::install::Error::Io(stopped)),
-        &mut report,
-    );
-    assert!(result.is_err_and(|err| err.is_cancelled()));
-    assert_eq!(report.log, ["0 Waiting"]);
-}
-
 #[test]
 fn stop_while_asked_for_a_password_ends_the_extract() {
     let tmp = tempfile::tempdir().unwrap();
-    let task = Task::start(locked_and_open(tmp.path()), egui::Context::default());
+    let task = Task::start(locked_and_open(tmp.path()), quiet());
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut states = vec![State::Waiting; 2];
     let result = 'finished: loop {
-        for event in task.poll() {
-            match event {
-                Event::Item(index, state) => states[index] = state,
-                Event::Password { .. } => task.cancel(),
-                Event::Finished(result) => break 'finished result,
-                Event::Bytes { .. } => {}
+        for message in task.poll() {
+            match message {
+                Message::Progress(Event::Item(index, state)) => states[index] = state,
+                Message::Progress(Event::Password { .. }) => task.cancel(),
+                Message::Finished(result) => break 'finished result,
+                Message::Progress(Event::Bytes { .. }) => {}
             }
         }
         assert!(Instant::now() < deadline, "the prompt never let go");

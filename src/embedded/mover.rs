@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use super::{Button, CANCEL, CLOSE, KEYBOARD, NameApp, Purpose};
 use crate::files::operation::{Event, Operation, State, Task};
 use crate::ui::widgets::Icon;
+use crate::worker::Message;
 
 pub const SHOW_AFTER: Duration = Duration::from_millis(150);
 const SPEED_WINDOW: Duration = Duration::from_secs(4);
@@ -83,7 +84,7 @@ impl Mover {
         Self {
             title,
             verb,
-            task: Task::start(operation, ctx.clone()),
+            task: Task::start(operation, super::wake(ctx)),
             archives,
             items,
             bytes: (0, 0),
@@ -102,9 +103,9 @@ impl Mover {
     }
 
     pub fn poll(&mut self) -> Option<String> {
-        for event in self.task.poll() {
-            match event {
-                Event::Bytes { done, total } => {
+        for message in self.task.poll() {
+            match message {
+                Message::Progress(Event::Bytes { done, total }) => {
                     let now = Instant::now();
                     self.bytes = (done, total);
                     self.samples.push_back((now, done));
@@ -116,18 +117,19 @@ impl Mover {
                         self.samples.pop_front();
                     }
                 }
-                Event::Item(index, state) => {
+                Message::Progress(Event::Item(index, state)) => {
                     if let Some(item) = self.items.get_mut(index) {
                         item.1 = state;
                     }
                 }
-                Event::Password { .. } if matches!(self.phase, Phase::Stopping) => {}
-                Event::Password { index, wrong } => {
+                Message::Progress(Event::Password { .. })
+                    if matches!(self.phase, Phase::Stopping) => {}
+                Message::Progress(Event::Password { index, wrong }) => {
                     let archive = self.archives.get(index).cloned().unwrap_or_default();
                     self.phase = Phase::Asking(NameApp::password(archive, wrong));
                 }
-                Event::Finished(Ok(text)) => return Some(text),
-                Event::Finished(Err(err)) => self.phase = Phase::Ended(err.to_string()),
+                Message::Finished(Ok(text)) => return Some(text),
+                Message::Finished(Err(err)) => self.phase = Phase::Ended(err.to_string()),
             }
         }
         None
