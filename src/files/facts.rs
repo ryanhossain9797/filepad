@@ -52,7 +52,7 @@ impl Facts {
         }
     }
 
-    fn from_name(entry: &Entry) -> Self {
+    pub fn from_name(entry: &Entry) -> Self {
         let path = &entry.path;
         let file_type = FileType::of(path, false);
         Self {

@@ -33,6 +33,9 @@ pub(super) enum Intent {
         select: Option<PathBuf>,
         focus: Focus,
     },
+    Climb {
+        focus: Focus,
+    },
     Refresh,
 }
 
@@ -46,7 +49,7 @@ pub(super) struct Request {
 
 impl Request {
     pub fn opens(&self) -> bool {
-        matches!(self.intent, Intent::Open { .. })
+        matches!(self.intent, Intent::Open { .. } | Intent::Climb { .. })
     }
 }
 
@@ -58,8 +61,14 @@ pub(super) struct Cursor {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Refresh {
     Skip,
-    Climb(PathBuf),
     List,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Failed {
+    Report,
+    Recover,
+    Climb(PathBuf),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -177,7 +186,12 @@ impl Browser {
         self.issue(dir, trash, Intent::Open { select, focus }, now);
     }
 
-    pub fn refresh(&mut self, now: Instant, mut exists: impl FnMut(&Path) -> bool) -> Refresh {
+    pub fn climb(&mut self, dir: PathBuf, focus: Focus, now: Instant) {
+        self.mount = None;
+        self.issue(dir, false, Intent::Climb { focus }, now);
+    }
+
+    pub fn refresh(&mut self, now: Instant) -> Refresh {
         match &self.pending {
             Some(request) if request.opens() => return Refresh::Skip,
             Some(_) => {
@@ -190,11 +204,6 @@ impl Browser {
             return Refresh::Skip;
         }
         let trash = self.in_trash();
-        if !trash && !exists(&self.dir) {
-            let mut dir = self.dir.clone();
-            while !exists(&dir) && dir.pop() {}
-            return Refresh::Climb(dir);
-        }
         self.issue(self.dir.clone(), trash, Intent::Refresh, now);
         Refresh::List
     }
@@ -219,8 +228,12 @@ impl Browser {
         std::mem::take(&mut self.again)
     }
 
-    pub fn recovers(&self, failed: &Request, exists: impl FnOnce(&Path) -> bool) -> bool {
-        failed.opens() && !self.in_settings() && (self.in_trash() || exists(&self.dir))
+    pub fn failed(&self, request: &Request, gone: Option<PathBuf>) -> Failed {
+        match (&request.intent, gone) {
+            (Intent::Refresh, Some(nearest)) if !request.trash => Failed::Climb(nearest),
+            (Intent::Open { .. }, _) if !self.in_settings() => Failed::Recover,
+            _ => Failed::Report,
+        }
     }
 
     pub fn arrive(
@@ -237,6 +250,7 @@ impl Browser {
         let now = cursor.keep;
         let (select, asked_from) = match intent {
             Intent::Open { select, focus } => (select, Some(focus)),
+            Intent::Climb { focus } => (None, Some(focus)),
             Intent::Refresh => (cursor.highlighted, None),
         };
         let same_place = dir == self.dir

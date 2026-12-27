@@ -19,13 +19,15 @@ use super::actions::{Action, Tile};
 use super::item_menu::{ItemAction, ItemMenu};
 use super::{Filepad, Focus, Overlay, Page, Screen, View};
 use crate::embedded::EmbeddedApp;
+use crate::embedded::editor::{self, Disk, Draft, Loaded};
 use crate::embedded::updater::Control;
 use crate::embedded::updater::Phase;
-use crate::files::operation::{Operation, Task};
+use crate::embedded::wake;
 use crate::input::gamepad::{Gamepads, PadButton, PadEvent};
 use crate::settings::Settings;
 use crate::ui::popup::Popup;
 use crate::ui::widgets;
+use crate::worker::Job;
 
 struct Pad {
     harness: Harness<'static, Filepad>,
@@ -70,8 +72,23 @@ impl Pad {
     }
 
     fn settle(&mut self) {
-        self.until("the folder listing", |app| app.browser.pending().is_none());
+        self.until("the folder listing and the file jobs", |app| {
+            app.browser.pending().is_none()
+                && !matches!(app.app(), Some(EmbeddedApp::Editor(editor)) if editor.busy())
+                && !matches!(app.app(), Some(EmbeddedApp::Name(name)) if name.busy())
+                && !matches!(&app.screen, Screen::Browser(Overlay::Working(_)))
+        });
         self.harness.run_steps(2);
+    }
+
+    fn count_wakes(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (seen, ctx) = (std::sync::Arc::clone(&count), self.harness.ctx.clone());
+        self.harness.state_mut().wake = std::sync::Arc::new(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ctx.request_repaint();
+        });
+        count
     }
 
     fn press(&mut self, button: PadButton) {
@@ -310,7 +327,7 @@ fn new_folder_opens_the_name_app_and_creates_it() {
 }
 
 #[test]
-fn new_folder_suggests_and_takes_a_free_name() {
+fn new_folder_opens_without_a_number_and_takes_the_next_free_name_at_create() {
     let mut pad = Pad::new(|home| {
         folders(home);
         fs::create_dir(home.join("New folder")).unwrap();
@@ -319,12 +336,16 @@ fn new_folder_suggests_and_takes_a_free_name() {
     let Some(EmbeddedApp::Name(name)) = pad.app().app() else {
         panic!("the Name app didn't open");
     };
-    assert_eq!(name.text, "New folder (2)");
+    assert_eq!(name.text, "New folder");
     pad.presses(&[Right; 7]);
     pad.press(A);
     assert!(pad.app().app().is_none());
     assert!(pad.path("New folder (2)").is_dir());
     assert_eq!(pad.selected_name(), "New folder (2)");
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Created New folder (2) (New folder was taken)")
+    );
 }
 
 #[test]
@@ -456,11 +477,71 @@ fn answering_a_refused_quit_finishes_quitting(#[case] discard: bool, #[case] sav
         pad.press(Right);
     }
     send(&mut pad, A, true);
+    pad.until("the editor to close", |app| app.app().is_none());
     assert!(window_commands(&pad).contains(&egui::ViewportCommand::Close));
-    assert!(pad.app().app().is_none());
     assert_eq!(
         fs::read_to_string(pad.path("alpha/note.txt")).unwrap(),
         saved
+    );
+}
+
+struct HeldWrite(std::sync::Mutex<mpsc::Receiver<()>>);
+
+impl Disk for HeldWrite {
+    fn load(&self, path: &Path, name: &str) -> Result<Loaded, editor::Error> {
+        editor::load(path, name)
+    }
+
+    fn write(&self, draft: &Draft) -> Result<(), editor::Error> {
+        let _ = self.0.lock().unwrap().recv();
+        editor::write(draft)
+    }
+}
+
+fn close_window(pad: &mut Pad) {
+    pad.harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
+    pad.harness.step();
+}
+
+#[test]
+fn quitting_during_a_save_waits_for_it_then_quits() {
+    let mut pad = Pad::new(folders);
+    edit_with_a_refused_quit(&mut pad);
+    let (release, held) = mpsc::channel();
+    let Some(EmbeddedApp::Editor(editor)) = pad.harness.state_mut().app_mut() else {
+        panic!("the editor isn't open");
+    };
+    editor.set_disk(std::sync::Arc::new(HeldWrite(std::sync::Mutex::new(held))));
+    send(&mut pad, A, true);
+    send(&mut pad, A, false);
+    assert_eq!(
+        self::editor(&pad).question().as_deref(),
+        Some("Saving note.txt…")
+    );
+    close_window(&mut pad);
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Editor(_))));
+    assert!(window_commands(&pad).contains(&egui::ViewportCommand::CancelClose));
+    assert!(!window_commands(&pad).contains(&egui::ViewportCommand::Close));
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Saving note.txt. Filepad quits once it's saved")
+    );
+    assert_eq!(
+        fs::read_to_string(pad.path("alpha/note.txt")).unwrap(),
+        "hello\n"
+    );
+    release.send(()).unwrap();
+    pad.until("the save to land", |app| app.app().is_none());
+    assert!(window_commands(&pad).contains(&egui::ViewportCommand::Close));
+    assert_eq!(
+        fs::read_to_string(pad.path("alpha/note.txt")).unwrap(),
+        "xhello\n"
     );
 }
 
@@ -473,7 +554,7 @@ fn going_back_to_editing_after_a_refused_quit_forgets_the_quit() {
     pad.presses(&[B, B]);
     assert!(pad.harness.query_by_label("Discard").is_some());
     send(&mut pad, A, true);
-    assert!(pad.app().app().is_none());
+    pad.until("the editor to close", |app| app.app().is_none());
     assert!(!window_commands(&pad).contains(&egui::ViewportCommand::Close));
     assert_eq!(
         fs::read_to_string(pad.path("alpha/note.txt")).unwrap(),
@@ -1653,7 +1734,12 @@ fn an_installed_update_offers_a_restart_and_keeps_the_dot() {
         panic!("Updates didn't open the updater");
     };
     updater.phase = Phase::Updating {
-        task: Task::start(Operation::Delete(Vec::new()), ctx),
+        job: Job::spawn(
+            "test-update",
+            wake(&ctx),
+            |_, _| Ok(()),
+            || Err(crate::update::install::Error::Crashed),
+        ),
         bytes: (0, 0),
         stopping: false,
     };
@@ -1944,33 +2030,77 @@ fn a_window_that_never_reports_focus_still_takes_the_controller() {
     assert_eq!(pad.app().grid_sel, start + 1);
 }
 
-fn listing_then_a_change(dir: &Path) -> std::io::Result<Vec<crate::files::entries::Entry>> {
-    let entries = crate::files::entries::load_dir(dir);
-    let late = dir.join("late.txt");
-    if dir.ends_with("alpha") && !late.exists() {
-        fs::write(late, "late\n").unwrap();
-        fs::write(dir.join("note.txt"), "hello, edited later\n").unwrap();
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    entries
+type Listing = std::io::Result<Vec<crate::files::entries::Entry>>;
+
+fn gated(
+    folder: &'static str,
+) -> (
+    impl Fn(&Path) -> Listing + Send + Sync + 'static,
+    mpsc::Receiver<()>,
+    Sender<()>,
+) {
+    let (read, was_read) = mpsc::channel();
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let list = move |dir: &Path| {
+        let entries = crate::files::entries::load_dir(dir);
+        if dir.ends_with(folder) {
+            let _ = read.send(());
+            let _ = gate.lock().unwrap().recv();
+        }
+        entries
+    };
+    (list, was_read, release)
 }
 
 #[test]
-fn a_change_between_listing_and_watching_still_shows() {
+fn a_change_after_the_folder_is_read_but_before_it_shows_still_shows() {
     let mut pad = Pad::new(folders);
+    let (list, read, release) = gated("alpha");
     let ctx = pad.harness.ctx.clone();
-    pad.harness.state_mut().lister =
-        crate::files::listing::Lister::spawn_with(ctx, listing_then_a_change);
-    pad.press(A);
-    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
-    pad.until("the late file to show", |app| {
-        app.browser.entries().iter().any(|e| e.name == "late.txt")
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, list);
+    send(&mut pad, A, true);
+    send(&mut pad, A, false);
+    read.recv_timeout(Duration::from_secs(10)).unwrap();
+    fs::write(pad.path("alpha/late.txt"), "late\n").unwrap();
+    fs::write(pad.path("alpha/note.txt"), "hello, edited later\n").unwrap();
+    release.send(()).unwrap();
+    drop(release);
+    pad.until("the late file and the edit to show", |app| {
+        let entries = app.browser.entries();
+        entries.iter().any(|e| e.name == "late.txt")
+            && entries.iter().any(|e| e.name == "note.txt" && e.size == 20)
     });
-    pad.until("the edit to show", |app| {
-        app.browser
-            .entries()
-            .iter()
-            .any(|e| e.name == "note.txt" && e.size == 20)
+    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
+}
+
+#[test]
+fn a_change_while_the_watch_is_still_elsewhere_shows_in_the_listing() {
+    let mut pad = Pad::new(folders);
+    let (list, read, release) = gated("beta");
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, list);
+    pad.press(Right);
+    assert_eq!(pad.selected_name(), "beta");
+    send(&mut pad, A, true);
+    send(&mut pad, A, false);
+    read.recv_timeout(Duration::from_secs(10)).unwrap();
+    send(&mut pad, B, true);
+    send(&mut pad, B, false);
+    fs::write(pad.path("late.txt"), "late\n").unwrap();
+    release.send(()).unwrap();
+    drop(release);
+    let (home, beta) = (pad.home.path().to_path_buf(), pad.path("beta"));
+    pad.until("home to show with the late file", |app| {
+        assert_ne!(app.browser.cwd(), beta);
+        app.browser.pending().is_none()
+            && app.browser.cwd() == home
+            && app.browser.entries().iter().any(|e| e.name == "late.txt")
+    });
+    assert_eq!(pad.selected_name(), "beta");
+    fs::write(pad.path("later.txt"), "later\n").unwrap();
+    pad.until("a later file to show", |app| {
+        app.browser.entries().iter().any(|e| e.name == "later.txt")
     });
 }
 
@@ -2012,9 +2142,12 @@ fn pasting_a_folder_back_through_a_link_to_its_own_folder_keeps_it() {
     pad.press(A);
     assert!(pad.stage_popup_open());
     pad.press(A);
-    pad.settle();
+    pad.until("the refusal", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
     assert!(pad.path("alpha/empty").is_dir());
     assert_eq!(pad.notice().as_deref(), Some("empty already here"));
+    assert!(pad.app().staged.is_some());
 }
 
 #[test]
@@ -2035,19 +2168,20 @@ fn a_named_pipe_named_like_a_program_is_never_run() {
     let unblock = pipe.clone();
     let (done, finished) = mpsc::channel::<()>();
     let watchdog = std::thread::spawn(move || {
-        if finished.recv_timeout(Duration::from_secs(2)).is_err() {
+        let stuck = finished.recv_timeout(Duration::from_secs(5)).is_err();
+        if stuck {
             let _ = fs::OpenOptions::new().read(true).write(true).open(unblock);
         }
+        stuck
     });
-    let started = Instant::now();
     pad.harness.state_mut().run_program(pipe, "pipe.run");
-    done.send(()).unwrap();
-    assert!(started.elapsed() < Duration::from_secs(1));
+    pad.settle();
+    let _ = done.send(());
+    assert!(!watchdog.join().unwrap(), "Run opened the pipe and hung");
     assert_eq!(
         pad.notice().as_deref(),
         Some("Couldn't run pipe.run: it isn't a regular file")
     );
-    watchdog.join().unwrap();
 }
 
 #[test]
@@ -2100,19 +2234,372 @@ fn home_fails(dir: &Path) -> std::io::Result<Vec<crate::files::entries::Entry>> 
 #[test]
 fn a_gone_folder_whose_parent_cant_be_listed_doesnt_retry_forever() {
     let mut pad = Pad::new(folders);
-    pad.press(A);
-    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     let ctx = pad.harness.ctx.clone();
     pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, home_fails);
+    pad.press(A);
+    assert_eq!(pad.app().browser.cwd(), pad.path("alpha"));
     fs::remove_dir_all(pad.path("alpha")).unwrap();
     let before = pad.app().browser.issued();
-    for _ in 0..100 {
-        pad.harness.step();
-        std::thread::sleep(Duration::from_millis(10));
+    pad.until("the refresh and the climb to fail", |app| {
+        app.browser.issued() - before >= 2 && app.browser.pending().is_none()
+    });
+    assert_eq!(pad.app().browser.issued() - before, 2);
+    assert!(pad.notice().is_some_and(|n| n.starts_with("Can't open")));
+    pad.harness.run_steps(5);
+    assert_eq!(pad.app().browser.issued() - before, 2);
+    assert!(pad.app().browser.pending().is_none());
+}
+
+#[test]
+fn an_edit_that_cant_open_returns_to_the_files_with_the_reason() {
+    let mut pad = Pad::new(|home| {
+        fs::write(home.join("photo.png"), [0x89, b'P', b'N', b'G', 0xff, 0x00]).unwrap();
+    });
+    assert_eq!(pad.selected_name(), "photo.png");
+    pad.press(Start);
+    pad.pick("Enable all");
+    pad.press(A);
+    pad.pick("Edit");
+    pad.press(A);
+    assert!(pad.app().app().is_none());
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+    assert_eq!(pad.notice().as_deref(), Some("photo.png isn't a text file"));
+    assert!(pad.app().notice.as_ref().unwrap().is_error);
+    assert_eq!(
+        fs::read(pad.path("photo.png")).unwrap(),
+        [0x89, b'P', b'N', b'G', 0xff, 0x00]
+    );
+}
+
+#[test]
+fn create_runs_on_a_worker_and_the_controls_wait_for_it() {
+    let mut pad = Pad::new(folders);
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = std::sync::Arc::clone(&calls);
+    let mut name = crate::embedded::NameApp::create(pad.home.path().to_owned(), true);
+    name.text = "Photos".to_owned();
+    name.start_with(crate::embedded::wake(&pad.harness.ctx), move |dir, name| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        gate.lock().unwrap().recv().unwrap();
+        crate::files::ops::create(dir, name, true)
+    });
+    pad.harness.state_mut().open_app(EmbeddedApp::Name(name));
+    pad.harness.run_steps(2);
+    for button in [B, B, A, B] {
+        for pressed in [true, false] {
+            pad.buttons.send(PadEvent { button, pressed }).unwrap();
+            pad.harness.run_steps(2);
+        }
     }
-    assert!(
-        pad.app().browser.issued() - before <= 2,
-        "{}",
-        pad.app().browser.issued() - before
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Name(name)) if name.busy()));
+    assert!(!pad.path("Photos").exists());
+    release.send(()).unwrap();
+    pad.settle();
+    assert!(pad.app().app().is_none());
+    assert!(pad.path("Photos").is_dir());
+    assert_eq!(pad.selected_name(), "Photos");
+    assert_eq!(pad.notice().as_deref(), Some("Created Photos"));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn work_takes_no_presses_and_b_closes_it_dropping_its_late_result() {
+    let mut pad = Pad::new(folders);
+    let wakes = pad.count_wakes();
+    let start = pad.app().grid_sel;
+    let target = pad.path("alpha");
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let (stopped_tx, stopped) = mpsc::channel();
+    pad.harness.state_mut().work(
+        target.clone(),
+        "alpha",
+        "Working",
+        || Box::new(|_: &mut Filepad| {}),
+        move |stop| {
+            gate.lock().unwrap().recv().unwrap();
+            stopped_tx.send(stop.requested()).unwrap();
+            Box::new(|app: &mut Filepad| app.show_info("late"))
+        },
+    );
+    let press = |pad: &mut Pad, button| {
+        for pressed in [true, false] {
+            pad.buttons.send(PadEvent { button, pressed }).unwrap();
+            pad.harness.run_steps(2);
+        }
+    };
+    press(&mut pad, A);
+    press(&mut pad, Right);
+    assert!(matches!(
+        pad.app().screen,
+        Screen::Browser(Overlay::Working(_))
+    ));
+    assert_eq!(pad.app().grid_sel, start);
+    press(&mut pad, B);
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
+    pad.harness.state_mut().work(
+        target,
+        "alpha",
+        "Working",
+        || Box::new(|_: &mut Filepad| {}),
+        |_| Box::new(|app: &mut Filepad| app.show_info("landed")),
+    );
+    pad.settle();
+    assert_eq!(pad.notice().as_deref(), Some("landed"));
+    release.send(()).unwrap();
+    assert!(stopped.recv_timeout(Duration::from_secs(10)).unwrap());
+    pad.until("the abandoned job to deliver", |_| {
+        wakes.load(std::sync::atomic::Ordering::SeqCst) >= 2
+    });
+    assert_eq!(pad.notice().as_deref(), Some("landed"));
+}
+
+#[test]
+fn enter_while_a_rename_runs_never_closes_it() {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        fs::write(home.join("note.txt"), "note").unwrap();
+    });
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let from = pad.path("note.txt");
+    let mut name = crate::embedded::NameApp::rename(from.clone(), "note.txt".to_owned(), true);
+    name.text = "renamed.txt".to_owned();
+    name.start_with(crate::embedded::wake(&pad.harness.ctx), move |_, wanted| {
+        gate.lock().unwrap().recv().unwrap();
+        crate::files::ops::rename(&from, wanted)
+    });
+    name.text = "note.txt".to_owned();
+    pad.harness.state_mut().open_app(EmbeddedApp::Name(name));
+    pad.harness.run_steps(2);
+    for button in [Right, Right, Right, Right, Right, Right, Right, A] {
+        for pressed in [true, false] {
+            pad.buttons.send(PadEvent { button, pressed }).unwrap();
+            pad.harness.run_steps(2);
+        }
+    }
+    assert!(matches!(pad.app().app(), Some(EmbeddedApp::Name(name)) if name.busy()));
+    release.send(()).unwrap();
+    pad.settle();
+    assert!(pad.app().app().is_none());
+    assert_eq!(pad.selected_name(), "renamed.txt");
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Renamed note.txt to renamed.txt")
+    );
+}
+
+struct HeldLoad(std::sync::Mutex<mpsc::Receiver<()>>);
+
+impl Disk for HeldLoad {
+    fn load(&self, path: &Path, name: &str) -> Result<Loaded, editor::Error> {
+        let _ = self.0.lock().unwrap().recv();
+        editor::load(path, name)
+    }
+
+    fn write(&self, draft: &Draft) -> Result<(), editor::Error> {
+        editor::write(draft)
+    }
+}
+
+#[test]
+fn a_slow_open_offers_only_close_and_closing_drops_the_late_load() {
+    let mut pad = Pad::new(folders);
+    let (release, held) = mpsc::channel();
+    let wakes = pad.count_wakes();
+    pad.harness.state_mut().disk = std::sync::Arc::new(HeldLoad(std::sync::Mutex::new(held)));
+    pad.presses(&[A, Start]);
+    pad.pick("Edit");
+    send(&mut pad, A, true);
+    send(&mut pad, A, false);
+    assert!(editor(&pad).opening());
+    assert_eq!(
+        editor(&pad).controls(),
+        [crate::embedded::editor::Control::Close]
+    );
+    assert_eq!(editor(&pad).title(), "Edit · note.txt · opening");
+    pad.until(
+        "the opening screen",
+        |app| matches!(app.app(), Some(EmbeddedApp::Editor(editor)) if editor.shown()),
+    );
+    send(&mut pad, B, true);
+    send(&mut pad, B, false);
+    assert!(pad.app().app().is_none());
+    release.send(()).unwrap();
+    pad.until("the abandoned load to deliver", |_| {
+        wakes.load(std::sync::atomic::Ordering::SeqCst) >= 1
+    });
+    assert!(pad.app().app().is_none());
+    assert_eq!(pad.selected_name(), "note.txt");
+}
+
+struct HeldKind {
+    gate: std::sync::Mutex<mpsc::Receiver<()>>,
+    started: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl super::run::Programs for HeldKind {
+    fn kind(&self, _: &Path) -> super::run::Kind {
+        let _ = self.gate.lock().unwrap().recv();
+        super::run::Kind::Program
+    }
+
+    fn start(&self, _: &Path) -> std::io::Result<()> {
+        self.started
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[rstest]
+#[case::closed(true, 0)]
+#[case::waited(false, 1)]
+fn closing_runs_card_before_the_check_finishes_never_starts_the_program(
+    #[case] close: bool,
+    #[case] starts: usize,
+) {
+    let mut pad = Pad::new(|home| fs::write(home.join("game.x86_64"), "x").unwrap());
+    let (release, gate) = mpsc::channel();
+    let started = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let wakes = pad.count_wakes();
+    let state = pad.harness.state_mut();
+    state.settings.run_warning = false;
+    state.programs = std::sync::Arc::new(HeldKind {
+        gate: std::sync::Mutex::new(gate),
+        started: std::sync::Arc::clone(&started),
+    });
+    let program = pad.path("game.x86_64");
+    pad.harness.state_mut().run_program(program, "game.x86_64");
+    pad.harness.run_steps(2);
+    assert!(matches!(
+        pad.app().screen,
+        Screen::Browser(Overlay::Working(_))
+    ));
+    if close {
+        send(&mut pad, B, true);
+        send(&mut pad, B, false);
+        assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+    }
+    release.send(()).unwrap();
+    pad.until("the check to deliver", |_| {
+        wakes.load(std::sync::atomic::Ordering::SeqCst) >= 1
+    });
+    pad.harness.run_steps(2);
+    assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), starts);
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+}
+
+#[rstest]
+#[case::installed(true)]
+#[case::failed(false)]
+fn a_press_in_the_frame_an_update_ends_goes_to_cancel_not_what_replaces_it(#[case] installs: bool) {
+    let mut pad = Pad::new(folders);
+    pad.harness.state_mut().update =
+        crate::update::Update::with(crate::update::Checked::Newer(crate::update::Release {
+            version: "9.9.9".to_owned(),
+            ..crate::update::Release::default()
+        }));
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    pad.go_to_action(Action::Updates);
+    pad.press(A);
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let delivered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (seen, ctx) = (std::sync::Arc::clone(&delivered), pad.harness.ctx.clone());
+    let Some(EmbeddedApp::Updater(updater)) = pad.harness.state_mut().app_mut() else {
+        panic!("Updates didn't open the updater");
+    };
+    updater.phase = Phase::Updating {
+        job: Job::spawn(
+            "test-update",
+            std::sync::Arc::new(move || {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                ctx.request_repaint();
+            }),
+            move |_, _| {
+                gate.lock().unwrap().recv().unwrap();
+                if installs {
+                    Ok(())
+                } else {
+                    Err(crate::update::install::Error::Crashed)
+                }
+            },
+            || Err(crate::update::install::Error::Crashed),
+        ),
+        bytes: (0, 0),
+        stopping: false,
+    };
+    pad.harness.run_steps(2);
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while delivered.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the update never finished");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    send(&mut pad, A, true);
+    send(&mut pad, A, false);
+    let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
+        panic!("the updater closed");
+    };
+    assert_eq!(matches!(updater.phase, Phase::Installed), installs);
+    assert_eq!(matches!(updater.phase, Phase::Failed(_)), !installs);
+    assert_eq!(pad.notice(), None);
+    assert_eq!(pad.app().settings.ignore_until, None);
+}
+
+#[test]
+fn an_update_ending_after_the_frame_was_drawn_asks_for_another() {
+    let mut pad = Pad::new(folders);
+    pad.harness.state_mut().update =
+        crate::update::Update::with(crate::update::Checked::Newer(crate::update::Release {
+            version: "9.9.9".to_owned(),
+            ..crate::update::Release::default()
+        }));
+    pad.go_to_sidebar_row(0);
+    pad.press(A);
+    pad.go_to_action(Action::Updates);
+    pad.press(A);
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let delivered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = std::sync::Arc::clone(&delivered);
+    let Some(EmbeddedApp::Updater(updater)) = pad.harness.state_mut().app_mut() else {
+        panic!("Updates didn't open the updater");
+    };
+    updater.phase = Phase::Updating {
+        job: Job::spawn(
+            "test-update",
+            std::sync::Arc::new(move || {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }),
+            move |_, _| {
+                gate.lock().unwrap().recv().unwrap();
+                Ok(())
+            },
+            || Err(crate::update::install::Error::Crashed),
+        ),
+        bytes: (0, 0),
+        stopping: false,
+    };
+    pad.harness.run_steps(3);
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while delivered.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the update never finished");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    pad.harness.step();
+    assert!(matches!(
+        pad.app().app(),
+        Some(EmbeddedApp::Updater(updater)) if matches!(updater.phase, Phase::Installed)
+    ));
+    assert_eq!(
+        pad.harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        Duration::ZERO,
+        "the end landed after the frame was drawn and asked for no other"
     );
 }

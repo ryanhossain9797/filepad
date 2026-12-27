@@ -305,7 +305,8 @@ fn rename_gives_a_sidebar_folder_its_own_name_and_empty_resets_it() {
     if let Some(EmbeddedApp::Name(name)) = pad.harness.state_mut().app_mut() {
         name.text = "Games".to_owned();
     }
-    pad.harness.state_mut().submit_name();
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().submit_name(&ctx);
     pad.harness.run_steps(2);
     assert!(pad.app().app().is_none());
     assert_eq!(
@@ -322,7 +323,8 @@ fn rename_gives_a_sidebar_folder_its_own_name_and_empty_resets_it() {
     if let Some(EmbeddedApp::Name(name)) = pad.harness.state_mut().app_mut() {
         name.text = "  ".to_owned();
     }
-    pad.harness.state_mut().submit_name();
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().submit_name(&ctx);
     pad.harness.run_steps(2);
     assert_eq!(pad.app().sidebar_highlighted().0, "alpha");
     let (settings, _) = Settings::load_from(pad.path(".config/filepad/settings.toml"));

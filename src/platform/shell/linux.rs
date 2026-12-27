@@ -18,6 +18,10 @@ pub fn cwd(pid: u32) -> Option<PathBuf> {
     fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
+pub fn deleted(cwd: &Path) -> bool {
+    cwd.as_os_str().as_bytes().ends_with(b" (deleted)")
+}
+
 pub fn at_prompt(pid: u32) -> bool {
     let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
         return false;

@@ -270,6 +270,17 @@ impl<A: Copy> Popup<A> {
     }
 }
 
+pub fn waiting(ctx: &egui::Context, name: &'static str, header: &Header, help: &str) -> bool {
+    let id = egui::Id::unique(name);
+    let remembered = id.with(("cols", header_kind(header)));
+    let cols = ctx
+        .data(|data| data.get_temp::<usize>(remembered))
+        .unwrap_or(COLS);
+    modal(ctx, id, help, cols, header, |ui, _| {
+        ui.add(egui::Spinner::new().size(32.0));
+    })
+}
+
 fn header_kind(header: &Header) -> u8 {
     match header {
         Header::One(..) => 0,

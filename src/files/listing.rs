@@ -1,5 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
@@ -7,12 +9,13 @@ use ::trash::TrashItem;
 
 use crate::files::entries::{Entry, load_dir};
 use crate::files::trash;
-
-pub type List = fn(&Path) -> io::Result<Vec<Entry>>;
+use crate::files::watch::{Changed, Watch};
+use crate::worker::Wake;
 
 pub struct Listed {
     pub id: u64,
     pub result: io::Result<Folder>,
+    pub gone: Option<PathBuf>,
 }
 
 pub struct Folder {
@@ -26,9 +29,21 @@ enum Request {
     Trash,
 }
 
-pub struct Lister {
+type List = Arc<dyn Fn(&Path) -> io::Result<Vec<Entry>> + Send + Sync>;
+
+struct Worker {
     requests: Sender<(u64, Request)>,
+    busy: Arc<AtomicBool>,
+    changed: Changed,
+}
+
+pub struct Lister {
+    worker: Worker,
+    list: List,
+    wake: Wake,
+    send: Sender<Listed>,
     listed: Receiver<Listed>,
+    latest: u64,
 }
 
 impl Lister {
@@ -36,52 +51,116 @@ impl Lister {
         Self::spawn_with(ctx, load_dir)
     }
 
-    pub fn spawn_with(ctx: egui::Context, list: List) -> Self {
-        let (requests, queue) = mpsc::channel::<(u64, Request)>();
+    pub fn spawn_with(
+        ctx: egui::Context,
+        list: impl Fn(&Path) -> io::Result<Vec<Entry>> + Send + Sync + 'static,
+    ) -> Self {
+        Self::waking(Arc::new(move || ctx.request_repaint()), list)
+    }
+
+    pub fn waking(
+        wake: Wake,
+        list: impl Fn(&Path) -> io::Result<Vec<Entry>> + Send + Sync + 'static,
+    ) -> Self {
+        let list: List = Arc::new(list);
         let (send, listed) = mpsc::channel();
-        thread::Builder::new()
-            .name("folder-listing".into())
-            .spawn(move || {
-                while let Ok(mut request) = queue.recv() {
-                    while let Ok(newer) = queue.try_recv() {
-                        request = newer;
-                    }
-                    let (id, request) = request;
-                    let result = match request {
-                        Request::Folder(dir) => list(&dir).map(|entries| Folder {
+        Self {
+            worker: worker(&wake, Arc::clone(&list), send.clone()),
+            list,
+            wake,
+            send,
+            listed,
+            latest: 0,
+        }
+    }
+
+    pub fn request(&mut self, id: u64, dir: PathBuf) {
+        self.send_request(id, Request::Folder(dir));
+    }
+
+    pub fn request_trash(&mut self, id: u64) {
+        self.send_request(id, Request::Trash);
+    }
+
+    fn send_request(&mut self, id: u64, request: Request) {
+        self.latest = id;
+        if self.worker.busy.load(Ordering::Acquire) {
+            self.worker = worker(&self.wake, Arc::clone(&self.list), self.send.clone());
+        }
+        self.worker.busy.store(true, Ordering::Release);
+        let _ = self.worker.requests.send((id, request));
+    }
+
+    pub fn poll(&self) -> Option<Listed> {
+        self.listed
+            .try_iter()
+            .filter(|listed| listed.id == self.latest)
+            .last()
+    }
+
+    pub fn take_changed(&self) -> bool {
+        self.worker.changed.take()
+    }
+}
+
+fn worker(wake: &Wake, list: List, send: Sender<Listed>) -> Worker {
+    let (requests, queue) = mpsc::channel::<(u64, Request)>();
+    let mut watch = Watch::new(Arc::clone(wake));
+    let changed = watch.changed();
+    let busy = Arc::new(AtomicBool::new(false));
+    let done = Arc::clone(&busy);
+    let wake = Arc::clone(wake);
+    thread::Builder::new()
+        .name("folder-listing".into())
+        .spawn(move || {
+            while let Ok((id, request)) = queue.recv() {
+                let mut gone = None;
+                let result = match request {
+                    Request::Folder(dir) => {
+                        watch.follow(&dir);
+                        let listed = list(&dir).map(|entries| Folder {
                             entries,
                             resolved: std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone()),
                             trashed: Vec::new(),
-                        }),
-                        Request::Trash => trash::list()
+                        });
+                        if listed.is_err() {
+                            gone = nearest(&dir);
+                        }
+                        listed
+                    }
+                    Request::Trash => {
+                        watch.follow(&trash::home().join("info"));
+                        trash::list()
                             .map(|(entries, trashed)| Folder {
                                 entries,
                                 resolved: trash::home(),
                                 trashed,
                             })
-                            .map_err(io::Error::other),
-                    };
-                    if send.send(Listed { id, result }).is_err() {
-                        return;
+                            .map_err(io::Error::other)
                     }
-                    ctx.request_repaint();
+                };
+                done.store(false, Ordering::Release);
+                if send.send(Listed { id, result, gone }).is_err() {
+                    return;
                 }
-            })
-            .expect("failed to spawn folder lister");
-        Self { requests, listed }
+                wake();
+            }
+        })
+        .expect("failed to spawn folder lister");
+    Worker {
+        requests,
+        busy,
+        changed,
     }
+}
 
-    pub fn request(&self, id: u64, dir: PathBuf) {
-        let _ = self.requests.send((id, Request::Folder(dir)));
+fn nearest(dir: &Path) -> Option<PathBuf> {
+    if dir.is_dir() {
+        return None;
     }
-
-    pub fn request_trash(&self, id: u64) {
-        let _ = self.requests.send((id, Request::Trash));
-    }
-
-    pub fn poll(&self) -> Option<Listed> {
-        self.listed.try_iter().last()
-    }
+    let mut up = dir.to_path_buf();
+    while up.pop() && !up.is_dir() {}
+    Some(up)
 }
 
 #[cfg(test)]

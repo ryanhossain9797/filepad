@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::{Arrival, Browser, Cursor, Keep, Page, Refresh, Restore, Up, View};
+use super::{Arrival, Browser, Cursor, Failed, Keep, Page, Refresh, Restore, Up, View};
 use crate::app::Focus;
 use crate::files::entries::{Entry, Kind};
 use crate::files::listing::Folder;
@@ -142,7 +142,7 @@ fn back_stays_in_trash_settings_and_at_the_root() {
 #[test]
 fn a_refresh_keeps_the_highlighted_entry_as_it_is_when_the_listing_arrives() {
     let mut browser = shown_at("/a", &["one", "two", "three"]);
-    assert_eq!(browser.refresh(Instant::now(), |_| true), Refresh::List);
+    assert_eq!(browser.refresh(Instant::now()), Refresh::List);
     let request = browser.accept(2).unwrap();
     let now = Cursor {
         keep: Keep {
@@ -167,7 +167,7 @@ fn a_refresh_keeps_the_highlighted_entry_as_it_is_when_the_listing_arrives() {
 #[test]
 fn a_refresh_that_loses_the_highlighted_entry_restores_its_tile() {
     let mut browser = shown_at("/a", &["one", "two"]);
-    browser.refresh(Instant::now(), |_| true);
+    browser.refresh(Instant::now());
     let request = browser.accept(2).unwrap();
     let at_two = cursor(7, Focus::Grid, Some("/a/two"));
     let arrival = browser.arrive(request, folder("/a", &["one"]), None, true, at_two);
@@ -185,7 +185,7 @@ fn a_refresh_while_a_folder_opens_is_dropped() {
         Focus::Grid,
         Instant::now(),
     );
-    assert_eq!(browser.refresh(Instant::now(), |_| true), Refresh::Skip);
+    assert_eq!(browser.refresh(Instant::now()), Refresh::Skip);
     assert_eq!(browser.issued(), 2);
     assert!(!browser.take_again());
 }
@@ -193,8 +193,8 @@ fn a_refresh_while_a_folder_opens_is_dropped() {
 #[test]
 fn a_refresh_during_a_refresh_runs_once_more_afterwards() {
     let mut browser = shown_at("/a", &["one"]);
-    assert_eq!(browser.refresh(Instant::now(), |_| true), Refresh::List);
-    assert_eq!(browser.refresh(Instant::now(), |_| true), Refresh::Skip);
+    assert_eq!(browser.refresh(Instant::now()), Refresh::List);
+    assert_eq!(browser.refresh(Instant::now()), Refresh::Skip);
     assert_eq!(browser.issued(), 2);
     let request = browser.accept(2).unwrap();
     browser.arrive(request, folder("/a", &["one"]), None, true, grid());
@@ -205,8 +205,8 @@ fn a_refresh_during_a_refresh_runs_once_more_afterwards() {
 #[test]
 fn opening_cancels_a_queued_refresh() {
     let mut browser = shown_at("/a", &["one"]);
-    browser.refresh(Instant::now(), |_| true);
-    browser.refresh(Instant::now(), |_| true);
+    browser.refresh(Instant::now());
+    browser.refresh(Instant::now());
     browser.open(
         PathBuf::from("/b"),
         false,
@@ -218,27 +218,46 @@ fn opening_cancels_a_queued_refresh() {
 }
 
 #[test]
-fn a_refresh_of_a_gone_folder_climbs_to_the_nearest_one_left() {
+fn a_refresh_of_a_gone_folder_climbs_to_the_nearest_one_left_and_a_failed_climb_stops() {
     let mut browser = shown_at("/a/b/c", &["one"]);
-    let left = |dir: &Path| dir == Path::new("/a") || dir == Path::new("/");
+    assert_eq!(browser.refresh(Instant::now()), Refresh::List);
+    let refresh = browser.accept(2).unwrap();
     assert_eq!(
-        browser.refresh(Instant::now(), left),
-        Refresh::Climb(PathBuf::from("/a"))
+        browser.failed(&refresh, Some(PathBuf::from("/a"))),
+        Failed::Climb(PathBuf::from("/a"))
     );
-    assert!(browser.pending().is_none());
+    assert_eq!(browser.failed(&refresh, None), Failed::Report);
+    browser.climb(PathBuf::from("/a"), Focus::Sidebar, Instant::now());
+    let climb = browser.accept(3).unwrap();
+    assert!(climb.opens());
+    assert_eq!(
+        browser.failed(&climb, Some(PathBuf::from("/"))),
+        Failed::Report
+    );
+    browser.climb(PathBuf::from("/a"), Focus::Grid, Instant::now());
+    let climb = browser.accept(4).unwrap();
+    let arrival = browser.arrive(climb, folder("/a", &["b2"]), None, true, grid());
+    assert_eq!(browser.cwd(), Path::new("/a"));
+    assert_eq!(arrival.focus, Some(Focus::Grid));
+    assert!(arrival.fresh);
 }
 
 #[test]
-fn settings_never_refresh_and_trash_refreshes_without_checking_its_folder() {
+fn settings_never_refresh_and_a_failed_trash_refresh_never_climbs() {
     let mut browser = shown_at("/a", &[]);
     browser.show_settings(Page::Main, PathBuf::from("/home"));
-    assert_eq!(browser.refresh(Instant::now(), |_| true), Refresh::Skip);
+    assert_eq!(browser.refresh(Instant::now()), Refresh::Skip);
     browser.open(PathBuf::from("/t"), true, None, Focus::Grid, Instant::now());
     let request = browser.accept(2).unwrap();
     browser.arrive(request, folder("/t", &["x"]), None, true, grid());
     assert!(browser.in_trash());
-    assert_eq!(browser.refresh(Instant::now(), |_| false), Refresh::List);
-    assert!(browser.pending().unwrap().trash);
+    assert_eq!(browser.refresh(Instant::now()), Refresh::List);
+    let refresh = browser.accept(3).unwrap();
+    assert!(refresh.trash);
+    assert_eq!(
+        browser.failed(&refresh, Some(PathBuf::from("/"))),
+        Failed::Report
+    );
 }
 
 #[test]
@@ -262,11 +281,11 @@ fn showing_settings_drops_whatever_was_pending() {
 }
 
 #[test]
-fn only_a_failed_open_is_recovered_and_only_while_the_folder_shown_exists() {
+fn only_a_failed_open_is_recovered_outside_settings() {
     let mut browser = shown_at("/a", &["one"]);
-    browser.refresh(Instant::now(), |_| true);
+    browser.refresh(Instant::now());
     let refresh = browser.accept(2).unwrap();
-    assert!(!browser.recovers(&refresh, |_| true));
+    assert_eq!(browser.failed(&refresh, None), Failed::Report);
     browser.open(
         PathBuf::from("/b"),
         false,
@@ -275,10 +294,13 @@ fn only_a_failed_open_is_recovered_and_only_while_the_folder_shown_exists() {
         Instant::now(),
     );
     let open = browser.accept(3).unwrap();
-    assert!(browser.recovers(&open, |_| true));
-    assert!(!browser.recovers(&open, |_| false));
+    assert_eq!(browser.failed(&open, None), Failed::Recover);
+    assert_eq!(
+        browser.failed(&open, Some(PathBuf::from("/"))),
+        Failed::Recover
+    );
     browser.show_settings(Page::Main, PathBuf::from("/home"));
-    assert!(!browser.recovers(&open, |_| true));
+    assert_eq!(browser.failed(&open, None), Failed::Report);
 }
 
 #[test]
@@ -413,7 +435,7 @@ fn opening_forgets_a_mount_but_refreshing_keeps_it() {
     let mut browser = shown_at("/a", &["one"]);
     let request = MountRequest::fake("sd", 1);
     browser.set_mount(Some(request.clone()));
-    browser.refresh(Instant::now(), |_| true);
+    browser.refresh(Instant::now());
     assert_eq!(browser.mount(), Some(&request));
     browser.open(
         PathBuf::from("/b"),
@@ -460,7 +482,7 @@ fn nothing_is_shown_until_a_first_listing_arrives_or_settings_open() {
 #[test]
 fn a_refresh_is_never_taken_for_an_open() {
     let mut browser = shown_at("/a", &["one"]);
-    browser.refresh(Instant::now(), |_| true);
+    browser.refresh(Instant::now());
     assert!(browser.pending().is_some());
     assert!(browser.opening().is_none());
     assert_eq!(

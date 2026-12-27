@@ -276,9 +276,9 @@ impl Filepad {
         }
     }
 
-    pub(super) fn add_folder(&mut self, path: PathBuf) {
+    pub(super) fn add_folder(&mut self, path: PathBuf, folder: bool) {
         let name = own_name(&path);
-        if !path.is_dir() {
+        if !folder {
             self.show_error(format!("{name} isn't a folder"));
             return;
         }
@@ -575,7 +575,7 @@ impl Filepad {
     }
 
     fn sidebar_clicks(&mut self, clicks: Clicks, ctx: &egui::Context) {
-        if matches!(self.screen, Screen::App(_)) {
+        if self.ignores_clicks() {
             return;
         }
         if self.click_drops_move(clicks.clicked.or(clicks.menu).is_some()) {

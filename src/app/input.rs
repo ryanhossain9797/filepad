@@ -61,6 +61,10 @@ impl Filepad {
                 self.on_message(outcome);
                 return;
             }
+            Screen::Browser(Overlay::Working(_)) => {
+                self.working_input(input);
+                return;
+            }
             Screen::Browser(Overlay::None) | Screen::App(_) => {}
         }
         if self.moving.is_some() {
@@ -88,7 +92,7 @@ impl Filepad {
             (Focus::Grid, Input::Up | Input::Down) => {
                 self.select(self.layout().vertical(self.grid_sel, input == Input::Down));
             }
-            (Focus::Grid, Input::Confirm) => self.activate(self.grid_sel, ui.ctx()),
+            (Focus::Grid, Input::Confirm) => self.activate(self.grid_sel),
 
             _ => {}
         }

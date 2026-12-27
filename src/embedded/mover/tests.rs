@@ -22,7 +22,11 @@ fn the_ring_follows_bytes_then_items_and_is_full_only_when_everything_succeeded(
 }
 
 fn mover(phase: Phase) -> Mover {
-    let mut mover = Mover::start(Operation::Delete(Vec::new()), &egui::Context::default());
+    let mut mover = Mover::start(
+        Operation::Delete(Vec::new()),
+        &egui::Context::default(),
+        std::sync::Arc::new(|| {}),
+    );
     mover.phase = phase;
     mover
 }

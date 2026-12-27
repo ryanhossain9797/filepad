@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -43,6 +42,33 @@ pub enum Stayed {
     NoShell,
 }
 
+pub struct Launch {
+    id: u64,
+    ctx: egui::Context,
+    events: Sender<(u64, PtyEvent)>,
+    dir: PathBuf,
+}
+
+pub struct Started(TerminalBackend);
+
+impl Launch {
+    pub fn start(self) -> Result<Started, StartError> {
+        let command = shell::command();
+        let settings = BackendSettings {
+            shell: command.program,
+            args: command.args,
+            working_directory: Some(self.dir),
+            env: command.env.into_iter().collect(),
+        };
+        Ok(Started(TerminalBackend::new(
+            self.id,
+            self.ctx,
+            self.events,
+            settings,
+        )?))
+    }
+}
+
 pub struct Terminal {
     session: Option<TerminalBackend>,
     next_id: u64,
@@ -73,22 +99,24 @@ impl Terminal {
         }
     }
 
-    pub fn open(&mut self, ctx: &egui::Context, dir: &Path) -> Result<(), StartError> {
-        if self.session.is_some() {
-            return Ok(());
-        }
+    pub fn running(&self) -> bool {
+        self.session.is_some()
+    }
+
+    pub fn launch(&mut self, ctx: &egui::Context, dir: &Path) -> Launch {
         self.next_id += 1;
-        let command = shell::command();
-        let settings = BackendSettings {
-            shell: command.program,
-            args: command.args,
-            working_directory: Some(dir.to_path_buf()),
-            env: command.env.into_iter().collect(),
-        };
-        let backend =
-            TerminalBackend::new(self.next_id, ctx.clone(), self.events_tx.clone(), settings)?;
-        self.session = Some(backend);
-        Ok(())
+        Launch {
+            id: self.next_id,
+            ctx: ctx.clone(),
+            events: self.events_tx.clone(),
+            dir: dir.to_path_buf(),
+        }
+    }
+
+    pub fn install(&mut self, started: Started) {
+        if self.session.is_none() {
+            self.session = Some(started.0);
+        }
     }
 
     pub fn exit(&mut self) {
@@ -100,16 +128,16 @@ impl Terminal {
         shell::cwd(pid)
     }
 
-    pub fn moved_from(&self, dir: &Path) -> Option<PathBuf> {
+    pub fn moved_from(&self, resolved: &Path) -> Option<PathBuf> {
         let cwd = self.cwd()?;
-        (!same_dir(&cwd, dir) && cwd.is_dir()).then_some(cwd)
+        (cwd != resolved && !shell::deleted(&cwd)).then_some(cwd)
     }
 
-    pub fn cd(&mut self, dir: &Path) -> Result<(), Stayed> {
+    pub fn cd(&mut self, dir: &Path, resolved: &Path) -> Result<(), Stayed> {
         if self.session.is_none() {
             return Err(Stayed::NoShell);
         }
-        if self.cwd().is_none_or(|cwd| same_dir(&cwd, dir)) {
+        if self.cwd().is_none_or(|cwd| cwd == resolved) {
             return Ok(());
         }
         self.type_line(shell::cd_keys(dir))
@@ -132,9 +160,10 @@ impl Terminal {
     }
 
     pub fn poll(&mut self) -> Option<String> {
+        self.session.as_ref()?;
         let mut ended = None;
         for (id, event) in self.events.try_iter() {
-            if id != self.next_id || self.session.is_none() {
+            if id != self.next_id {
                 continue;
             }
             match event {
@@ -200,10 +229,6 @@ impl Terminal {
             );
         });
     }
-}
-
-fn same_dir(a: &Path, b: &Path) -> bool {
-    a == b || fs::canonicalize(a).ok() == fs::canonicalize(b).ok()
 }
 
 #[cfg(test)]

@@ -7,10 +7,14 @@ use std::path::Path;
 use minisign::KeyPair;
 use sha2::{Digest, Sha256};
 
-use super::{Error, Fetch, checksum, install, is_appimage, self_check, verified};
-use crate::files::operation::{Report, State};
+use std::sync::Arc;
+
+use super::{
+    Error, Fetch, checksum, crashed, install, is_appimage, reporter, self_check, verified,
+};
 use crate::files::ops;
 use crate::update::{Asset, Release, appimage_name};
+use crate::worker::{Message, Outbox, Stop};
 
 struct Served(HashMap<String, Vec<u8>>);
 
@@ -32,20 +36,13 @@ struct Seen {
     stop: bool,
 }
 
-impl Report for Seen {
-    fn bytes(&mut self, done: u64, total: u64) -> io::Result<()> {
+impl Seen {
+    fn progress(&mut self, done: u64, total: u64) -> io::Result<()> {
         self.bytes.push((done, total));
         if self.stop {
             return Err(io::Error::other(ops::Cancelled));
         }
         Ok(())
-    }
-    fn item(&mut self, _: usize, _: State) {}
-    fn password(&mut self, _: usize, _: bool) -> Option<String> {
-        None
-    }
-    fn stopped(&self) -> bool {
-        self.stop
     }
 }
 
@@ -173,7 +170,13 @@ fn installed(
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("Filepad.AppImage");
     fs::write(&target, b"old").unwrap();
-    let result = install(&release(3), &target, served, &[&signer.public], report);
+    let result = install(
+        &release(3),
+        &target,
+        served,
+        &[&signer.public],
+        &mut |done, total| report.progress(done, total),
+    );
     (result, dir)
 }
 
@@ -245,13 +248,9 @@ fn a_release_without_its_files_is_refused() {
         version: "9.9.9".to_owned(),
         ..Release::default()
     };
-    let result = install(
-        &bare,
-        &target,
-        &nothing,
-        &[&signer.public],
-        &mut Seen::default(),
-    );
+    let result = install(&bare, &target, &nothing, &[&signer.public], &mut |_, _| {
+        Ok(())
+    });
     assert!(matches!(result, Err(Error::NoAppImage)));
     let unsigned = Release {
         sums: None,
@@ -262,7 +261,7 @@ fn a_release_without_its_files_is_refused() {
         &target,
         &nothing,
         &[&signer.public],
-        &mut Seen::default(),
+        &mut |_, _| Ok(()),
     );
     assert!(matches!(result, Err(Error::Unsigned)));
     untouched(dir.path());
@@ -306,4 +305,36 @@ fn the_self_check_wants_the_new_version_to_name_itself() {
         self_check(&broken, "9.9.9"),
         Err(Error::SelfCheck(_))
     ));
+}
+
+#[test]
+fn the_update_jobs_progress_is_throttled_and_a_stop_is_the_stop_marker() {
+    let (outbox, received) = Outbox::channel(Arc::new(|| {}));
+    let stop = Stop::default();
+    let mut report = reporter(&outbox, &stop);
+    report(0, 10).unwrap();
+    report(5, 10).unwrap();
+    let sent: Vec<(u64, u64)> = received
+        .try_iter()
+        .map(|message| match message {
+            Message::Progress(bytes) => bytes,
+            Message::Finished(_) => panic!("progress finished the job"),
+        })
+        .collect();
+    assert_eq!(sent, [(0, 10)]);
+    stop.request();
+    let err = report(6, 10).unwrap_err();
+    assert!(Error::Io(err).is_cancelled());
+}
+
+#[test]
+fn a_crashed_update_says_it_may_have_left_a_partial_download() {
+    let Err(err @ Error::Crashed) = crashed() else {
+        panic!("a crash didn't fail");
+    };
+    assert!(!err.is_cancelled());
+    assert_eq!(
+        err.to_string(),
+        "something went wrong inside Filepad, so it stopped and may have left a partial download"
+    );
 }

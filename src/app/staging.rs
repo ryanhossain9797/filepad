@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::files::entries::{self, Entry};
+use crate::files::operation::Operation;
 use crate::files::ops::Conflict;
 use crate::ui::popup::{Choice, Header};
 use crate::ui::widgets::Icon;
@@ -73,10 +74,27 @@ impl StageOp {
 pub struct Staged {
     pub op: StageOp,
     pub from_dir: PathBuf,
+    pub from_resolved: PathBuf,
     pub items: Vec<Entry>,
 }
 
 impl Staged {
+    pub fn paste(&self, into: &Path, conflict: Conflict) -> Operation {
+        let pairs = self
+            .items
+            .iter()
+            .map(|item| {
+                let name = item.path.file_name().unwrap_or_default();
+                (item.path.clone(), into.join(name))
+            })
+            .collect();
+        if self.op == StageOp::Copy {
+            Operation::Copy { pairs, conflict }
+        } else {
+            Operation::Move { pairs, conflict }
+        }
+    }
+
     pub fn title(&self) -> String {
         match self.items.as_slice() {
             [one] => one.name.clone(),

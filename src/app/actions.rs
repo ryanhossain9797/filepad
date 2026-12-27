@@ -1,5 +1,3 @@
-use egui::Context;
-
 use std::path::{Path, PathBuf};
 
 use super::item_menu::ItemMenu;
@@ -264,7 +262,7 @@ impl Filepad {
         (self.action_option(action).1, detail.to_owned())
     }
 
-    pub(super) fn run_action(&mut self, action: Action, ctx: &Context) {
+    pub(super) fn run_action(&mut self, action: Action) {
         match action {
             Action::NewFile | Action::NewFolder => {
                 self.leave_select_mode();
@@ -274,7 +272,7 @@ impl Filepad {
                     folder,
                 )));
             }
-            Action::Terminal => self.open_terminal(ctx),
+            Action::Terminal => self.open_terminal(),
             Action::Select => self.toggle_select_mode(),
             Action::Zoom(zoom) => self.zoom(zoom),
             Action::Hidden => self.toggle_hidden(),
