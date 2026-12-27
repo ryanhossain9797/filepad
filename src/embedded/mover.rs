@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use super::{Button, CANCEL, CLOSE, KEYBOARD, NameApp, Purpose};
 use crate::files::operation::{Error, Event, Operation, Refusal, State, Task};
 use crate::ui::widgets::Icon;
-use crate::worker::{Message, SHOW_AFTER};
+use crate::worker::{Message, SHOW_AFTER, Wake};
 
 const SPEED_WINDOW: Duration = Duration::from_secs(4);
 
@@ -73,7 +73,7 @@ pub struct Mover {
 }
 
 impl Mover {
-    pub fn start(operation: Operation, ctx: &egui::Context) -> Self {
+    pub fn start(operation: Operation, ctx: &egui::Context, wake: Wake) -> Self {
         let archives = match &operation {
             Operation::Extract { archives, .. } => archives.clone(),
             _ => Vec::new(),
@@ -91,7 +91,7 @@ impl Mover {
             title,
             verb,
             moves,
-            task: Task::start(operation, super::wake(ctx)),
+            task: Task::start(operation, wake),
             archives,
             items,
             bytes: (0, 0),

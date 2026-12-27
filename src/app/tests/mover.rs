@@ -395,3 +395,75 @@ fn a_cut_stays_staged_only_until_something_has_moved(#[case] blocked: &str, #[ca
     assert_eq!(pad.path("beta/a.txt").is_file(), !kept);
     assert!(pad.path("alpha/b.txt").is_file());
 }
+
+fn fails_unseen(pad: &mut Pad) -> std::sync::mpsc::Receiver<bool> {
+    let (inhibit, held) = Inhibitor::recording();
+    pad.harness.state_mut().inhibit = Some(inhibit);
+    pad.harness.state_mut().wake = std::sync::Arc::new(|| {});
+    extract(pad, "slow.tar");
+    until_shown(pad);
+    release(pad, vec![1; 600]).join().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::sync::Arc::strong_count(&pad.app().wake) > 1 {
+        assert!(Instant::now() < deadline, "the extract never ended");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(mover(pad).unwrap().phase, Phase::Running));
+    held
+}
+
+fn logic_only(pad: &mut Pad) {
+    let mut raw = egui::RawInput::default();
+    raw.viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .minimized = Some(false);
+    let ctx = pad.harness.ctx.clone();
+    let _ = ctx.run_logic(&raw, |ctx| {
+        eframe::App::logic(
+            pad.harness.state_mut(),
+            ctx,
+            &mut eframe::Frame::_new_kittest(),
+        );
+    });
+}
+
+#[test]
+fn a_press_in_the_frame_an_operation_fails_goes_to_cancel_not_close() {
+    let mut pad = Pad::new(slow_tar);
+    fails_unseen(&mut pad);
+    send(&mut pad, A, true);
+    send(&mut pad, A, false);
+    let mover = mover(&pad).expect("the press closed the Mover before its failure was shown");
+    assert!(matches!(&mover.phase, Phase::Ended(_)));
+}
+
+#[test]
+fn an_operation_failing_after_the_frame_was_drawn_asks_for_another() {
+    let mut pad = Pad::new(slow_tar);
+    fails_unseen(&mut pad);
+    pad.harness.step();
+    assert!(matches!(&mover(&pad).unwrap().phase, Phase::Ended(_)));
+    assert_eq!(
+        pad.harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        Duration::ZERO,
+        "the failure landed after the frame was drawn and asked for no other"
+    );
+}
+
+#[test]
+fn a_pass_without_a_frame_still_takes_the_end_and_lets_the_device_sleep() {
+    let mut pad = Pad::new(slow_tar);
+    let held = fails_unseen(&mut pad);
+    logic_only(&mut pad);
+    assert!(matches!(&mover(&pad).unwrap().phase, Phase::Ended(_)));
+    assert_eq!(held.try_iter().collect::<Vec<_>>(), [true, false]);
+}
+
+#[test]
+fn closing_the_window_in_the_frame_an_operation_ends_sees_it_ended() {
+    let mut pad = Pad::new(slow_tar);
+    fails_unseen(&mut pad);
+    close_window(&mut pad);
+    assert!(!window_commands(&pad).contains(&egui::ViewportCommand::CancelClose));
+}

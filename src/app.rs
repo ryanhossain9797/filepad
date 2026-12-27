@@ -138,6 +138,7 @@ pub struct Filepad {
     settings: Settings,
     egui_ctx: egui::Context,
     wake: Wake,
+    input_time: Option<f64>,
     disk: std::sync::Arc<dyn crate::embedded::editor::Disk>,
     programs: std::sync::Arc<dyn self::run::Programs>,
     video: Video,
@@ -246,6 +247,7 @@ impl Filepad {
             settings,
             egui_ctx: cc.egui_ctx.clone(),
             wake: crate::embedded::wake(&cc.egui_ctx),
+            input_time: None,
             disk: std::sync::Arc::new(crate::embedded::editor::Files),
             programs: std::sync::Arc::new(self::run::System),
             video: Video::new(cc),
@@ -636,7 +638,8 @@ impl eframe::App for Filepad {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.scale
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
-        if ctx.input(|i| i.viewport().visible() == Some(false)) {
+        let (time, closing) = ctx.input(|i| (i.time, i.viewport().close_requested()));
+        if self.input_time.replace(time) == Some(time) || closing {
             self.poll_operations();
         }
         self.poll_listing(ctx);

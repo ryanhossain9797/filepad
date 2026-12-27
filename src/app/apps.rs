@@ -141,7 +141,7 @@ impl Filepad {
 
     pub(super) fn start(&mut self, operation: Operation) {
         self.leave_select_mode();
-        let mover = Mover::start(operation, &self.egui_ctx);
+        let mover = Mover::start(operation, &self.egui_ctx, self.wake.clone());
         self.open_app(EmbeddedApp::Mover(mover));
     }
 

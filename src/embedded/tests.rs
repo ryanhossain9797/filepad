@@ -11,7 +11,11 @@ use crate::ui::keyboard::Meta;
 use crate::update::Release;
 
 fn mover(phase: Phase) -> EmbeddedApp {
-    let mut mover = Mover::start(Operation::Delete(Vec::new()), &egui::Context::default());
+    let mut mover = Mover::start(
+        Operation::Delete(Vec::new()),
+        &egui::Context::default(),
+        std::sync::Arc::new(|| {}),
+    );
     mover.phase = phase;
     EmbeddedApp::Mover(mover)
 }
