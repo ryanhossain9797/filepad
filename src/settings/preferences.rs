@@ -107,7 +107,7 @@ impl Preferences {
         }
         if let Some(value) = table.remove("sidebar_folders") {
             let (folders, bad) = folders_value(&value);
-            preferences.sidebar_folders = Some(folders);
+            preferences.sidebar_folders = folders;
             if bad {
                 problems.push(Error::InvalidSidebarFolders);
             }
@@ -190,9 +190,9 @@ fn volume_value(value: &Value) -> Option<f64> {
     )
 }
 
-fn folders_value(value: &Value) -> (Vec<SidebarFolder>, bool) {
+fn folders_value(value: &Value) -> (Option<Vec<SidebarFolder>>, bool) {
     let Some(items) = value.as_array() else {
-        return (Vec::new(), true);
+        return (None, true);
     };
     let mut folders: Vec<SidebarFolder> = Vec::with_capacity(items.len());
     let mut bad = false;
@@ -203,7 +203,8 @@ fn folders_value(value: &Value) -> (Vec<SidebarFolder>, bool) {
             None => bad = true,
         }
     }
-    (folders, bad)
+    let kept = !bad || !folders.is_empty();
+    (kept.then_some(folders), bad)
 }
 
 fn folder_value(item: &Value) -> Option<SidebarFolder> {

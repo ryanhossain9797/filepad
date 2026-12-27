@@ -370,3 +370,24 @@ fn a_value_whose_save_failed_is_kept_by_the_next_save_that_works() {
     assert!(!loaded.show_hidden());
     assert_eq!(loaded.player_volume(), 30.0);
 }
+
+#[rstest]
+#[case::not_a_list("sidebar_folders = 'file:///srv'\n")]
+#[case::nothing_usable("sidebar_folders = ['file:///srv', { path = 3 }]\n")]
+fn a_sidebar_setting_with_nothing_usable_shows_the_defaults_and_is_never_saved_empty(
+    #[case] text: &str,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(&path, text).unwrap();
+    let (mut settings, problem) = Settings::load_from(path.clone());
+    assert!(matches!(problem, Some(Error::InvalidSidebarFolders)));
+    let home = SidebarFolder::new(PathBuf::from("/home/deck"), Some("Home"));
+    settings.sidebar_defaults(|| vec![home.clone()]);
+    assert_eq!(settings.sidebar_folders(), std::slice::from_ref(&home));
+    settings.set_show_hidden(false).unwrap();
+    let (mut loaded, problem) = Settings::load_from(path);
+    assert!(problem.is_none());
+    loaded.sidebar_defaults(|| vec![home.clone()]);
+    assert_eq!(loaded.sidebar_folders(), [home]);
+}

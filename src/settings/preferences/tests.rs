@@ -114,8 +114,8 @@ fn a_bad_value_is_reported_falls_back_and_keeps_everything_else(
     assert_eq!(preferences.run_warning(), what == "run_warning");
     let volume = if what == "player_volume" { 100.0 } else { 40.0 };
     assert_eq!(preferences.player_volume(), volume);
-    let folders = usize::from(what != "sidebar_folders");
-    assert_eq!(preferences.sidebar_folders().map(<[_]>::len), Some(folders));
+    let folders = (what != "sidebar_folders").then_some(1);
+    assert_eq!(preferences.sidebar_folders().map(<[_]>::len), folders);
     assert_eq!(preferences.zoom("TV"), Zoom::DEFAULT);
     let back = again(&preferences, &rest);
     assert_eq!(back, preferences, "the bad value is dropped when saved");
@@ -142,4 +142,13 @@ fn resetting_a_zoom_removes_its_entry_and_a_volume_out_of_range_is_refused() {
         ));
     }
     assert_eq!(preferences.player_volume(), 100.0);
+}
+
+#[test]
+fn a_sidebar_list_with_some_bad_entries_keeps_the_good_ones() {
+    let (preferences, _, problem) =
+        read("sidebar_folders = [{ path = 'file:///srv' }, { path = 3 }, 'x']\n");
+    assert!(matches!(problem, Some(Error::InvalidSidebarFolders)));
+    let folders = preferences.sidebar_folders().unwrap();
+    assert_eq!(folders, [SidebarFolder::new(PathBuf::from("/srv"), None)]);
 }
