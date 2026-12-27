@@ -109,6 +109,8 @@ CI runs `scripts/check-linux.sh` on x86_64 and aarch64 for every pull request, a
 See [checks and releases](docs/ci.md)
 for prerequisites and publishing instructions.
 
+New to the code? [How Filepad works](docs/architecture.md) follows a button press to a file change and points to the tests that protect it.
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) for everything Filepad touches and how to report a problem privately.
