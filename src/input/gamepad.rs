@@ -1,4 +1,4 @@
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
@@ -33,12 +33,6 @@ pub struct Gamepads {
 }
 
 impl Gamepads {
-    pub fn spawn(ctx: egui::Context) -> Self {
-        let (tx, events) = mpsc::channel();
-        crate::platform::gamepad::spawn(tx, ctx);
-        Self::from_channel(events)
-    }
-
     pub fn from_channel(events: Receiver<PadEvent>) -> Self {
         Self { events }
     }

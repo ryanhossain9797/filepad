@@ -1483,6 +1483,113 @@ fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded(#[case] wait: 
     assert_eq!(pad.selected_name(), "beta");
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Before {
+    Nothing,
+    Opening,
+    Refreshing,
+    Selecting,
+    Popup,
+    Mover,
+}
+
+fn click_at(pad: &mut Pad, at: egui::Pos2) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    pad.harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(at));
+    pad.harness.step();
+    pad.harness.input_mut().events.push(button(true));
+    pad.harness.step();
+    pad.harness.input_mut().events.push(button(false));
+    pad.harness.step();
+}
+
+#[rstest]
+#[case::idle_press(Before::Nothing, false, true)]
+#[case::idle_click(Before::Nothing, true, true)]
+#[case::opening_press(Before::Opening, false, false)]
+#[case::opening_click(Before::Opening, true, false)]
+#[case::refreshing_press(Before::Refreshing, false, true)]
+#[case::refreshing_click(Before::Refreshing, true, true)]
+#[case::selecting_press(Before::Selecting, false, false)]
+#[case::selecting_click(Before::Selecting, true, false)]
+#[case::popup_press(Before::Popup, false, false)]
+#[case::popup_click(Before::Popup, true, false)]
+#[case::mover_press(Before::Mover, false, false)]
+#[case::mover_click(Before::Mover, true, false)]
+fn a_press_and_a_click_on_a_folder_open_it_in_the_same_states(
+    #[case] before: Before,
+    #[case] click: bool,
+    #[case] opens: bool,
+) {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        let made = std::process::Command::new("mkfifo")
+            .arg(home.join("slow.tar"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+    });
+    assert_eq!(pad.selected_name(), "alpha");
+    let at = pad.harness.get_by_label("alpha").rect().center();
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let slow = match before {
+        Before::Opening => Some(pad.path("beta")),
+        Before::Refreshing => Some(pad.home.path().to_path_buf()),
+        _ => None,
+    };
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, move |dir| {
+        if slow.as_deref() == Some(dir) {
+            let _ = gate.lock().unwrap().recv();
+        }
+        crate::files::entries::load_dir(dir)
+    });
+    let state = pad.harness.state_mut();
+    match before {
+        Before::Nothing => {}
+        Before::Opening => state.open(pad.home.path().join("beta"), None),
+        Before::Refreshing => state.reload(),
+        Before::Selecting => state.select_mode = true,
+        Before::Popup => state.open_popup(),
+        Before::Mover => state.start(crate::files::operation::Operation::Extract {
+            archives: vec![pad.home.path().join("slow.tar")],
+            into: pad.home.path().to_path_buf(),
+            conflict: crate::files::ops::Conflict::Fail,
+        }),
+    }
+    pad.harness.step();
+    if click {
+        click_at(&mut pad, at);
+    } else {
+        send(&mut pad, A, true);
+        send(&mut pad, A, false);
+    }
+    let ticked = pad.app().selected.contains(&pad.path("alpha"));
+    assert_eq!(ticked, matches!(before, Before::Selecting));
+    drop(release);
+    if let Before::Mover = before {
+        drop(
+            fs::OpenOptions::new()
+                .write(true)
+                .open(pad.path("slow.tar")),
+        );
+    }
+    pad.settle();
+    assert_eq!(pad.app().browser.cwd() == pad.path("alpha"), opens);
+    if let Before::Opening = before {
+        assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
+    }
+}
+
 #[test]
 fn moving_to_the_sidebar_while_a_folder_loads_keeps_the_sidebar() {
     let mut pad = Pad::new(folders);

@@ -2,6 +2,7 @@ use std::time::Instant;
 
 use egui::Ui;
 
+use super::browser::GridAction;
 use super::{Filepad, Focus, Overlay, Screen};
 use crate::embedded::EmbeddedApp;
 use crate::input::Input;
@@ -73,28 +74,47 @@ impl Filepad {
         }
 
         match (self.focus, input) {
-            (Focus::Grid, Input::Left) if self.opening() => {
-                self.focus = Focus::Sidebar;
+            (Focus::Grid, Input::Left)
+                if self.opening() || self.layout().column(self.grid_sel) == 0 =>
+            {
+                self.grid_action(GridAction::ToSidebar);
             }
-            (Focus::Grid, input) if self.opening() && input != Input::Back => {}
-            (Focus::Grid, Input::Menu) => self.open_popup(),
+            (Focus::Grid, Input::Menu) => self.grid_action(GridAction::Menu),
             (Focus::Sidebar, Input::Back) if self.more => self.leave_more(),
             (_, Input::Back) if self.select_mode => self.leave_select_mode(),
             (_, Input::Back) => self.go_up(),
 
             (Focus::Sidebar, input) => self.sidebar_input(input, ui.ctx()),
 
-            (Focus::Grid, Input::Left) if self.layout().column(self.grid_sel) == 0 => {
-                self.focus = Focus::Sidebar;
+            (Focus::Grid, Input::Left) => self.grid_action(GridAction::Select(self.grid_sel - 1)),
+            (Focus::Grid, Input::Right) => {
+                self.grid_action(GridAction::Select(self.grid_sel + 1));
             }
-            (Focus::Grid, Input::Left) => self.select(self.grid_sel - 1),
-            (Focus::Grid, Input::Right) => self.select(self.grid_sel + 1),
             (Focus::Grid, Input::Up | Input::Down) => {
-                self.select(self.layout().vertical(self.grid_sel, input == Input::Down));
+                let below = self.layout().vertical(self.grid_sel, input == Input::Down);
+                self.grid_action(GridAction::Select(below));
             }
-            (Focus::Grid, Input::Confirm) => self.activate(self.grid_sel),
+            (Focus::Grid, Input::Confirm) => self.grid_action(GridAction::Activate(self.grid_sel)),
 
             _ => {}
+        }
+    }
+
+    pub(super) fn grid_takes(&self, action: GridAction) -> bool {
+        matches!(self.screen, Screen::Browser(Overlay::None))
+            && self.moving.is_none()
+            && self.browser.allows(action)
+    }
+
+    pub(super) fn grid_action(&mut self, action: GridAction) {
+        if !self.grid_takes(action) {
+            return;
+        }
+        match action {
+            GridAction::Select(index) => self.select(index),
+            GridAction::Activate(index) => self.activate(index),
+            GridAction::Menu => self.open_popup(),
+            GridAction::ToSidebar => self.focus = Focus::Sidebar,
         }
     }
 }

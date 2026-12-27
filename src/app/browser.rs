@@ -58,6 +58,14 @@ pub(super) struct Cursor {
     pub highlighted: Option<PathBuf>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GridAction {
+    Select(usize),
+    Activate(usize),
+    Menu,
+    ToSidebar,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Refresh {
     Skip,
@@ -159,6 +167,10 @@ impl Browser {
 
     pub fn pending(&self) -> Option<&Request> {
         self.pending.as_ref()
+    }
+
+    pub fn allows(&self, action: GridAction) -> bool {
+        self.opening().is_none() || action == GridAction::ToSidebar
     }
 
     pub fn opening(&self) -> Option<&Request> {
