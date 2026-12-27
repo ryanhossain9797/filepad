@@ -292,3 +292,44 @@ fn clicking_the_controls_does_what_pressing_them_does() {
     assert!(pad.app().app().is_none());
     assert_eq!(pad.selected_name(), "b.png");
 }
+
+#[test]
+fn scrolling_a_large_folder_keeps_only_a_bounded_set_of_thumbnails() {
+    let mut pad = Pad::new(|home| {
+        for i in 0..150 {
+            picture(home, &format!("p{i:03}.png"), 8, 6);
+        }
+    });
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().thumbnails = crate::ui::thumbnails::Thumbnails::with_budget(&ctx, 60);
+    let shown = |pad: &Pad, name: &str| {
+        let entry = pad
+            .app()
+            .browser
+            .entries()
+            .iter()
+            .find(|e| e.name == name)
+            .cloned()
+            .unwrap();
+        pad.app().thumbnails.get(&entry).is_some()
+    };
+    pad.until("the first thumbnails", |app| app.thumbnails.decoded() >= 20);
+    let mut most = 0;
+    for button in [Down; 18].into_iter().chain([Up; 18]) {
+        pad.press(button);
+        pad.harness.run_steps(3);
+        most = most.max(pad.app().thumbnails.held());
+    }
+    assert!(most <= 60, "{most} thumbnails held");
+    assert_eq!(pad.selected_name(), "p000.png");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !shown(&pad, "p000.png") {
+        assert!(Instant::now() < deadline, "p000.png never came back");
+        pad.harness.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let settled = pad.app().thumbnails.decoded();
+    pad.harness.run_steps(30);
+    assert_eq!(pad.app().thumbnails.decoded(), settled);
+    assert!(pad.app().thumbnails.held() <= 60);
+}
