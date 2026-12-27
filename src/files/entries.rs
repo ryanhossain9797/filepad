@@ -15,12 +15,32 @@ pub enum Kind {
     File,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Object {
+    Regular,
+    Folder,
+    Special,
+    Unknown,
+}
+
+impl Object {
+    fn of(meta: Option<&fs::Metadata>) -> Self {
+        match meta {
+            None => Self::Unknown,
+            Some(meta) if meta.is_file() => Self::Regular,
+            Some(meta) if meta.is_dir() => Self::Folder,
+            Some(_) => Self::Special,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Entry {
     pub path: PathBuf,
     pub name: String,
     pub hidden: bool,
     pub kind: Kind,
+    pub object: Object,
     pub file_type: FileType,
     pub size: u64,
     pub runnable: bool,
@@ -40,6 +60,7 @@ impl Entry {
             name: "back ../".to_owned(),
             hidden: false,
             kind: Kind::Parent,
+            object: Object::Folder,
             file_type: FileType::Other,
             size: 0,
             runnable: false,
@@ -69,7 +90,8 @@ fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
                 .as_ref()
                 .is_some_and(|m| native::is_executable(&path, m));
             let file_type = FileType::of(&path, executable);
-            let regular = meta.as_ref().is_some_and(fs::Metadata::is_file);
+            let object = Object::of(meta.as_ref());
+            let regular = object == Object::Regular;
             let sniff = regular
                 && file_type::says_nothing(&path)
                 && if e.file_type().is_ok_and(|t| t.is_symlink()) {
@@ -89,11 +111,12 @@ fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
                 path,
                 hidden: native::is_hidden(&name, meta.as_ref()),
                 name,
-                kind: if meta.as_ref().is_some_and(fs::Metadata::is_dir) {
+                kind: if object == Object::Folder {
                     Kind::Folder
                 } else {
                     Kind::File
                 },
+                object,
                 size: meta.as_ref().map_or(0, fs::Metadata::len),
                 runnable,
                 executable: owner,

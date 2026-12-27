@@ -188,6 +188,10 @@ impl Filepad {
             .into_iter()
             .cloned()
             .collect();
+        if let Some(why) = action.refusal(&entries) {
+            self.show_error(why);
+            return;
+        }
         match (action, entries.as_slice()) {
             (ItemAction::Cut | ItemAction::Copy | ItemAction::Extract, _) => {
                 let op = match action {

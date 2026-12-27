@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use crate::files::entries::Entry;
+use crate::files::entries::{Entry, Object};
 use crate::files::file_type::{self, FileType};
 use crate::files::{archive, picture};
 
@@ -12,6 +12,7 @@ const COMPOUND: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Facts {
+    pub regular: bool,
     pub text: bool,
     pub media: bool,
     pub archive: bool,
@@ -23,7 +24,7 @@ pub struct Facts {
 
 impl Facts {
     pub fn runs(self) -> bool {
-        self.program && self.executable == Some(true)
+        self.regular && self.program && self.executable == Some(true)
     }
 
     pub fn of(entry: &Entry, alone: bool) -> Self {
@@ -42,6 +43,7 @@ impl Facts {
         let windows = start.starts_with(b"MZ")
             || (start.starts_with(COMPOUND) && has_extension(path, &["msi"]));
         Self {
+            regular: entry.object == Object::Regular,
             text: text.is_some(),
             media: file_type::media(start).is_some(),
             archive: archive::holds_archive(path, start),
@@ -56,6 +58,7 @@ impl Facts {
         let path = &entry.path;
         let file_type = FileType::of(path, false);
         Self {
+            regular: entry.object == Object::Regular,
             text: matches!(file_type, FileType::Text | FileType::Code)
                 || file_type::says_nothing(path),
             media: matches!(file_type, FileType::Video | FileType::Audio)

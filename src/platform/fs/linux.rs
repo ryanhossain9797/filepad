@@ -56,8 +56,12 @@ pub fn is_local(dir: &Path) -> bool {
     statfs(dir).is_ok_and(|stat| LOCAL.contains(&(stat.f_type as u32)))
 }
 
-pub fn same_entry(a: &Metadata, b: &Metadata) -> bool {
-    (a.dev(), a.ino()) == (b.dev(), b.ino())
+pub fn identity(a: &Metadata, b: &Metadata) -> super::Identity {
+    if (a.dev(), a.ino()) == (b.dev(), b.ino()) {
+        super::Identity::Same
+    } else {
+        super::Identity::Different
+    }
 }
 
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {

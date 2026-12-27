@@ -2184,6 +2184,40 @@ fn a_named_pipe_named_like_a_program_is_never_run() {
     );
 }
 
+#[rstest]
+#[case::run("Run")]
+#[case::make_executable("Make executable")]
+#[case::edit("Edit")]
+fn enable_all_on_a_named_pipe_refuses_before_opening_or_changing_it(#[case] action: &str) {
+    let mut pad = Pad::new(|home| {
+        let made = std::process::Command::new("mkfifo")
+            .args(["-m", "644"])
+            .arg(home.join("pipe.run"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+    });
+    assert_eq!(pad.selected_name(), "pipe.run");
+    pad.press(Start);
+    assert!(!pad.item_popup().unwrap().enabled_labels().contains(&action));
+    pad.pick("Enable all");
+    pad.press(A);
+    pad.pick(action);
+    pad.press(A);
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+    assert_eq!(
+        pad.notice(),
+        Some(format!(
+            "{action} works on regular files, and pipe.run isn't one"
+        ))
+    );
+    let meta = fs::symlink_metadata(pad.path("pipe.run")).unwrap();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777,
+        0o644
+    );
+}
+
 #[test]
 fn a_folder_replaced_while_open_keeps_updating() {
     let mut pad = Pad::new(folders);

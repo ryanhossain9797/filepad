@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use super::{Arrival, Browser, Cursor, Failed, Keep, Page, Refresh, Restore, Up, View};
 use crate::app::Focus;
-use crate::files::entries::{Entry, Kind};
+use crate::files::entries::{Entry, Kind, Object};
 use crate::files::listing::Folder;
 use crate::platform::storage::MountRequest;
 
@@ -13,6 +13,7 @@ fn file(dir: &str, name: &str) -> Entry {
         name: name.to_owned(),
         hidden: name.starts_with('.'),
         kind: Kind::File,
+        object: Object::Regular,
         ..Entry::parent(PathBuf::new())
     }
 }

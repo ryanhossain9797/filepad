@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use crate::platform::fs::same_entry;
+use crate::platform::fs::{Identity, identity};
 use crate::platform::watch::Watcher;
 use crate::worker::Wake;
 
@@ -59,7 +59,7 @@ impl Watch {
         let now = fs::metadata(folder).ok();
         if let (Some((path, was)), Some(now)) = (&self.folder, &now)
             && path == folder
-            && same_entry(was, now)
+            && identity(was, now) == Identity::Same
             && watcher.watching()
         {
             return;
