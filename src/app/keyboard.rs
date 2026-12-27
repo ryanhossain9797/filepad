@@ -15,7 +15,7 @@ impl Filepad {
     }
 
     pub(super) fn keyboard_shown(&self) -> bool {
-        self.settings.keyboard_visible && self.typing_app()
+        self.settings.keyboard_visible() && self.typing_app()
     }
 
     fn keys_focused(&self) -> bool {
@@ -48,10 +48,10 @@ impl Filepad {
             return false;
         }
         if input == Input::Menu {
-            self.set_keyboard_visible(!self.settings.keyboard_visible);
+            self.set_keyboard_visible(!self.settings.keyboard_visible());
             return true;
         }
-        if !self.settings.keyboard_visible {
+        if !self.settings.keyboard_visible() {
             return false;
         }
         match input {

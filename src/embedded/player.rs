@@ -181,7 +181,7 @@ impl Player {
             return;
         }
         if let Some(volume) = self.volume_changed.take()
-            && volume != settings.player_volume
+            && volume != settings.player_volume()
             && let Err(why) = settings.set_player_volume(volume)
         {
             self.notice = Some(why.to_string());

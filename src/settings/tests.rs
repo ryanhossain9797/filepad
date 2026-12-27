@@ -11,9 +11,9 @@ fn a_missing_file_gives_the_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let (settings, problem) = Settings::load_from(dir.path().join("settings.toml"));
     assert!(problem.is_none());
-    assert!(settings.show_hidden);
-    assert!(settings.keyboard_visible);
-    assert_eq!(settings.player_volume, 100.0);
+    assert!(settings.show_hidden());
+    assert!(settings.keyboard_visible());
+    assert_eq!(settings.player_volume(), 100.0);
     assert_eq!(settings.zoom("any display"), Zoom::DEFAULT);
 }
 
@@ -24,7 +24,7 @@ fn a_change_is_saved_and_loaded_back() {
     let (mut settings, _) = Settings::load_from(path.clone());
     settings.set_show_hidden(false).unwrap();
     let (loaded, problem) = Settings::load_from(path.clone());
-    assert!(!loaded.show_hidden);
+    assert!(!loaded.show_hidden());
     assert!(problem.is_none());
     assert!(
         !dir.path()
@@ -39,7 +39,7 @@ fn an_invalid_file_gives_the_defaults_says_so_and_is_kept_aside_before_anything_
     let path = dir.path().join("settings.toml");
     fs::write(&path, "show_hidden = = nope").unwrap();
     let (mut settings, problem) = Settings::load_from(path.clone());
-    assert!(settings.show_hidden);
+    assert!(settings.show_hidden());
     let problem = problem.unwrap();
     assert!(matches!(problem, Error::Invalid { .. }), "{problem:?}");
     let message = problem.to_string();
@@ -50,7 +50,7 @@ fn an_invalid_file_gives_the_defaults_says_so_and_is_kept_aside_before_anything_
         fs::read_to_string(dir.path().join("settings.toml.bad")).unwrap(),
         "show_hidden = = nope"
     );
-    assert!(!Settings::load_from(path).0.show_hidden);
+    assert!(!Settings::load_from(path).0.show_hidden());
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn an_unreadable_file_is_never_overwritten() {
     let (mut settings, problem) = Settings::load_from(path.clone());
     assert!(matches!(problem, Some(Error::Read { .. })));
     settings.set_show_hidden(false).unwrap();
-    assert!(!settings.show_hidden);
+    assert!(!settings.show_hidden());
     assert!(path.is_dir());
 }
 
@@ -71,7 +71,7 @@ fn a_wrong_type_is_ignored_and_reported() {
     let path = dir.path().join("settings.toml");
     fs::write(&path, "show_hidden = \"no\"").unwrap();
     let (settings, problem) = Settings::load_from(path);
-    assert!(settings.show_hidden);
+    assert!(settings.show_hidden());
     let problem = problem.unwrap();
     assert!(matches!(problem, Error::NotBool { key: "show_hidden" }));
     assert_eq!(
@@ -88,7 +88,7 @@ fn a_failed_save_leaves_the_old_file_and_reports_it() {
     let (mut settings, _) = Settings::load_from(path.clone());
     fs::create_dir(dir.path().join("settings.toml.filepad-part")).unwrap();
     assert!(settings.set_show_hidden(false).is_err());
-    assert!(!settings.show_hidden);
+    assert!(!settings.show_hidden());
     assert!(
         settings
             .set_zoom("panel", Zoom::from_percent(130).unwrap())
@@ -115,7 +115,7 @@ fn zoom_is_saved_per_display_without_losing_other_or_unknown_settings() {
     assert_eq!(loaded.zoom("DEL-TV").percent(), 140);
     assert_eq!(loaded.zoom("panel").percent(), 90);
     assert_eq!(loaded.zoom("new display").percent(), 100);
-    assert!(!loaded.show_hidden);
+    assert!(!loaded.show_hidden());
     let text = fs::read_to_string(path).unwrap();
     assert!(text.contains("future = \"kept\""), "{text}");
     assert!(text.contains("show_hidden = false"), "{text}");
@@ -183,14 +183,14 @@ fn player_volume_survives_restart_and_other_settings_changes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     let (mut settings, _) = Settings::load_from(path.clone());
-    assert_eq!(settings.player_volume, 100.0);
+    assert_eq!(settings.player_volume(), 100.0);
     for volume in [0.0, 37.5, 100.0] {
         settings.set_player_volume(volume).unwrap();
         settings.set_show_hidden(false).unwrap();
         let (loaded, problem) = Settings::load_from(path.clone());
         assert!(problem.is_none());
-        assert_eq!(loaded.player_volume, volume);
-        assert!(!loaded.show_hidden);
+        assert_eq!(loaded.player_volume(), volume);
+        assert!(!loaded.show_hidden());
     }
 }
 
@@ -214,8 +214,8 @@ fn invalid_player_volume_uses_default_without_discarding_other_settings(#[case] 
         matches!(problem, Some(Error::InvalidPlayerVolume)),
         "{value}"
     );
-    assert_eq!(settings.player_volume, 100.0);
-    assert!(!settings.show_hidden);
+    assert_eq!(settings.player_volume(), 100.0);
+    assert!(!settings.show_hidden());
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn invalid_sidebar_folders_keep_the_good_ones_and_say_so(#[case] value: &str) {
         .map(|f| f.path.clone())
         .collect();
     assert_eq!(paths, good);
-    assert!(!settings.show_hidden);
+    assert!(!settings.show_hidden());
 }
 
 #[test]
@@ -350,6 +350,23 @@ fn sidebar_folders_save_alongside_every_other_setting() {
     assert!(problem.is_none());
     assert_eq!(loaded.sidebar_folders(), settings.sidebar_folders());
     assert_eq!(loaded.zoom("Deck").percent(), 150);
-    assert!(!loaded.show_hidden);
-    assert_eq!(loaded.player_volume, 40.0);
+    assert!(!loaded.show_hidden());
+    assert_eq!(loaded.player_volume(), 40.0);
+}
+
+#[test]
+fn a_value_whose_save_failed_is_kept_by_the_next_save_that_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(&path, "show_hidden = true\n").unwrap();
+    let (mut settings, _) = Settings::load_from(path.clone());
+    let blocker = dir.path().join("settings.toml.filepad-part");
+    fs::create_dir(&blocker).unwrap();
+    assert!(settings.set_show_hidden(false).is_err());
+    fs::remove_dir(&blocker).unwrap();
+    settings.set_player_volume(30.0).unwrap();
+    let (loaded, problem) = Settings::load_from(path);
+    assert!(problem.is_none());
+    assert!(!loaded.show_hidden());
+    assert_eq!(loaded.player_volume(), 30.0);
 }

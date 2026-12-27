@@ -802,7 +802,7 @@ fn controller_and_mouse_volume_changes_are_saved_and_failed_commands_are_not() {
         player.handle(input, &ctx);
         player.save_volume(&mut settings);
     }
-    assert_eq!(Settings::load_from(path.clone()).0.player_volume, 55.0);
+    assert_eq!(Settings::load_from(path.clone()).0.player_volume(), 55.0);
     let mut harness = Harness::builder().with_size([640.0, 400.0]).build_ui_state(
         |ui, (player, settings): &mut (Player, Settings)| {
             player.overlay(ui, ui.ctx().content_rect());
@@ -815,7 +815,7 @@ fn controller_and_mouse_volume_changes_are_saved_and_failed_commands_are_not() {
         .get_by_role_and_label(egui::Role::Slider, "Volume")
         .click();
     harness.run_steps(3);
-    let saved = Settings::load_from(path.clone()).0.player_volume;
+    let saved = Settings::load_from(path.clone()).0.player_volume();
     assert!((saved - 50.0).abs() < 1.0, "{saved}");
     let (player, settings) = harness.state_mut();
     player.engine = Box::new(Fake {
@@ -824,7 +824,7 @@ fn controller_and_mouse_volume_changes_are_saved_and_failed_commands_are_not() {
     });
     player.handle(Input::Up, &ctx);
     player.save_volume(settings);
-    assert_eq!(Settings::load_from(path).0.player_volume, saved);
+    assert_eq!(Settings::load_from(path).0.player_volume(), saved);
 }
 
 #[test]
@@ -837,7 +837,7 @@ fn a_failed_volume_save_is_visible_and_keeps_the_live_preference() {
     let mut player = player(Fake::default());
     player.run(Command::Volume(35.0));
     player.save_volume(&mut settings);
-    assert_eq!(settings.player_volume, 35.0);
+    assert_eq!(settings.player_volume(), 35.0);
     assert!(player.notice.as_deref().unwrap().contains("Couldn't save"));
 }
 
@@ -920,7 +920,7 @@ fn the_volume_sent_is_saved_before_mpv_reports_it() {
         player.handle(input, &ctx);
     }
     player.save_volume(&mut settings);
-    assert_eq!(Settings::load_from(path).0.player_volume, 55.0);
+    assert_eq!(Settings::load_from(path).0.player_volume(), 55.0);
 }
 
 #[test]
@@ -937,7 +937,7 @@ fn a_volume_drag_is_saved_once_when_it_ends() {
         assert!(!path.exists());
     }
     player.finish_volume(&mut settings);
-    assert_eq!(Settings::load_from(path).0.player_volume, 20.0);
+    assert_eq!(Settings::load_from(path).0.player_volume(), 20.0);
 }
 
 #[test]
@@ -982,7 +982,7 @@ fn a_volume_drag_cut_short_by_hiding_the_controls_still_saves() {
     assert!(!path.exists(), "saved mid-drag");
     harness.state_mut().0.handle(Input::Menu, &ctx);
     harness.run_steps(3);
-    assert_eq!(Settings::load_from(path).0.player_volume, dragged);
+    assert_eq!(Settings::load_from(path).0.player_volume(), dragged);
 }
 
 fn to_sync_tile(player: &mut Player, ctx: &egui::Context) {

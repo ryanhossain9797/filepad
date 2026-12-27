@@ -84,7 +84,7 @@ impl Filepad {
         self.screen = Screen::App(Box::new(Session {
             app,
             control: 0,
-            keys_focused: self.settings.keyboard_visible,
+            keys_focused: self.settings.keyboard_visible(),
             pending_press: None,
         }));
         self.egui_ctx.data_mut(|data| {
@@ -292,7 +292,7 @@ impl Filepad {
             | Handled::Terminal(terminal::Control::Keyboard)
             | Handled::Mover(mover::Outcome::Keyboard)
             | Handled::Editor(editor::Outcome::Keyboard) => {
-                self.set_keyboard_visible(!self.settings.keyboard_visible);
+                self.set_keyboard_visible(!self.settings.keyboard_visible());
             }
             Handled::Terminal(terminal::Control::Exit) => {
                 self.close_app();
@@ -326,7 +326,7 @@ impl Filepad {
             }
             Handled::Editor(editor::Outcome::Resumed) => {
                 self.focus_first_control();
-                let visible = self.settings.keyboard_visible;
+                let visible = self.settings.keyboard_visible();
                 if let Some(session) = self.session_mut() {
                     session.keys_focused = visible;
                 }

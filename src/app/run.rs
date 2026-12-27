@@ -34,7 +34,7 @@ fn warning(program: PathBuf, name: &str) -> Message {
 impl Filepad {
     pub(super) fn run_program(&mut self, program: PathBuf, name: &str) {
         self.leave_select_mode();
-        let ask = self.settings.run_warning;
+        let ask = self.settings.run_warning();
         let crashed = format!("Couldn't run {name}: it crashed");
         let owned = name.to_owned();
         let programs = Arc::clone(&self.programs);

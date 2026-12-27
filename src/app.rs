@@ -448,7 +448,7 @@ impl Filepad {
         let cursor = self.cursor();
         let arrival =
             self.browser
-                .arrive(request, folder, drive, self.settings.show_hidden, cursor);
+                .arrive(request, folder, drive, self.settings.show_hidden(), cursor);
         if arrival.fresh {
             self.leave_select_mode();
             self.landing = true;
@@ -510,7 +510,7 @@ impl Filepad {
     }
 
     fn toggle_hidden(&mut self) {
-        let show = !self.settings.show_hidden;
+        let show = !self.settings.show_hidden();
         let saved = self.settings.set_show_hidden(show);
         self.reload();
         match saved {
