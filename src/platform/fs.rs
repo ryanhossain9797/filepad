@@ -15,6 +15,10 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Identity {
     Same,
+    #[cfg_attr(
+        all(windows, not(test)),
+        expect(dead_code, reason = "Windows can't compare files yet")
+    )]
     Different,
     #[cfg_attr(
         all(target_os = "linux", not(test)),
