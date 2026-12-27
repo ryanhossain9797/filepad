@@ -34,8 +34,8 @@ pub fn writable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| !meta.permissions().readonly())
 }
 
-pub fn same_entry(_a: &Metadata, _b: &Metadata) -> bool {
-    false
+pub fn identity(_a: &Metadata, _b: &Metadata) -> super::Identity {
+    super::Identity::Unknown
 }
 
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {

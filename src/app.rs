@@ -168,9 +168,11 @@ impl Filepad {
     pub fn new(cc: &eframe::CreationContext<'_>, fit_to_output: bool) -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let (settings, problem) = Settings::load();
+        let (pads, events) = std::sync::mpsc::channel();
+        crate::platform::gamepad::spawn(pads, cc.egui_ctx.clone());
         let mut app = Self::with(
             cc,
-            Gamepads::spawn(cc.egui_ctx.clone()),
+            Gamepads::from_channel(events),
             home,
             settings,
             fit_to_output,

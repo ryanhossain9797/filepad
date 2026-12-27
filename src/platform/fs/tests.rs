@@ -52,15 +52,15 @@ fn renaming_never_replaces_what_is_there() {
 }
 
 #[test]
-fn a_hard_link_is_the_same_entry_and_a_copy_is_not() {
+fn a_hard_link_is_the_same_object_and_a_copy_is_not() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("file");
     fs::write(&file, "x").unwrap();
     fs::hard_link(&file, dir.path().join("link")).unwrap();
     fs::copy(&file, dir.path().join("copy")).unwrap();
     let meta = |name| fs::symlink_metadata(dir.path().join(name)).unwrap();
-    assert!(same_entry(&meta("file"), &meta("link")));
-    assert!(!same_entry(&meta("file"), &meta("copy")));
+    assert_eq!(identity(&meta("file"), &meta("link")), Identity::Same);
+    assert_eq!(identity(&meta("file"), &meta("copy")), Identity::Different);
 }
 
 #[test]

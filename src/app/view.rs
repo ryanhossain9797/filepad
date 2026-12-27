@@ -1,6 +1,7 @@
 use egui::{Color32, FontId, Ui, Vec2, vec2};
 
 use super::actions::Tile;
+use super::browser::GridAction;
 use super::{Filepad, Focus, GAP, Page, View};
 use crate::files::entries::{self, Entry, Kind};
 use crate::files::trash;
@@ -74,32 +75,29 @@ impl Filepad {
     }
 
     fn grid_clicks(&mut self, [clicked, double_clicked, right_clicked]: [Option<usize>; 3]) {
-        if self.ignores_clicks() {
+        let Some(i) = clicked.or(double_clicked).or(right_clicked) else {
+            return;
+        };
+        if self.click_drops_move(true) || !self.grid_takes(GridAction::Select(i)) {
             return;
         }
-        if self.click_drops_move(clicked.or(double_clicked).or(right_clicked).is_some())
-            || self.opening()
-        {
-            return;
-        }
-        if let Some(i) = clicked.or(double_clicked).or(right_clicked) {
-            self.notice = None;
-            self.focus = Focus::Grid;
-            self.select(i);
-        }
-        if self.select_mode {
-            if let Some(i) = clicked.or(double_clicked) {
-                self.activate(i);
-            }
-        } else if let Some(i) = clicked
-            && self.entry_at(i).is_none_or(|entry| {
-                entry.kind == Kind::Parent || (entry.kind == Kind::Folder && !self.in_trash())
+        self.notice = None;
+        self.focus = Focus::Grid;
+        self.grid_action(GridAction::Select(i));
+        let activated = if self.select_mode {
+            clicked.or(double_clicked)
+        } else {
+            clicked.filter(|&i| {
+                self.entry_at(i).is_none_or(|entry| {
+                    entry.kind == Kind::Parent || (entry.kind == Kind::Folder && !self.in_trash())
+                })
             })
-        {
-            self.activate(i);
+        };
+        if let Some(i) = activated {
+            self.grid_action(GridAction::Activate(i));
         }
         if right_clicked.is_some() {
-            self.open_popup();
+            self.grid_action(GridAction::Menu);
         }
     }
 

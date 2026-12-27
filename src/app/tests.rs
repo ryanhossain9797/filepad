@@ -1483,6 +1483,167 @@ fn back_while_a_folder_loads_goes_up_from_the_folder_being_loaded(#[case] wait: 
     assert_eq!(pad.selected_name(), "beta");
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Before {
+    Nothing,
+    Opening,
+    Refreshing,
+    Selecting,
+    Popup,
+    Mover,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Gesture {
+    Press,
+    Click,
+    Start,
+    RightClick,
+}
+
+fn click_at(pad: &mut Pad, at: egui::Pos2, button: egui::PointerButton) {
+    let event = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    pad.harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(at));
+    pad.harness.step();
+    pad.harness.input_mut().events.push(event(true));
+    pad.harness.step();
+    pad.harness.input_mut().events.push(event(false));
+    pad.harness.step();
+}
+
+fn on_alpha(before: Before, gesture: Gesture) -> (Pad, mpsc::Sender<()>) {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        let made = std::process::Command::new("mkfifo")
+            .arg(home.join("slow.tar"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+    });
+    assert_eq!(pad.selected_name(), "alpha");
+    let at = pad.harness.get_by_label("alpha").rect().center();
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let slow = match before {
+        Before::Opening => Some(pad.path("beta")),
+        Before::Refreshing => Some(pad.home.path().to_path_buf()),
+        _ => None,
+    };
+    let ctx = pad.harness.ctx.clone();
+    pad.harness.state_mut().lister = crate::files::listing::Lister::spawn_with(ctx, move |dir| {
+        if slow.as_deref() == Some(dir) {
+            let _ = gate.lock().unwrap().recv();
+        }
+        crate::files::entries::load_dir(dir)
+    });
+    let state = pad.harness.state_mut();
+    match before {
+        Before::Nothing => {}
+        Before::Opening => state.open(pad.home.path().join("beta"), None),
+        Before::Refreshing => state.reload(),
+        Before::Selecting => state.select_mode = true,
+        Before::Popup => state.open_popup(),
+        Before::Mover => state.start(crate::files::operation::Operation::Extract {
+            archives: vec![pad.home.path().join("slow.tar")],
+            into: pad.home.path().to_path_buf(),
+            conflict: crate::files::ops::Conflict::Fail,
+        }),
+    }
+    pad.harness.step();
+    match gesture {
+        Gesture::Press | Gesture::Start => {
+            let button = if let Gesture::Press = gesture {
+                A
+            } else {
+                Start
+            };
+            send(&mut pad, button, true);
+            send(&mut pad, button, false);
+        }
+        Gesture::Click => click_at(&mut pad, at, egui::PointerButton::Primary),
+        Gesture::RightClick => click_at(&mut pad, at, egui::PointerButton::Secondary),
+    }
+    (pad, release)
+}
+
+fn let_go(pad: &mut Pad, before: Before, release: mpsc::Sender<()>) {
+    drop(release);
+    if let Before::Mover = before {
+        drop(
+            fs::OpenOptions::new()
+                .write(true)
+                .open(pad.path("slow.tar")),
+        );
+    }
+    pad.settle();
+    if let Before::Opening = before {
+        assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
+    }
+}
+
+#[rstest]
+#[case::idle_press(Before::Nothing, Gesture::Press, true)]
+#[case::idle_click(Before::Nothing, Gesture::Click, true)]
+#[case::opening_press(Before::Opening, Gesture::Press, false)]
+#[case::opening_click(Before::Opening, Gesture::Click, false)]
+#[case::refreshing_press(Before::Refreshing, Gesture::Press, true)]
+#[case::refreshing_click(Before::Refreshing, Gesture::Click, true)]
+#[case::selecting_press(Before::Selecting, Gesture::Press, false)]
+#[case::selecting_click(Before::Selecting, Gesture::Click, false)]
+#[case::popup_press(Before::Popup, Gesture::Press, false)]
+#[case::popup_click(Before::Popup, Gesture::Click, false)]
+#[case::mover_press(Before::Mover, Gesture::Press, false)]
+#[case::mover_click(Before::Mover, Gesture::Click, false)]
+fn a_press_and_a_click_on_a_folder_open_it_in_the_same_states(
+    #[case] before: Before,
+    #[case] gesture: Gesture,
+    #[case] opens: bool,
+) {
+    let (mut pad, release) = on_alpha(before, gesture);
+    let ticked = pad.app().selected.contains(&pad.path("alpha"));
+    assert_eq!(ticked, matches!(before, Before::Selecting));
+    let_go(&mut pad, before, release);
+    assert_eq!(pad.app().browser.cwd() == pad.path("alpha"), opens);
+}
+
+#[rstest]
+#[case::idle_start(Before::Nothing, Gesture::Start, true)]
+#[case::idle_right_click(Before::Nothing, Gesture::RightClick, true)]
+#[case::opening_start(Before::Opening, Gesture::Start, false)]
+#[case::opening_right_click(Before::Opening, Gesture::RightClick, false)]
+#[case::refreshing_start(Before::Refreshing, Gesture::Start, true)]
+#[case::refreshing_right_click(Before::Refreshing, Gesture::RightClick, true)]
+#[case::selecting_start(Before::Selecting, Gesture::Start, true)]
+#[case::selecting_right_click(Before::Selecting, Gesture::RightClick, true)]
+#[case::mover_start(Before::Mover, Gesture::Start, false)]
+#[case::mover_right_click(Before::Mover, Gesture::RightClick, false)]
+fn start_and_a_right_click_on_a_folder_open_its_popup_in_the_same_states(
+    #[case] before: Before,
+    #[case] gesture: Gesture,
+    #[case] opens: bool,
+) {
+    let (mut pad, release) = on_alpha(before, gesture);
+    let popup = match &pad.app().screen {
+        Screen::Browser(Overlay::Item(menu)) => Some(menu.targets.clone()),
+        _ => None,
+    };
+    assert_eq!(popup.is_some(), opens);
+    if let Some(targets) = popup {
+        assert_eq!(targets, [pad.path("alpha")]);
+    }
+    assert!(pad.app().selected.is_empty());
+    let_go(&mut pad, before, release);
+    assert_ne!(pad.app().browser.cwd(), pad.path("alpha"));
+}
+
 #[test]
 fn moving_to_the_sidebar_while_a_folder_loads_keeps_the_sidebar() {
     let mut pad = Pad::new(folders);
@@ -2181,6 +2342,40 @@ fn a_named_pipe_named_like_a_program_is_never_run() {
     assert_eq!(
         pad.notice().as_deref(),
         Some("Couldn't run pipe.run: it isn't a regular file")
+    );
+}
+
+#[rstest]
+#[case::run("Run")]
+#[case::make_executable("Make executable")]
+#[case::edit("Edit")]
+fn enable_all_on_a_named_pipe_refuses_before_opening_or_changing_it(#[case] action: &str) {
+    let mut pad = Pad::new(|home| {
+        let made = std::process::Command::new("mkfifo")
+            .args(["-m", "644"])
+            .arg(home.join("pipe.run"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+    });
+    assert_eq!(pad.selected_name(), "pipe.run");
+    pad.press(Start);
+    assert!(!pad.item_popup().unwrap().enabled_labels().contains(&action));
+    pad.pick("Enable all");
+    pad.press(A);
+    pad.pick(action);
+    pad.press(A);
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+    assert_eq!(
+        pad.notice(),
+        Some(format!(
+            "{action} works on regular files, and pipe.run isn't one"
+        ))
+    );
+    let meta = fs::symlink_metadata(pad.path("pipe.run")).unwrap();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777,
+        0o644
     );
 }
 

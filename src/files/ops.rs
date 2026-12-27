@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::files::file_type;
-use crate::platform::fs::{self as native, BadName};
+use crate::platform::fs::{self as native, BadName, Identity};
 
 const COPY_BUFFER: usize = 1 << 20;
 
@@ -71,9 +71,27 @@ impl From<IntoItself> for io::Error {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("can't tell whether it's the folder it would merge into, so it stayed")]
+pub struct Unproven;
+
+impl From<Unproven> for io::Error {
+    fn from(unproven: Unproven) -> Self {
+        io::Error::other(unproven)
+    }
+}
+
 pub fn same_folder(a: &Path, b: &Path) -> bool {
     a == b
-        || matches!((fs::metadata(a), fs::metadata(b)), (Ok(a), Ok(b)) if a.is_dir() && native::same_entry(&a, &b))
+        || matches!((fs::metadata(a), fs::metadata(b)), (Ok(a), Ok(b)) if a.is_dir() && native::identity(&a, &b) == Identity::Same)
+}
+
+fn merges_into_itself(identity: Identity) -> io::Result<bool> {
+    match identity {
+        Identity::Same => Ok(true),
+        Identity::Different => Ok(false),
+        Identity::Unknown => Err(Unproven.into()),
+    }
 }
 
 pub fn is_inside(path: &Path, folder: &Path) -> bool {
@@ -163,7 +181,7 @@ pub fn rename(from: &Path, new_name: &str) -> Result<PathBuf, NameError> {
     }
     if let Ok(existing) = fs::symlink_metadata(&to) {
         let source = fs::symlink_metadata(from)?;
-        if !native::same_entry(&existing, &source) {
+        if native::identity(&existing, &source) != Identity::Same {
             return Err(NameError::Taken(new_name.to_owned()));
         }
     }
@@ -310,7 +328,7 @@ pub fn move_to(
     if overwrite {
         let source = fs::symlink_metadata(from)?;
         if let Ok(existing) = fs::symlink_metadata(to) {
-            if existing.is_dir() && native::same_entry(&source, &existing) {
+            if existing.is_dir() && merges_into_itself(native::identity(&source, &existing))? {
                 return Ok(Moved::default());
             }
             check_replaceable(&source, &existing)?;
@@ -367,7 +385,7 @@ fn retire(copied: &[(PathBuf, fs::Metadata)]) -> io::Result<bool> {
     for (path, was) in copied.iter().rev() {
         if was.is_dir()
             && !fs::symlink_metadata(path)
-                .is_ok_and(|now| now.is_dir() && native::same_entry(was, &now))
+                .is_ok_and(|now| now.is_dir() && native::identity(was, &now) == Identity::Same)
         {
             return Ok(true);
         }
@@ -397,7 +415,11 @@ fn retire(copied: &[(PathBuf, fs::Metadata)]) -> io::Result<bool> {
 }
 
 fn unchanged(was: &fs::Metadata, now: &fs::Metadata) -> bool {
-    native::same_entry(was, now)
+    kept(native::identity(was, now), was, now)
+}
+
+fn kept(identity: Identity, was: &fs::Metadata, now: &fs::Metadata) -> bool {
+    identity == Identity::Same
         && (!now.is_file()
             || (was.len() == now.len() && was.modified().ok() == now.modified().ok()))
 }
@@ -508,7 +530,7 @@ fn copy_file(
         let ours = dst.metadata().ok();
         drop(dst);
         if let (Some(ours), Ok(now)) = (ours, fs::symlink_metadata(to))
-            && native::same_entry(&ours, &now)
+            && native::identity(&ours, &now) == Identity::Same
         {
             let _ = fs::remove_file(to);
         }

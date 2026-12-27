@@ -5,7 +5,7 @@ use trash::TrashItem;
 use trash::os_limited;
 use trash::{Error, TrashItemSize};
 
-use crate::files::entries::{Entry, Kind};
+use crate::files::entries::{Entry, Kind, Object};
 use crate::files::file_type::FileType;
 use crate::platform::fs as native;
 
@@ -38,6 +38,7 @@ fn entry(item: &TrashItem) -> Entry {
         hidden: native::is_hidden(&name, None),
         name,
         kind,
+        object: Object::Unknown,
         size,
         runnable: false,
         executable: None,

@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::files::entries::{Entry, Object};
 use crate::files::facts::Facts;
 use crate::ui::popup::{Choice, Confirm, Popup};
 use crate::ui::widgets::Icon;
@@ -76,7 +77,37 @@ impl ItemAction {
         }
     }
 
+    fn needs_regular(self) -> bool {
+        matches!(
+            self,
+            ItemAction::Play
+                | ItemAction::View
+                | ItemAction::Run
+                | ItemAction::AddToSteam
+                | ItemAction::MakeExecutable
+                | ItemAction::Edit
+                | ItemAction::Extract
+        )
+    }
+
+    pub(super) fn refusal(self, targets: &[Entry]) -> Option<String> {
+        let odd = targets.iter().find(|e| e.object != Object::Regular)?;
+        self.needs_regular().then(|| {
+            format!(
+                "{} works on regular files, and {} isn't one",
+                self.label(),
+                odd.name
+            )
+        })
+    }
+
     fn applies(self, subjects: &[Subject], context: Context) -> bool {
+        let regular = subjects
+            .iter()
+            .all(|s| matches!(s, Subject::File(f) if f.regular));
+        if self.needs_regular() && !regular {
+            return false;
+        }
         let file = |rule: fn(&Facts) -> bool| matches!(subjects, [Subject::File(f)] if rule(f));
         match self {
             ItemAction::Play => file(|f| f.media),

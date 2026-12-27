@@ -12,6 +12,21 @@ use std::fs::{Metadata, Permissions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Identity {
+    Same,
+    #[cfg_attr(
+        all(windows, not(test)),
+        expect(dead_code, reason = "Windows can't compare files yet")
+    )]
+    Different,
+    #[cfg_attr(
+        all(target_os = "linux", not(test)),
+        expect(dead_code, reason = "Linux can always compare device and inode")
+    )]
+    Unknown,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum BadName {
     Char(char),
@@ -42,8 +57,8 @@ pub fn is_local(dir: &Path) -> bool {
     os::is_local(dir)
 }
 
-pub fn same_entry(a: &Metadata, b: &Metadata) -> bool {
-    os::same_entry(a, b)
+pub fn identity(a: &Metadata, b: &Metadata) -> Identity {
+    os::identity(a, b)
 }
 
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {

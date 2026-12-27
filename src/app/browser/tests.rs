@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::{Arrival, Browser, Cursor, Failed, Keep, Page, Refresh, Restore, Up, View};
+use super::{Arrival, Browser, Cursor, Failed, GridAction, Keep, Page, Refresh, Restore, Up, View};
 use crate::app::Focus;
-use crate::files::entries::{Entry, Kind};
+use crate::files::entries::{Entry, Kind, Object};
 use crate::files::listing::Folder;
 use crate::platform::storage::MountRequest;
 
@@ -13,6 +13,7 @@ fn file(dir: &str, name: &str) -> Entry {
         name: name.to_owned(),
         hidden: name.starts_with('.'),
         kind: Kind::File,
+        object: Object::Regular,
         ..Entry::parent(PathBuf::new())
     }
 }
@@ -492,4 +493,30 @@ fn a_refresh_is_never_taken_for_an_open() {
             came_from: PathBuf::from("/a"),
         }
     );
+}
+
+#[test]
+fn only_moving_to_the_sidebar_is_allowed_on_the_grid_while_a_folder_opens() {
+    let every = [
+        GridAction::Select(1),
+        GridAction::Activate(1),
+        GridAction::Menu,
+        GridAction::ToSidebar,
+    ];
+    let mut browser = shown_at("/a", &["one", "two"]);
+    assert!(every.iter().all(|&action| browser.allows(action)));
+    assert_eq!(browser.refresh(Instant::now()), Refresh::List);
+    assert!(every.iter().all(|&action| browser.allows(action)));
+    browser.open(
+        PathBuf::from("/b"),
+        false,
+        None,
+        Focus::Grid,
+        Instant::now(),
+    );
+    let allowed: Vec<_> = every
+        .into_iter()
+        .filter(|&action| browser.allows(action))
+        .collect();
+    assert_eq!(allowed, [GridAction::ToSidebar]);
 }

@@ -1,6 +1,7 @@
 use super::*;
 
 const PLAIN: Facts = Facts {
+    regular: true,
     text: true,
     media: false,
     archive: false,
@@ -189,4 +190,74 @@ fn edit_needs_text() {
     };
     assert!(available(&[file(PLAIN)], STEAM).contains(&"Edit"));
     assert!(!available(&[file(binary)], STEAM).contains(&"Edit"));
+}
+
+fn fifo(path: &std::path::Path, mode: &str) {
+    let made = std::process::Command::new("mkfifo")
+        .args(["-m", mode])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(made.success());
+}
+
+fn listed() -> (tempfile::TempDir, Vec<Entry>) {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let write = |name: &str, contents: &[u8], mode: u32| {
+        std::fs::write(dir.join(name), contents).unwrap();
+        std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    write("game.x86_64", b"\x7fELF\x02\x01\x01\0", 0o755);
+    write("tool", b"\x7fELF\x02\x01\x01\0", 0o755);
+    write("run.sh", b"#!/bin/sh\n", 0o755);
+    write("setup.sh", b"#!/bin/sh\n", 0o644);
+    symlink(dir.join("game.x86_64"), dir.join("link.x86_64")).unwrap();
+    symlink(dir.join("gone.x86_64"), dir.join("broken.x86_64")).unwrap();
+    symlink(dir.join("loop"), dir.join("loop")).unwrap();
+    fifo(&dir.join("pipe.run"), "755");
+    fifo(&dir.join("pipe.sh"), "644");
+    fifo(&dir.join("stream"), "644");
+    let entries = crate::files::entries::load_dir(dir).unwrap();
+    (tmp, entries)
+}
+
+#[rstest::rstest]
+#[case::regular_program("game.x86_64", Object::Regular, [true, false, false])]
+#[case::program_by_contents("tool", Object::Regular, [true, false, false])]
+#[case::script("run.sh", Object::Regular, [true, false, true])]
+#[case::script_without_the_bit("setup.sh", Object::Regular, [false, true, true])]
+#[case::link_to_a_program("link.x86_64", Object::Regular, [true, false, false])]
+#[case::broken_link("broken.x86_64", Object::Unknown, [false, false, false])]
+#[case::link_loop("loop", Object::Unknown, [false, false, false])]
+#[case::pipe_with_the_bit("pipe.run", Object::Special, [false, false, false])]
+#[case::pipe_named_as_a_script("pipe.sh", Object::Special, [false, false, false])]
+#[case::pipe_named_nothing("stream", Object::Special, [false, false, false])]
+fn what_an_entry_is_decides_run_make_executable_and_edit(
+    #[case] name: &str,
+    #[case] object: Object,
+    #[case] offered: [bool; 3],
+) {
+    let (_tmp, entries) = listed();
+    let entry = entries.iter().find(|e| e.name == name).unwrap();
+    assert_eq!(entry.object, object, "{name}");
+    let labels = available(&[file(Facts::of(entry, true))], STEAM);
+    let got = ["Run", "Make executable", "Edit"].map(|label| labels.contains(&label));
+    assert_eq!(got, offered, "{name} offers {labels:?}");
+    assert!(
+        labels.contains(&"Cut") && labels.contains(&"Delete"),
+        "{name}"
+    );
+    for action in [
+        ItemAction::Run,
+        ItemAction::Edit,
+        ItemAction::MakeExecutable,
+    ] {
+        assert_eq!(
+            action.refusal(std::slice::from_ref(entry)).is_some(),
+            object != Object::Regular,
+            "{name} {action:?}"
+        );
+    }
 }

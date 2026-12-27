@@ -777,3 +777,37 @@ fn a_move_across_drives_keeps_its_sources_when_a_folder_was_swapped_for_a_link(
     assert_eq!(read(&to.join("sub/b.txt")), "beta");
     assert!(moved.left);
 }
+
+#[rstest]
+#[case::same(crate::platform::fs::Identity::Same, Some(true))]
+#[case::different(crate::platform::fs::Identity::Different, Some(false))]
+#[case::unknown(crate::platform::fs::Identity::Unknown, None)]
+fn a_merge_goes_ahead_only_once_it_knows_the_folders_apart(
+    #[case] identity: crate::platform::fs::Identity,
+    #[case] itself: Option<bool>,
+) {
+    let decided = super::merges_into_itself(identity);
+    assert_eq!(decided.as_ref().ok().copied(), itself);
+    if let Err(err) = decided {
+        assert!(
+            err.into_inner()
+                .unwrap()
+                .downcast::<super::Unproven>()
+                .is_ok()
+        );
+    }
+}
+
+#[rstest]
+#[case::same(crate::platform::fs::Identity::Same, true)]
+#[case::different(crate::platform::fs::Identity::Different, false)]
+#[case::unknown(crate::platform::fs::Identity::Unknown, false)]
+fn a_moved_source_is_removed_only_when_it_is_provably_what_was_copied(
+    #[case] identity: crate::platform::fs::Identity,
+    #[case] removed: bool,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("a"), "alpha");
+    let meta = fs::symlink_metadata(tmp.path().join("a")).unwrap();
+    assert_eq!(super::kept(identity, &meta, &meta), removed);
+}
