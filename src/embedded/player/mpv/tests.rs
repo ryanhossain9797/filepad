@@ -196,7 +196,11 @@ fn mpv_events_alone_keep_the_state_and_tracks_current() {
         include_bytes!("../../../../tests/data/clip.mp4"),
     );
     let events = pump(&mut core, &mut media, "the loaded clip", |m| {
-        m.state.loaded && m.state.has_video && m.state.duration.is_some() && m.state.seekable
+        m.state.loaded
+            && m.state.has_video
+            && m.state.duration.is_some()
+            && m.state.seekable
+            && !parse_tracks(m.tracks.clone(), TrackKind::Audio).is_empty()
     });
     assert_eq!(events, Vec::new());
     assert!(media.state.paused);
