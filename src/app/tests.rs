@@ -1493,10 +1493,18 @@ enum Before {
     Mover,
 }
 
-fn click_at(pad: &mut Pad, at: egui::Pos2) {
-    let button = |pressed| egui::Event::PointerButton {
+#[derive(Clone, Copy, Debug)]
+enum Gesture {
+    Press,
+    Click,
+    Start,
+    RightClick,
+}
+
+fn click_at(pad: &mut Pad, at: egui::Pos2, button: egui::PointerButton) {
+    let event = |pressed| egui::Event::PointerButton {
         pos: at,
-        button: egui::PointerButton::Primary,
+        button,
         pressed,
         modifiers: egui::Modifiers::default(),
     };
@@ -1505,30 +1513,13 @@ fn click_at(pad: &mut Pad, at: egui::Pos2) {
         .events
         .push(egui::Event::PointerMoved(at));
     pad.harness.step();
-    pad.harness.input_mut().events.push(button(true));
+    pad.harness.input_mut().events.push(event(true));
     pad.harness.step();
-    pad.harness.input_mut().events.push(button(false));
+    pad.harness.input_mut().events.push(event(false));
     pad.harness.step();
 }
 
-#[rstest]
-#[case::idle_press(Before::Nothing, false, true)]
-#[case::idle_click(Before::Nothing, true, true)]
-#[case::opening_press(Before::Opening, false, false)]
-#[case::opening_click(Before::Opening, true, false)]
-#[case::refreshing_press(Before::Refreshing, false, true)]
-#[case::refreshing_click(Before::Refreshing, true, true)]
-#[case::selecting_press(Before::Selecting, false, false)]
-#[case::selecting_click(Before::Selecting, true, false)]
-#[case::popup_press(Before::Popup, false, false)]
-#[case::popup_click(Before::Popup, true, false)]
-#[case::mover_press(Before::Mover, false, false)]
-#[case::mover_click(Before::Mover, true, false)]
-fn a_press_and_a_click_on_a_folder_open_it_in_the_same_states(
-    #[case] before: Before,
-    #[case] click: bool,
-    #[case] opens: bool,
-) {
+fn on_alpha(before: Before, gesture: Gesture) -> (Pad, mpsc::Sender<()>) {
     let mut pad = Pad::new(|home| {
         folders(home);
         let made = std::process::Command::new("mkfifo")
@@ -1567,14 +1558,23 @@ fn a_press_and_a_click_on_a_folder_open_it_in_the_same_states(
         }),
     }
     pad.harness.step();
-    if click {
-        click_at(&mut pad, at);
-    } else {
-        send(&mut pad, A, true);
-        send(&mut pad, A, false);
+    match gesture {
+        Gesture::Press | Gesture::Start => {
+            let button = if let Gesture::Press = gesture {
+                A
+            } else {
+                Start
+            };
+            send(&mut pad, button, true);
+            send(&mut pad, button, false);
+        }
+        Gesture::Click => click_at(&mut pad, at, egui::PointerButton::Primary),
+        Gesture::RightClick => click_at(&mut pad, at, egui::PointerButton::Secondary),
     }
-    let ticked = pad.app().selected.contains(&pad.path("alpha"));
-    assert_eq!(ticked, matches!(before, Before::Selecting));
+    (pad, release)
+}
+
+fn let_go(pad: &mut Pad, before: Before, release: mpsc::Sender<()>) {
     drop(release);
     if let Before::Mover = before {
         drop(
@@ -1584,10 +1584,64 @@ fn a_press_and_a_click_on_a_folder_open_it_in_the_same_states(
         );
     }
     pad.settle();
-    assert_eq!(pad.app().browser.cwd() == pad.path("alpha"), opens);
     if let Before::Opening = before {
         assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
     }
+}
+
+#[rstest]
+#[case::idle_press(Before::Nothing, Gesture::Press, true)]
+#[case::idle_click(Before::Nothing, Gesture::Click, true)]
+#[case::opening_press(Before::Opening, Gesture::Press, false)]
+#[case::opening_click(Before::Opening, Gesture::Click, false)]
+#[case::refreshing_press(Before::Refreshing, Gesture::Press, true)]
+#[case::refreshing_click(Before::Refreshing, Gesture::Click, true)]
+#[case::selecting_press(Before::Selecting, Gesture::Press, false)]
+#[case::selecting_click(Before::Selecting, Gesture::Click, false)]
+#[case::popup_press(Before::Popup, Gesture::Press, false)]
+#[case::popup_click(Before::Popup, Gesture::Click, false)]
+#[case::mover_press(Before::Mover, Gesture::Press, false)]
+#[case::mover_click(Before::Mover, Gesture::Click, false)]
+fn a_press_and_a_click_on_a_folder_open_it_in_the_same_states(
+    #[case] before: Before,
+    #[case] gesture: Gesture,
+    #[case] opens: bool,
+) {
+    let (mut pad, release) = on_alpha(before, gesture);
+    let ticked = pad.app().selected.contains(&pad.path("alpha"));
+    assert_eq!(ticked, matches!(before, Before::Selecting));
+    let_go(&mut pad, before, release);
+    assert_eq!(pad.app().browser.cwd() == pad.path("alpha"), opens);
+}
+
+#[rstest]
+#[case::idle_start(Before::Nothing, Gesture::Start, true)]
+#[case::idle_right_click(Before::Nothing, Gesture::RightClick, true)]
+#[case::opening_start(Before::Opening, Gesture::Start, false)]
+#[case::opening_right_click(Before::Opening, Gesture::RightClick, false)]
+#[case::refreshing_start(Before::Refreshing, Gesture::Start, true)]
+#[case::refreshing_right_click(Before::Refreshing, Gesture::RightClick, true)]
+#[case::selecting_start(Before::Selecting, Gesture::Start, true)]
+#[case::selecting_right_click(Before::Selecting, Gesture::RightClick, true)]
+#[case::mover_start(Before::Mover, Gesture::Start, false)]
+#[case::mover_right_click(Before::Mover, Gesture::RightClick, false)]
+fn start_and_a_right_click_on_a_folder_open_its_popup_in_the_same_states(
+    #[case] before: Before,
+    #[case] gesture: Gesture,
+    #[case] opens: bool,
+) {
+    let (mut pad, release) = on_alpha(before, gesture);
+    let popup = match &pad.app().screen {
+        Screen::Browser(Overlay::Item(menu)) => Some(menu.targets.clone()),
+        _ => None,
+    };
+    assert_eq!(popup.is_some(), opens);
+    if let Some(targets) = popup {
+        assert_eq!(targets, [pad.path("alpha")]);
+    }
+    assert!(pad.app().selected.is_empty());
+    let_go(&mut pad, before, release);
+    assert_ne!(pad.app().browser.cwd(), pad.path("alpha"));
 }
 
 #[test]

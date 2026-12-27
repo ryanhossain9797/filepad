@@ -24,7 +24,7 @@ pub struct Facts {
 
 impl Facts {
     pub fn runs(self) -> bool {
-        self.regular && self.program && self.executable == Some(true)
+        self.program && self.executable == Some(true)
     }
 
     pub fn of(entry: &Entry, alone: bool) -> Self {
