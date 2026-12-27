@@ -18,9 +18,7 @@ impl Filepad {
             return Offer::Installed(release);
         }
         match self.update.available() {
-            Some(release)
-                if update::skipped(&release.version, self.settings.ignore_until.as_deref()) =>
-            {
+            Some(release) if update::skipped(&release.version, self.settings.ignore_until()) => {
                 Offer::Skipped(release)
             }
             Some(release) => Offer::Newer(release),
@@ -124,7 +122,7 @@ impl Filepad {
     }
 
     pub(super) fn finish_update(&mut self, release: Release) {
-        if self.settings.ignore_until.is_some()
+        if self.settings.ignore_until().is_some()
             && let Err(why) = self.settings.set_ignore_until(None)
         {
             self.show_error(why);

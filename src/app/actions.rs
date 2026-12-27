@@ -83,7 +83,7 @@ impl Filepad {
     pub(super) fn actions(&self) -> &'static [Action] {
         match self.browser.view() {
             View::Trash(_) => &TRASH_ACTIONS,
-            View::Settings(Page::Main) if !self.settings.run_warning => {
+            View::Settings(Page::Main) if !self.settings.run_warning() => {
                 &SETTINGS_WITH_RUN_WARNING_TILE
             }
             View::Settings(Page::Main) => &SETTINGS_ACTIONS,
@@ -173,7 +173,7 @@ impl Filepad {
                 )
             }
             Action::Hidden => (
-                if self.settings.show_hidden {
+                if self.settings.show_hidden() {
                     Icon::Reveal
                 } else {
                     Icon::Conceal
@@ -212,7 +212,7 @@ impl Filepad {
                     format!("A {does} on {}", self.scale.display_name()),
                 );
             }
-            Action::Hidden if self.settings.show_hidden => "Shown, dimmed. A hides them",
+            Action::Hidden if self.settings.show_hidden() => "Shown, dimmed. A hides them",
             Action::Hidden => "Hidden. A shows them",
             Action::Updates => {
                 let (title, detail, _) = self.updates_text();

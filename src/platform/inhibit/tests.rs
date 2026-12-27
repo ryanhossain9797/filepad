@@ -7,12 +7,20 @@ use std::sync::mpsc::RecvTimeoutError;
 
 const WAIT: Duration = Duration::from_secs(5);
 
-struct Bus(Child, String);
+struct Bus {
+    daemon: Child,
+    address: String,
+    _directory: tempfile::TempDir,
+}
 
 impl Bus {
     fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let config = directory.path().join("bus.conf");
+        std::fs::write(&config, "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth><policy context=\"default\"><allow own=\"*\"/><allow send_destination=\"*\"/><allow receive_sender=\"*\"/></policy></busconfig>").unwrap();
         let mut daemon = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
+            .arg(format!("--config-file={}", config.display()))
+            .args(["--nofork", "--print-address=1"])
             .stdout(Stdio::piped())
             .spawn()
             .expect("dbus-daemon is needed for the private portal integration test");
@@ -20,12 +28,16 @@ impl Bus {
         BufReader::new(daemon.stdout.take().unwrap())
             .read_line(&mut address)
             .unwrap();
-        Self(daemon, address.trim().into())
+        Self {
+            daemon,
+            address: address.trim().into(),
+            _directory: directory,
+        }
     }
 
     fn connect(&self) -> Connection {
         zbus::block_on(
-            connection::Builder::address(self.1.as_str())
+            connection::Builder::address(self.address.as_str())
                 .method_timeout(WAIT)
                 .build(),
         )
@@ -35,8 +47,8 @@ impl Bus {
 
 impl Drop for Bus {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.daemon.kill();
+        let _ = self.daemon.wait();
     }
 }
 

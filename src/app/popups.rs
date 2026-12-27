@@ -283,7 +283,7 @@ impl Filepad {
                     &one.path,
                     one.name.clone(),
                     &self.egui_ctx,
-                    self.settings.player_volume,
+                    self.settings.player_volume(),
                 ) {
                     Ok(player) => {
                         self.leave_select_mode();

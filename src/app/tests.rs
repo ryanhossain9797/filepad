@@ -1849,7 +1849,7 @@ fn skip_this_version_hides_the_dot_until_a_newer_release() {
     pad.go_to_action(Action::Updates);
     pad.press(A);
     pad.press(A);
-    assert_eq!(pad.app().settings.ignore_until.as_deref(), Some("9.9.9"));
+    assert_eq!(pad.app().settings.ignore_until(), Some("9.9.9"));
     assert!(!pad.app().update_dot());
     let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
         panic!("the updater closed");
@@ -1866,7 +1866,7 @@ fn skip_this_version_hides_the_dot_until_a_newer_release() {
     pad.settle();
     pad.press(A);
     pad.press(A);
-    assert_eq!(pad.app().settings.ignore_until, None);
+    assert_eq!(pad.app().settings.ignore_until(), None);
     assert!(pad.app().update_dot());
 }
 
@@ -1909,7 +1909,7 @@ fn an_installed_update_offers_a_restart_and_keeps_the_dot() {
         matches!(app.app(), Some(EmbeddedApp::Updater(u)) if matches!(u.phase, Phase::Installed))
     });
     assert_eq!(held.try_iter().collect::<Vec<_>>(), [false; 0]);
-    assert_eq!(pad.app().settings.ignore_until, None);
+    assert_eq!(pad.app().settings.ignore_until(), None);
     let Some(EmbeddedApp::Updater(updater)) = pad.app().app() else {
         panic!("the updater closed");
     };
@@ -2097,7 +2097,7 @@ fn run_asks_once_must_be_answered_and_then_starts_the_program() {
     run(&mut pad, "game.x86_64");
     assert!(message_open(&pad));
     pad.harness.get_by_label("Run game.x86_64?");
-    assert!(!pad.app().settings.run_warning);
+    assert!(!pad.app().settings.run_warning());
     pad.presses(&[B, Start]);
     assert!(message_open(&pad));
     pad.presses(&[Right, A]);
@@ -2127,10 +2127,10 @@ fn cancelling_the_run_warning_starts_nothing_and_settings_can_bring_it_back() {
     assert_eq!(pad.app().tile_count(), 7);
     pad.go_to_action(Action::RunWarning);
     pad.press(A);
-    assert!(pad.app().settings.run_warning);
+    assert!(pad.app().settings.run_warning());
     assert_eq!(pad.app().tile_count(), 6);
     let (reloaded, _) = Settings::load_from(pad.path(".config/filepad/settings.toml"));
-    assert!(reloaded.run_warning);
+    assert!(reloaded.run_warning());
 }
 
 #[test]
@@ -2139,7 +2139,7 @@ fn a_script_runs_in_the_terminal_without_asking() {
     run(&mut pad, "install.sh");
     assert!(!message_open(&pad));
     assert!(matches!(pad.app().app(), Some(EmbeddedApp::Terminal)));
-    assert!(pad.app().settings.run_warning);
+    assert!(pad.app().settings.run_warning());
     let ran = pad.path("ran");
     pad.until("the script to run in the terminal", |_| ran.exists());
     pad.until("the script to finish", |_| {
@@ -2661,7 +2661,7 @@ fn closing_runs_card_before_the_check_finishes_never_starts_the_program(
     let started = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let wakes = pad.count_wakes();
     let state = pad.harness.state_mut();
-    state.settings.run_warning = false;
+    state.settings.set_run_warning(false).unwrap();
     state.programs = std::sync::Arc::new(HeldKind {
         gate: std::sync::Mutex::new(gate),
         started: std::sync::Arc::clone(&started),
@@ -2743,7 +2743,7 @@ fn a_press_in_the_frame_an_update_ends_goes_to_cancel_not_what_replaces_it(#[cas
     assert_eq!(matches!(updater.phase, Phase::Installed), installs);
     assert_eq!(matches!(updater.phase, Phase::Failed(_)), !installs);
     assert_eq!(pad.notice(), None);
-    assert_eq!(pad.app().settings.ignore_until, None);
+    assert_eq!(pad.app().settings.ignore_until(), None);
 }
 
 #[test]

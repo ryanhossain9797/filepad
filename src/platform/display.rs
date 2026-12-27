@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 const ROOT: &str = "/sys/class/drm";
@@ -19,16 +21,43 @@ struct Connector {
     enabled: bool,
 }
 
+struct Watcher {
+    connectors: Arc<Mutex<Vec<Connector>>>,
+    stop: Option<mpsc::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Watcher {
+    fn connectors(&self) -> MutexGuard<'_, Vec<Connector>> {
+        self.connectors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.stop.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Displays {
-    connectors: Option<Arc<Mutex<Vec<Connector>>>>,
+    watcher: Option<Watcher>,
 }
 
 impl Displays {
     #[cfg(test)]
     pub fn without_sysfs() -> Self {
         Self {
-            connectors: Some(Arc::default()),
+            watcher: Some(Watcher {
+                connectors: Arc::default(),
+                stop: None,
+                thread: None,
+            }),
         }
     }
 
@@ -39,33 +68,35 @@ impl Displays {
         size: [u32; 2],
         fit: bool,
     ) -> Display {
-        let connectors = self
-            .connectors
+        let watcher = self
+            .watcher
             .get_or_insert_with(|| watch(ctx.clone(), PathBuf::from(ROOT)));
-        let connectors = connectors
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        identify(&connectors, monitor, size, fit)
+        identify(&watcher.connectors(), monitor, size, fit)
     }
 }
 
-fn watch(ctx: egui::Context, root: PathBuf) -> Arc<Mutex<Vec<Connector>>> {
+fn watch(ctx: egui::Context, root: PathBuf) -> Watcher {
     let connectors = Arc::new(Mutex::new(scan(&root)));
     let shared = Arc::clone(&connectors);
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(RESCAN);
-            let fresh = scan(&root);
-            let mut current = shared
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if *current != fresh {
-                *current = fresh;
-                ctx.request_repaint();
+    let (stop, stopped) = mpsc::channel::<()>();
+    let thread = std::thread::Builder::new()
+        .name("displays".into())
+        .spawn(move || {
+            while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(RESCAN) {
+                let fresh = scan(&root);
+                let mut current = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                if *current != fresh {
+                    *current = fresh;
+                    ctx.request_repaint();
+                }
             }
-        }
-    });
-    connectors
+        })
+        .ok();
+    Watcher {
+        connectors,
+        stop: Some(stop),
+        thread,
+    }
 }
 
 fn scan(root: &Path) -> Vec<Connector> {

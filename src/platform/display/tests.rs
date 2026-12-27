@@ -138,8 +138,8 @@ fn the_watcher_picks_up_a_docked_display_and_wakes_the_ui() {
         fs::write(path.join("enabled"), enabled).unwrap();
     }
     let ctx = egui::Context::default();
-    let connectors = watch(ctx.clone(), dir.path().to_path_buf());
-    let key = || identify(&connectors.lock().unwrap(), None, [1280, 800], true).key;
+    let watcher = watch(ctx.clone(), dir.path().to_path_buf());
+    let key = || identify(&watcher.connectors(), None, [1280, 800], true).key;
     assert_eq!(key(), "eDP-1-1280x800");
     for _ in 0..3 {
         ctx.run_ui(egui::RawInput::default(), |_| {})
@@ -194,4 +194,21 @@ fn nvidia_x11_names_are_not_renumbered(#[case] name: &str) {
         identify(&connectors, Some(name), [1920, 1080], false).key,
         format!("{name}-1920x1080")
     );
+}
+
+#[test]
+fn dropping_the_watcher_ends_its_thread_even_with_nothing_to_report() {
+    let dir = tempfile::tempdir().unwrap();
+    for _ in 0..5 {
+        let watcher = watch(egui::Context::default(), dir.path().to_path_buf());
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(watcher);
+            let _ = done.send(());
+        });
+        assert!(
+            ended.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "the watcher's thread never ended"
+        );
+    }
 }
