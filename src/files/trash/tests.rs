@@ -120,6 +120,64 @@ fn what_already_left_the_trash_is_skipped() {
 }
 
 #[test]
+fn selection_matches_confirmed_keys_in_trash_order() {
+    in_own_trash(
+        "files::trash::tests::selection_matches_confirmed_keys_in_trash_order",
+        |home| {
+            let names = ["a.txt", "b.txt", "c.txt", "d.txt"];
+            for name in names {
+                fs::write(home.join(name), name).unwrap();
+            }
+            ::trash::delete_all(names.map(|name| home.join(name))).unwrap();
+
+            let named = |items: &[TrashItem], name: &str| -> Vec<PathBuf> {
+                items
+                    .iter()
+                    .filter(|i| i.name.to_string_lossy() == name)
+                    .map(key)
+                    .collect()
+            };
+
+            // Snapshot taken when Empty Trash asks for confirmation.
+            let (_, before) = listed_from(home);
+            let mut confirmed = named(&before, "a.txt");
+            confirmed.extend(named(&before, "c.txt"));
+            assert_eq!(confirmed.len(), 2);
+
+            // Trashed after confirmation: must not be selected.
+            fs::write(home.join("e.txt"), "e").unwrap();
+            ::trash::delete(home.join("e.txt")).unwrap();
+            let (_, now) = listed_from(home);
+            assert_eq!(now.len(), 5);
+
+            let chosen = matching(&now, &confirmed);
+            let expected: Vec<PathBuf> = now
+                .iter()
+                .map(key)
+                .filter(|k| confirmed.contains(k))
+                .collect();
+            let actual: Vec<PathBuf> = chosen.iter().map(key).collect();
+            assert_eq!(actual, expected);
+            assert_eq!(actual.len(), 2);
+
+            restore(matching(&now, &named(&now, "a.txt"))).unwrap();
+            assert_eq!(fs::read_to_string(home.join("a.txt")).unwrap(), "a.txt");
+
+            let (_, after_restore) = listed_from(home);
+            purge(&matching(&after_restore, &named(&after_restore, "c.txt"))).unwrap();
+
+            let (_, left) = listed_from(home);
+            let mut left_names: Vec<String> = left
+                .iter()
+                .map(|i| i.name.to_string_lossy().into_owned())
+                .collect();
+            left_names.sort();
+            assert_eq!(left_names, ["b.txt", "d.txt", "e.txt"]);
+        },
+    );
+}
+
+#[test]
 fn the_most_recently_trashed_comes_first() {
     in_own_trash(
         "files::trash::tests::the_most_recently_trashed_comes_first",

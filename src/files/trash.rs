@@ -1,4 +1,5 @@
 use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use trash::TrashItem;
@@ -22,6 +23,17 @@ pub fn list() -> Result<(Vec<Entry>, Vec<TrashItem>), String> {
 
 pub fn key(item: &TrashItem) -> PathBuf {
     PathBuf::from(&item.id)
+}
+
+/// Items from `trashed` whose key is in `targets`, kept in `trashed` order.
+/// Builds the lookup set once, so matching is linear in the number of items.
+pub fn matching(trashed: &[TrashItem], targets: &[PathBuf]) -> Vec<TrashItem> {
+    let wanted: HashSet<&Path> = targets.iter().map(PathBuf::as_path).collect();
+    trashed
+        .iter()
+        .filter(|item| wanted.contains(key(item).as_path()))
+        .cloned()
+        .collect()
 }
 
 fn entry(item: &TrashItem) -> Entry {

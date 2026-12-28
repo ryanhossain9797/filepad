@@ -148,12 +148,7 @@ impl Filepad {
     }
 
     fn run_in_trash(&mut self, action: ItemAction, targets: &[PathBuf]) {
-        let items: Vec<_> = self
-            .trashed()
-            .iter()
-            .filter(|item| targets.contains(&trash::key(item)))
-            .cloned()
-            .collect();
+        let items = trash::matching(self.trashed(), targets);
         match action {
             ItemAction::Restore => self.start(Operation::Restore(items)),
             ItemAction::Delete => self.start(Operation::Purge(items)),
