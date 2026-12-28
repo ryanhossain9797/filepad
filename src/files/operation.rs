@@ -27,8 +27,12 @@ pub enum Error {
     Purge { subject: String, why: String },
     #[error("Couldn't copy {name}: {source}")]
     Copy { name: String, source: io::Error },
-    #[error("Couldn't move {name}: {source}")]
-    Move { name: String, source: io::Error },
+    #[error("Couldn't move {name}{}: {source}", partly_note(*partly))]
+    Move {
+        name: String,
+        source: io::Error,
+        partly: bool,
+    },
     #[error("Couldn't compress {subject}: {source}")]
     Compress {
         subject: String,
@@ -92,6 +96,7 @@ pub enum State {
     Done,
     As(String),
     Partly(String),
+    Interrupted(Option<String>),
     Locked,
     Skipped(String),
     Failed(String),
@@ -181,13 +186,20 @@ impl Operation {
         }
     }
 
-    fn cancelled(&self) -> Error {
-        Error::Cancelled(format!("{} {}", self.verb(), self.subject()))
+    fn cancelled(&self, partly: bool) -> Error {
+        Error::Cancelled(format!(
+            "{} {}{}",
+            self.verb(),
+            self.subject(),
+            partly_note(partly)
+        ))
     }
 
     pub fn run(&self, report: &mut dyn Report) -> Result<String, Error> {
         match self.written(report) {
-            Err(err) if err.is_cancelled() => Err(self.cancelled()),
+            Err(err) if err.is_cancelled() => {
+                Err(self.cancelled(matches!(err, Error::Move { partly: true, .. })))
+            }
             result => result,
         }
     }
@@ -383,6 +395,14 @@ fn failed(cancelled: bool, reason: String) -> State {
     }
 }
 
+fn partly_note(partly: bool) -> &'static str {
+    if partly {
+        " after part of it had moved"
+    } else {
+        ""
+    }
+}
+
 fn go_on(report: &dyn Report) -> Result<(), Error> {
     if report.stopped() {
         return Err(Error::Cancelled(String::new()));
@@ -410,6 +430,7 @@ fn transfer(
         go_on(report)?;
         report.item(i, State::Working);
         let to = destination(wanted, conflict, &mut renamed);
+        let mut changed = false;
         let result = {
             let mut progress = |n: u64| {
                 if n == 0 {
@@ -431,7 +452,13 @@ fn transfer(
                     }
                 })
             } else {
-                ops::move_to(from, &to, conflict.overwrites(), &mut progress)
+                ops::move_tracked(
+                    from,
+                    &to,
+                    conflict.overwrites(),
+                    &mut progress,
+                    &mut changed,
+                )
             }
         };
         match result {
@@ -453,13 +480,16 @@ fn transfer(
                 report.item(i, state);
             }
             Err(source) => {
-                report.item(i, failed(ops::is_cancelled(&source), source.to_string()));
-                let name = name(from);
-                return Err(if copy {
-                    Error::Copy { name, source }
-                } else {
-                    Error::Move { name, source }
-                });
+                let cancelled = ops::is_cancelled(&source);
+                report.item(
+                    i,
+                    if changed {
+                        State::Interrupted((!cancelled).then(|| source.to_string()))
+                    } else {
+                        failed(cancelled, source.to_string())
+                    },
+                );
+                return Err(transfer_error(name(from), source, copy, changed));
             }
         }
     }
@@ -484,6 +514,18 @@ fn transfer(
         ops::skipped_note(skipped),
         left_note(left)
     ))
+}
+
+fn transfer_error(name: String, source: io::Error, copy: bool, partly: bool) -> Error {
+    if copy {
+        Error::Copy { name, source }
+    } else {
+        Error::Move {
+            name,
+            source,
+            partly,
+        }
+    }
 }
 
 fn check(

@@ -323,13 +323,16 @@ fn scrolling_a_large_folder_keeps_only_a_bounded_set_of_thumbnails() {
     assert!(most <= 60, "{most} thumbnails held");
     assert_eq!(pad.selected_name(), "p000.png");
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !shown(&pad, "p000.png") {
-        assert!(Instant::now() < deadline, "p000.png never came back");
+    while !shown(&pad, "p000.png") || pad.app().thumbnails.waiting() > 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the first screen never came back"
+        );
         pad.harness.step();
         std::thread::sleep(Duration::from_millis(5));
     }
-    let settled = pad.app().thumbnails.decoded();
+    let settled = pad.app().thumbnails.landed();
     pad.harness.run_steps(30);
-    assert_eq!(pad.app().thumbnails.decoded(), settled);
+    assert_eq!(pad.app().thumbnails.landed(), settled);
     assert!(pad.app().thumbnails.held() <= 60);
 }

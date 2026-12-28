@@ -8,8 +8,17 @@ use rstest::rstest;
 
 use super::{
     Clash, IntoItself, Moved, NameError, available, check_name, copy, create, free_name, is_inside,
-    is_script, move_by_copy, move_to, rename, replace_via_part,
+    is_script, move_to, rename, replace_via_part,
 };
+
+fn move_by_copy(
+    from: &Path,
+    to: &Path,
+    overwrite: bool,
+    progress: &mut dyn FnMut(u64) -> io::Result<()>,
+) -> io::Result<Moved> {
+    super::move_by_copy(from, to, overwrite, progress, &mut false)
+}
 
 fn write(path: &Path, text: &str) {
     fs::write(path, text).unwrap();

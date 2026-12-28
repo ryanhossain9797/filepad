@@ -389,6 +389,36 @@ fn closing_the_editor_with_unsaved_changes_asks_first() {
     );
 }
 
+#[test]
+fn closing_over_a_file_changed_elsewhere_asks_with_cancel_first() {
+    use crate::embedded::editor::Control;
+    let mut pad = Pad::new(folders);
+    pad.presses(&[A, Start]);
+    pad.pick("Edit");
+    pad.press(A);
+    pad.harness.event(egui::Event::Text("more ".into()));
+    pad.harness.run_steps(2);
+    pad.settle();
+    let note = pad.path("alpha/note.txt");
+    fs::write(&note, "theirs\n").unwrap();
+    pad.presses(&[B, B, A]);
+    pad.until("the conflict question", |app| {
+        matches!(app.app(), Some(EmbeddedApp::Editor(e)) if e.controls()[0] == Control::Cancel)
+    });
+    assert_eq!(pad.app().session().unwrap().control, 0);
+    pad.press(A);
+    assert!(editor(&pad).typing());
+    assert_eq!(fs::read_to_string(&note).unwrap(), "theirs\n");
+
+    pad.presses(&[B, A]);
+    pad.until("the conflict question", |app| {
+        matches!(app.app(), Some(EmbeddedApp::Editor(e)) if e.controls()[0] == Control::Cancel)
+    });
+    pad.presses(&[Right, Right, A]);
+    pad.until("the editor to close", |app| app.app().is_none());
+    assert_eq!(fs::read_to_string(&note).unwrap(), "more hello\n");
+}
+
 fn undo(pad: &mut Pad) {
     pad.harness.event(egui::Event::Key {
         key: egui::Key::Z,

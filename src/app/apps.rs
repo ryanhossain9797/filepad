@@ -316,7 +316,9 @@ impl Filepad {
                 }
             }
             Handled::Updater(updater::Outcome::Restart) => self.restart(ctx),
-            Handled::Editor(editor::Outcome::Saved(saved)) => self.show_info(saved),
+            Handled::Editor(editor::Outcome::Saved(saved) | editor::Outcome::Reloaded(saved)) => {
+                self.show_info(saved);
+            }
             Handled::Editor(editor::Outcome::Failed(why)) => self.show_error(why),
             Handled::Editor(editor::Outcome::Opened) => self.leave_select_mode(),
             Handled::Editor(editor::Outcome::Busy(why)) => self.show_info(why),

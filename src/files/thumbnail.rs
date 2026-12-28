@@ -1,16 +1,18 @@
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter};
+use std::io::{self, BufReader, BufWriter, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use image::RgbaImage;
+use image::codecs::png::PngDecoder;
+use image::{DynamicImage, Limits, RgbaImage};
 use md5::{Digest, Md5};
 
 use crate::files::{frame, ops, picture, uri};
 use crate::platform::fs as native;
 
 pub const SIZE: u32 = 128;
+const CACHED_ALLOC: u64 = 4 << 20;
 pub fn file_for(cache: &Path, uri: &str) -> PathBuf {
     let hash = Md5::digest(uri.as_bytes());
     let mut name = String::with_capacity(36);
@@ -64,16 +66,25 @@ pub fn load_or_make(
 }
 
 fn cached(file: &Path, uri: &str, mtime: &str) -> Option<RgbaImage> {
-    let reader = png::Decoder::new(BufReader::new(File::open(file).ok()?))
-        .read_info()
-        .ok()?;
-    let text = &reader.info().uncompressed_latin1_text;
+    let mut file = File::open(file).ok()?;
+    let reader = png::Decoder::new(BufReader::new(&file)).read_info().ok()?;
+    let info = reader.info();
+    let text = &info.uncompressed_latin1_text;
     let has = |key: &str, value: &str| text.iter().any(|t| t.keyword == key && t.text == value);
-    if !has("Thumb::URI", uri) || !has("Thumb::MTime", mtime) {
+    if !has("Thumb::URI", uri) || !has("Thumb::MTime", mtime) || info.width.max(info.height) > SIZE
+    {
         return None;
     }
     drop(reader);
-    image::open(file).ok().map(image::DynamicImage::into_rgba8)
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(SIZE);
+    limits.max_image_height = Some(SIZE);
+    limits.max_alloc = Some(CACHED_ALLOC);
+    let decoder = PngDecoder::with_limits(BufReader::new(file), limits).ok()?;
+    DynamicImage::from_decoder(decoder)
+        .ok()
+        .map(DynamicImage::into_rgba8)
 }
 
 fn save(file: &Path, image: &RgbaImage, uri: &str, mtime: &str) -> io::Result<()> {

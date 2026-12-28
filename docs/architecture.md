@@ -58,7 +58,7 @@ Run `cargo test --locked --all-features a_change_after_the_folder_is_read_but_be
 | --- | --- |
 | Terminal | The [shell session](../src/embedded/terminal.rs) belongs to Filepad. Hide keeps it running; Exit, or the shell exiting, ends it. Leaving the terminal moves the browser to the shell's folder. |
 | Player | [Closing the player](../src/app/apps.rs) finishes saving the volume, leaves fullscreen and releases the video surface. See [player behaviour](player.md). |
-| Editor | Unsaved changes need an answer on both closing the editor and quitting the window: one close request (`editor::Closing`) remembers which, and `guard_quit` in [app.rs](../src/app.rs) asks the app through `EmbeddedApp::quit`. A failed save keeps the text. |
+| Editor | Unsaved changes need an answer on both closing the editor and quitting the window: one close request (`editor::Closing`) remembers which, and `guard_quit` in [app.rs](../src/app.rs) asks the app through `EmbeddedApp::quit`. A failed save keeps the text. A save first checks the file is still what the editor last read or wrote, so a change another program made is never overwritten silently: the editor asks Cancel, Reload or Overwrite (`editor::Error::Changed`). |
 | On-screen keyboard | [Visibility](../src/app/keyboard.rs) is a saved global preference. Key focus and modifiers reset on hide. A password field and the terminal offer fewer edit actions. |
 | Suspend inhibition | A running file operation or update keeps the device from sleeping, asked of the app on screen each frame (`EmbeddedApp::holds_suspend`). A failure screen can stay after the hold ends. Playback has its [own rules](player.md#dimming-and-sleep). |
 

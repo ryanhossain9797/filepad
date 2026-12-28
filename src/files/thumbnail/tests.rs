@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use image::{Rgb, RgbImage};
+use rstest::rstest;
 
 use super::*;
 
@@ -61,4 +62,28 @@ fn images_inside_the_cache_and_unreadable_files_get_no_thumbnail_file() {
     fs::write(&broken, "nope").unwrap();
     assert!(load_or_make(&broken, UNIX_EPOCH, Some(&cache), Source::Picture).is_err());
     assert!(!file_for(&cache, &uri::encode(&broken)).exists());
+}
+
+#[rstest]
+#[case::bigger_than_the_tier(512, 512)]
+#[case::past_the_image_limits(16_385, 1)]
+fn a_cached_thumbnail_too_big_for_its_tier_is_made_again(#[case] width: u32, #[case] height: u32) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (cache, path) = (tmp.path().join("thumbnails"), tmp.path().join("photo.png"));
+    picture(&path, [250, 0, 0]);
+    let made = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let (uri, file) = (uri::encode(&path), file_for(&cache, &uri::encode(&path)));
+    let planted = RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 250, 255]));
+    save(&file, &planted, &uri, "1700000000").unwrap();
+
+    let thumbnail = load_or_make(&path, made, Some(&cache), Source::Picture).unwrap();
+    assert_eq!(thumbnail.dimensions(), (128, 64));
+    assert_eq!(thumbnail.get_pixel(10, 10).0[..3], [250, 0, 0]);
+    let again = load_or_make(&path, made, Some(&cache), Source::Picture).unwrap();
+    assert_eq!(again.dimensions(), (128, 64));
+    assert_eq!(
+        image::image_dimensions(&file).unwrap(),
+        (128, 64),
+        "the planted entry is replaced"
+    );
 }

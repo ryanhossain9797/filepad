@@ -60,7 +60,7 @@ Files you download or plug in can be crafted. This is what Filepad reads from th
 | **Monitor EDID** | Pure-Rust parser with bounds checks. | |
 | **A folder that keeps changing** | Changes are collected for 250 ms before reloading. | |
 | **Pasting into the terminal** | When the program asks for bracketed paste, escape characters are removed so the paste can't end early. | Without bracketed paste, a pasted newline runs the line, as in any terminal. |
-| **The shared thumbnail cache** | Thumbnails written by other apps are decoded with the same image limits. | |
+| **The shared thumbnail cache** | A cached thumbnail is used only if it's a PNG of at most 128 px a side, read through a 4 MiB limit; anything else is made again from the file. Before 0.2.0 one written by another app was decoded at whatever size it had. | |
 
 ## Checks on every change
 

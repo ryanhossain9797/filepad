@@ -396,6 +396,52 @@ fn a_cut_stays_staged_only_until_something_has_moved(#[case] blocked: &str, #[ca
     assert!(pad.path("alpha/b.txt").is_file());
 }
 
+#[test]
+fn a_cut_folder_merge_that_fails_partway_unstages_and_says_part_of_it_moved() {
+    let mut pad = Pad::new(|home| {
+        let from = home.join("alpha/other");
+        fs::create_dir_all(&from).unwrap();
+        for i in 0..10 {
+            fs::write(from.join(format!("{i}.txt")), i.to_string()).unwrap();
+        }
+        let last = fs::read_dir(&from)
+            .unwrap()
+            .last()
+            .unwrap()
+            .unwrap()
+            .file_name();
+        fs::create_dir_all(home.join("beta/other").join(last)).unwrap();
+    });
+    let alpha = pad.path("alpha");
+    let alpha_dir = alpha.clone();
+    let other = pad.path("alpha/other");
+    pad.harness.state_mut().staged = Some(crate::app::staging::Staged {
+        op: crate::app::staging::StageOp::Cut,
+        from_dir: alpha.clone(),
+        from_resolved: alpha,
+        items: crate::files::entries::load_dir(&alpha_dir)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.path == other)
+            .collect(),
+    });
+    assert_eq!(pad.selected_name(), "alpha");
+    pad.presses(&[Right, A]);
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
+    pad.go_to_action(Action::Clipboard);
+    pad.press(A);
+    assert!(pad.stage_popup_open());
+    pad.press(A);
+    until_ended(&mut pad);
+    let mover = mover(&pad).unwrap();
+    assert!(
+        matches!(&mover.phase, Phase::Ended(why) if why.starts_with("Couldn't move other after part of it had moved"))
+    );
+    assert!(pad.app().staged.is_none());
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(pad.path("beta/other")).unwrap().count(), 10);
+}
+
 fn fails_unseen(pad: &mut Pad) -> std::sync::mpsc::Receiver<bool> {
     let (inhibit, held) = Inhibitor::recording();
     pad.harness.state_mut().inhibit = Some(inhibit);
