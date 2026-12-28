@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,6 +23,8 @@ pub enum Control {
     Keyboard,
     Discard,
     Cancel,
+    Reload,
+    Overwrite,
 }
 
 impl Control {
@@ -33,6 +35,8 @@ impl Control {
             Control::Keyboard => KEYBOARD,
             Control::Discard => (Icon::Clear, "Discard"),
             Control::Cancel => CANCEL,
+            Control::Reload => (Icon::Restore, "Reload"),
+            Control::Overwrite => (Icon::Save, "Overwrite"),
         }
     }
 }
@@ -68,6 +72,8 @@ pub enum Error {
     TooLarge(String),
     #[error("{0} isn't a text file")]
     NotText(String),
+    #[error("{0} changed on disk since it was opened")]
+    Changed(String),
     #[error("{0} is read-only")]
     ReadOnly(String),
     #[error("Couldn't save {name}: {source}")]
@@ -80,13 +86,15 @@ pub struct Loaded {
     text: String,
     crlf: bool,
     read_only: bool,
+    baseline: Vec<u8>,
 }
 
 pub struct Draft {
     path: PathBuf,
     name: String,
-    text: String,
-    crlf: bool,
+    contents: Vec<u8>,
+    baseline: Vec<u8>,
+    overwrite: bool,
 }
 
 pub trait Disk: Send + Sync {
@@ -114,8 +122,8 @@ pub fn load(path: &Path, name: &str) -> Result<Loaded, Error> {
     if meta.len() > MAX_SIZE {
         return Err(Error::TooLarge(name.to_owned()));
     }
-    let bytes = fs::read(path)?;
-    let Ok(text) = String::from_utf8(bytes) else {
+    let baseline = fs::read(path)?;
+    let Ok(text) = String::from_utf8(baseline.clone()) else {
         return Err(Error::NotText(name.to_owned()));
     };
     let crlf = text.contains("\r\n") && text.matches("\r\n").count() == text.matches('\n').count();
@@ -128,7 +136,27 @@ pub fn load(path: &Path, name: &str) -> Result<Loaded, Error> {
         text,
         crlf,
         read_only: !native::writable(path),
+        baseline,
     })
+}
+
+/// The bytes a draft is saved as: LF text goes back to CRLF when the file was CRLF.
+fn encoded(text: &str, crlf: bool) -> Vec<u8> {
+    if crlf {
+        text.replace('\n', "\r\n").into_bytes()
+    } else {
+        text.as_bytes().to_vec()
+    }
+}
+
+/// Whether the file on disk still holds exactly `baseline`. Reads at most one byte
+/// past the baseline, so a larger file is a change without reading it all.
+fn unchanged_since(target: &Path, baseline: &[u8]) -> io::Result<bool> {
+    let mut current = Vec::with_capacity(baseline.len() + 1);
+    fs::File::open(target)?
+        .take(baseline.len() as u64 + 1)
+        .read_to_end(&mut current)?;
+    Ok(current == baseline)
 }
 
 pub fn write(draft: &Draft) -> Result<(), Error> {
@@ -137,14 +165,18 @@ pub fn write(draft: &Draft) -> Result<(), Error> {
     }
     let target = fs::canonicalize(&draft.path)?;
     let permissions = fs::metadata(&target)?.permissions();
-    let contents = if draft.crlf {
-        draft.text.replace('\n', "\r\n")
-    } else {
-        draft.text.clone()
-    };
+    if !draft.overwrite {
+        let same = unchanged_since(&target, &draft.baseline).map_err(|source| Error::Save {
+            name: draft.name.clone(),
+            source,
+        })?;
+        if !same {
+            return Err(Error::Changed(draft.name.clone()));
+        }
+    }
     ops::replace_via_part(&target, |part| {
         let mut file = OpenOptions::new().write(true).create_new(true).open(part)?;
-        file.write_all(contents.as_bytes())?;
+        file.write_all(&draft.contents)?;
         file.sync_all()?;
         fs::set_permissions(part, permissions)
     })
@@ -159,6 +191,7 @@ pub fn write(draft: &Draft) -> Result<(), Error> {
 struct Saving {
     job: Job<(), Result<(), Error>>,
     text: String,
+    bytes: Vec<u8>,
 }
 
 pub struct Editor {
@@ -166,6 +199,8 @@ pub struct Editor {
     pub name: String,
     text: String,
     saved: String,
+    baseline: Vec<u8>,
+    conflict: bool,
     crlf: bool,
     read_only: bool,
     loaded: bool,
@@ -204,6 +239,8 @@ impl Editor {
             name,
             text: String::new(),
             saved: String::new(),
+            baseline: Vec::new(),
+            conflict: false,
             crlf: false,
             read_only: false,
             loaded: false,
@@ -226,16 +263,25 @@ impl Editor {
         if let Some(opening) = &self.opening {
             let loaded = opening.result()?;
             self.opening = None;
+            let reloading = self.loaded;
             return match loaded {
                 Ok(loaded) => {
                     self.saved.clone_from(&loaded.text);
+                    self.baseline = loaded.baseline;
                     self.text = loaded.text;
                     self.crlf = loaded.crlf;
                     self.read_only = loaded.read_only;
                     self.loaded = true;
-                    self.cursor_to_start = true;
-                    Some(Outcome::Opened)
+                    if reloading {
+                        self.conflict = false;
+                        self.closing = None;
+                        Some(Outcome::Resumed)
+                    } else {
+                        self.cursor_to_start = true;
+                        Some(Outcome::Opened)
+                    }
                 }
+                Err(why) if reloading => Some(Outcome::Failed(why.to_string())),
                 Err(why) => Some(Outcome::Unopened(why.to_string())),
             };
         }
@@ -245,6 +291,8 @@ impl Editor {
         match result {
             Ok(()) => {
                 self.saved = saving.text;
+                self.baseline = saving.bytes;
+                self.conflict = false;
                 self.read_only = false;
                 let saved = format!("Saved {}", self.name);
                 match self.closing {
@@ -258,6 +306,10 @@ impl Editor {
                     Some(closing) => Some(self.ask(closing)),
                     None => Some(Outcome::Saved(saved)),
                 }
+            }
+            Err(Error::Changed(_)) => {
+                self.conflict = true;
+                Some(Outcome::Asked)
             }
             Err(why) => {
                 if matches!(why, Error::ReadOnly(_)) {
@@ -289,13 +341,19 @@ impl Editor {
                 .is_some_and(|saving| saving.text != self.text)
     }
 
+    fn reloading(&self) -> bool {
+        self.loaded && self.opening.is_some()
+    }
+
     pub fn typing(&self) -> bool {
-        self.loaded && self.closing.is_none()
+        self.loaded && !self.reloading() && self.closing.is_none() && !self.conflict
     }
 
     pub fn controls(&self) -> &'static [Control] {
-        if !self.loaded {
+        if !self.loaded || self.reloading() {
             &[Control::Close]
+        } else if self.conflict {
+            &[Control::Cancel, Control::Reload, Control::Overwrite]
         } else if self.closing.is_some() {
             &[Control::Save, Control::Discard, Control::Cancel]
         } else {
@@ -304,6 +362,12 @@ impl Editor {
     }
 
     pub fn question(&self) -> Option<String> {
+        if self.conflict {
+            return Some(format!(
+                "{} changed on disk since it was opened. Reload it, overwrite it with your changes, or cancel",
+                self.name
+            ));
+        }
         self.closing?;
         Some(if self.saving_current() {
             format!("Saving {}…", self.name)
@@ -323,8 +387,13 @@ impl Editor {
     }
 
     pub fn run(&mut self, control: Control) -> Outcome {
+        if self.reloading() && control != Control::Keyboard {
+            return Outcome::Busy(format!("Still reloading {}", self.name));
+        }
         match control {
-            Control::Save => self.save(),
+            Control::Save => self.save(false),
+            Control::Overwrite => self.save(true),
+            Control::Reload => self.reload(),
             Control::Close if self.saving_current() => {
                 self.closing = Some(Closing::Screen);
                 Outcome::Asked
@@ -337,13 +406,14 @@ impl Editor {
             },
             Control::Cancel => {
                 self.closing = None;
+                self.conflict = false;
                 Outcome::Resumed
             }
             Control::Keyboard => Outcome::Keyboard,
         }
     }
 
-    fn save(&mut self) -> Outcome {
+    fn save(&mut self, overwrite: bool) -> Outcome {
         if !self.loaded {
             return Outcome::Stay;
         }
@@ -353,11 +423,23 @@ impl Editor {
             }
             return Outcome::Stay;
         }
+        if !self.is_dirty() {
+            // Nothing local to write, so the file on disk is left as it is.
+            return match self.closing.take() {
+                Some(closing) => Outcome::Close {
+                    closing,
+                    saved: None,
+                },
+                None => Outcome::Stay,
+            };
+        }
+        let bytes = encoded(&self.text, self.crlf);
         let draft = Draft {
             path: self.path.clone(),
             name: self.name.clone(),
-            text: self.text.clone(),
-            crlf: self.crlf,
+            contents: bytes.clone(),
+            baseline: self.baseline.clone(),
+            overwrite,
         };
         let crashed = format!("Couldn't save {}: saving it crashed", self.name);
         let disk = Arc::clone(&self.disk);
@@ -370,12 +452,26 @@ impl Editor {
         self.saving = Some(Saving {
             job,
             text: self.text.clone(),
+            bytes,
         });
         Outcome::Stay
     }
 
+    /// Reads the file again on the worker. The draft is replaced when that finishes.
+    fn reload(&mut self) -> Outcome {
+        let (from, called, reader) = (self.path.clone(), self.name.clone(), Arc::clone(&self.disk));
+        let crashed = format!("Couldn't reload {}: reading it crashed", self.name);
+        self.opening = Some(Pending::spawn(
+            "editor-reload",
+            Arc::clone(&self.wake),
+            move |_| reader.load(&from, &called),
+            move || Err(Error::Io(io::Error::other(crashed))),
+        ));
+        Outcome::Stay
+    }
+
     pub fn back(&mut self) -> Outcome {
-        self.run(if self.closing.is_some() {
+        self.run(if self.closing.is_some() || self.conflict {
             Control::Cancel
         } else {
             Control::Close

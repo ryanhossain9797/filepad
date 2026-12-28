@@ -572,3 +572,134 @@ fn closing_or_quitting_after_undoing_back_to_the_saved_text_waits_for_the_save()
     );
     assert!(editor.is_dirty());
 }
+
+#[test]
+fn clean_save_leaves_external_contents_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.txt");
+    fs::write(&path, "original").unwrap();
+    let mut editor = open(&path);
+    fs::write(&path, "new external contents").unwrap();
+    assert_eq!(save(&mut editor), None);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new external contents");
+    assert!(!editor.is_dirty());
+    assert!(editor.typing());
+}
+
+#[test]
+fn a_dirty_save_over_a_changed_file_asks_and_keeps_the_draft() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.txt");
+    fs::write(&path, "original").unwrap();
+    let mut editor = open(&path);
+    fs::write(&path, "new external contents").unwrap();
+    editor.text.push_str(" local");
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new external contents");
+    assert_eq!(editor.text, "original local");
+    assert!(editor.is_dirty());
+    assert!(!editor.typing());
+    assert_eq!(
+        editor.controls(),
+        [Control::Cancel, Control::Reload, Control::Overwrite]
+    );
+    assert!(editor.question().unwrap().contains("changed on disk"));
+    assert_eq!(editor.back(), Outcome::Resumed);
+    assert!(editor.typing());
+    assert_eq!(editor.question(), None);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new external contents");
+}
+
+#[test]
+fn overwrite_and_reload_resolve_a_conflict_and_later_saves_use_the_new_baseline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.txt");
+    fs::write(&path, "original").unwrap();
+    let mut editor = open(&path);
+
+    fs::write(&path, "first external").unwrap();
+    editor.text.push_str(" local");
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(editor.run(Control::Reload), Outcome::Stay);
+    assert_eq!(finish(&mut editor), Some(Outcome::Resumed));
+    assert_eq!(editor.text, "first external");
+    assert!(!editor.is_dirty());
+    assert!(editor.typing());
+
+    fs::write(&path, "second external").unwrap();
+    editor.text.push_str(" local");
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(editor.run(Control::Overwrite), Outcome::Stay);
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Saved("Saved file".into()))
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "first external local");
+    assert!(!editor.is_dirty());
+
+    editor.text.push_str(" more");
+    assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "first external local more"
+    );
+}
+
+#[test]
+fn a_change_during_a_save_in_flight_is_a_conflict_and_later_edits_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, _gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    editor.text.push_str(" later");
+    let path = tmp.path().join("notes.txt");
+    fs::write(&path, "external").unwrap();
+    release.send(()).unwrap();
+    assert_eq!(finish(&mut editor), Some(Outcome::Asked));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+    assert_eq!(editor.text, "saved and more later");
+    assert!(editor.is_dirty());
+    assert_eq!(editor.run(Control::Cancel), Outcome::Resumed);
+}
+
+#[test]
+fn a_conflict_while_closing_is_cancelled_and_stops_the_close_or_quit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.txt");
+    fs::write(&path, "saved").unwrap();
+    let mut editor = open(&path);
+    editor.text.push_str(" and more");
+    assert_eq!(editor.run(Control::Close), Outcome::Asked);
+    fs::write(&path, "external").unwrap();
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(
+        editor.controls(),
+        [Control::Cancel, Control::Reload, Control::Overwrite]
+    );
+    assert!(matches!(editor.quit(), Quit::Asked(_)));
+    assert_eq!(editor.run(Control::Cancel), Outcome::Resumed);
+    assert_eq!(editor.question(), None);
+    assert_eq!(editor.text, "saved and more");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+}
+
+#[test]
+fn crlf_files_detect_a_change_and_keep_the_draft_as_lf() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("dos.txt");
+    fs::write(&path, "one\r\ntwo\r\n").unwrap();
+    let mut editor = open(&path);
+    fs::write(&path, "changed\r\n").unwrap();
+    editor.text.push_str("three\n");
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "changed\r\n");
+    assert_eq!(editor.text, "one\ntwo\nthree\n");
+    assert_eq!(editor.run(Control::Overwrite), Outcome::Stay);
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Saved("Saved file".into()))
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "one\r\ntwo\r\nthree\r\n"
+    );
+}
