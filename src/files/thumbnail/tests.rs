@@ -87,3 +87,20 @@ fn a_cached_thumbnail_too_big_for_its_tier_is_made_again(#[case] width: u32, #[c
         "the planted entry is replaced"
     );
 }
+
+#[rstest]
+#[case::the_tier(128, 128)]
+#[case::smaller(40, 20)]
+fn a_cached_thumbnail_within_its_tier_is_used_as_it_is(#[case] width: u32, #[case] height: u32) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (cache, path) = (tmp.path().join("thumbnails"), tmp.path().join("photo.png"));
+    picture(&path, [250, 0, 0]);
+    let made = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let (uri, file) = (uri::encode(&path), file_for(&cache, &uri::encode(&path)));
+    let planted = RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 250, 255]));
+    save(&file, &planted, &uri, "1700000000").unwrap();
+
+    let thumbnail = load_or_make(&path, made, Some(&cache), Source::Picture).unwrap();
+    assert_eq!(thumbnail.dimensions(), (width, height));
+    assert_eq!(thumbnail.get_pixel(0, 0).0, [0, 0, 250, 255]);
+}

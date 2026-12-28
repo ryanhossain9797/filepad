@@ -419,6 +419,58 @@ fn closing_over_a_file_changed_elsewhere_asks_with_cancel_first() {
     assert_eq!(fs::read_to_string(&note).unwrap(), "more hello\n");
 }
 
+fn conflict(pad: &mut Pad, theirs: &[u8]) -> std::path::PathBuf {
+    use crate::embedded::editor::Control;
+    pad.presses(&[A, Start]);
+    pad.pick("Edit");
+    pad.press(A);
+    pad.harness.event(egui::Event::Text("more ".into()));
+    pad.harness.run_steps(2);
+    pad.settle();
+    let note = pad.path("alpha/note.txt");
+    fs::write(&note, theirs).unwrap();
+    pad.presses(&[B, A]);
+    pad.until("the conflict question", |app| {
+        matches!(app.app(), Some(EmbeddedApp::Editor(e)) if e.controls()[0] == Control::Cancel)
+    });
+    note
+}
+
+#[test]
+fn reload_lands_on_save_and_a_second_press_saves_rather_than_closes() {
+    let mut pad = Pad::new(folders);
+    let note = conflict(&mut pad, b"theirs\n");
+    pad.presses(&[Right, A]);
+    pad.until(
+        "the reload",
+        |app| matches!(app.app(), Some(EmbeddedApp::Editor(e)) if e.typing()),
+    );
+    assert_eq!(pad.notice().as_deref(), Some("Reloaded note.txt"));
+    assert_eq!(pad.app().session().unwrap().control, 0);
+    assert!(!editor(&pad).is_dirty());
+    pad.press(A);
+    assert!(
+        pad.app().app().is_some(),
+        "A after a reload closed the editor"
+    );
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("No changes to save in note.txt")
+    );
+    assert_eq!(fs::read_to_string(&note).unwrap(), "theirs\n");
+}
+
+#[test]
+fn a_reload_that_fails_returns_to_the_file_with_the_reason() {
+    let mut pad = Pad::new(folders);
+    conflict(&mut pad, &[0xff, 0xfe]);
+    pad.presses(&[Right, A]);
+    pad.until("the editor to close", |app| app.app().is_none());
+    assert_eq!(pad.notice().as_deref(), Some("note.txt isn't a text file"));
+    pad.settle();
+    assert_eq!(pad.selected_name(), "note.txt");
+}
+
 fn undo(pad: &mut Pad) {
     pad.harness.event(egui::Event::Key {
         key: egui::Key::Z,

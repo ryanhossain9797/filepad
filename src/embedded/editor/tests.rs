@@ -408,7 +408,7 @@ fn overwrite_writes_the_draft_and_later_saves_check_against_it() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut editor, path) = changed_elsewhere(tmp.path());
     assert_eq!(save(&mut editor), Some(Outcome::Asked));
-    assert_eq!(editor.run(Control::Overwrite), Outcome::Stay);
+    assert_eq!(editor.run(Control::Overwrite), Outcome::Resumed);
     assert_eq!(
         finish(&mut editor),
         Some(Outcome::Saved("Saved file".into()))
@@ -428,7 +428,8 @@ fn reload_takes_the_new_contents_and_later_saves_check_against_them() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut editor, path) = changed_elsewhere(tmp.path());
     assert_eq!(save(&mut editor), Some(Outcome::Asked));
-    assert_eq!(editor.run(Control::Reload), Outcome::Stay);
+    assert_eq!(editor.run(Control::Reload), Outcome::Asked);
+    assert!(editor.shown(), "a reload keeps the editor on screen");
     assert!(!editor.is_dirty());
     assert_eq!(
         finish(&mut editor),
@@ -439,6 +440,50 @@ fn reload_takes_the_new_contents_and_later_saves_check_against_them() {
     editor.text.push_str(" and mine");
     assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
     assert_eq!(fs::read_to_string(&path).unwrap(), "theirs and mine");
+}
+
+#[test]
+fn quitting_during_the_conflict_question_asks_for_its_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, path) = changed_elsewhere(tmp.path());
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert!(
+        matches!(editor.quit(), Quit::Asked(why) if why == "Reload or overwrite file before quitting")
+    );
+    assert_eq!(editor.run(Control::Overwrite), Outcome::Resumed);
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Saved("Saved file".into()))
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original and mine");
+}
+
+#[rstest]
+#[case::overwrite(Control::Overwrite, "saved and more later", true)]
+#[case::reload(Control::Reload, "theirs", false)]
+fn a_conflict_found_by_a_save_in_flight_answers_for_the_latest_text(
+    #[case] answer: Control,
+    #[case] on_disk: &str,
+    #[case] writes_again: bool,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.txt");
+    let (mut editor, gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    editor.text.push_str(" later");
+    fs::write(&path, "theirs").unwrap();
+    release.send(()).unwrap();
+    assert_eq!(finish(&mut editor), Some(Outcome::Asked));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+    if writes_again {
+        release.send(()).unwrap();
+    }
+    editor.run(answer);
+    finish(&mut editor);
+    assert_eq!(fs::read_to_string(&path).unwrap(), on_disk);
+    assert_eq!(editor.text, on_disk);
+    assert!(!editor.is_dirty());
+    assert_eq!(gate.writes(), if writes_again { 2 } else { 1 });
 }
 
 #[rstest]
@@ -469,7 +514,7 @@ fn closing_over_a_file_changed_elsewhere_asks_and_cancel_stays(#[case] closing: 
         Closing::Quit => assert!(matches!(editor.quit(), Quit::Asked(_))),
     }
     assert_eq!(save(&mut editor), Some(Outcome::Asked));
-    assert_eq!(editor.run(Control::Overwrite), Outcome::Stay);
+    assert_eq!(editor.run(Control::Overwrite), Outcome::Asked);
     assert_eq!(
         finish(&mut editor),
         Some(Outcome::Close {

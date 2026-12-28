@@ -316,9 +316,7 @@ impl Filepad {
                 }
             }
             Handled::Updater(updater::Outcome::Restart) => self.restart(ctx),
-            Handled::Editor(editor::Outcome::Saved(saved) | editor::Outcome::Reloaded(saved)) => {
-                self.show_info(saved);
-            }
+            Handled::Editor(editor::Outcome::Saved(saved)) => self.show_info(saved),
             Handled::Editor(editor::Outcome::Failed(why)) => self.show_error(why),
             Handled::Editor(editor::Outcome::Opened) => self.leave_select_mode(),
             Handled::Editor(editor::Outcome::Busy(why)) => self.show_info(why),
@@ -326,7 +324,12 @@ impl Filepad {
                 self.screen = Screen::Browser(Overlay::None);
                 self.show_error(why);
             }
-            Handled::Editor(editor::Outcome::Resumed) => {
+            Handled::Editor(
+                outcome @ (editor::Outcome::Resumed | editor::Outcome::Reloaded(_)),
+            ) => {
+                if let editor::Outcome::Reloaded(reloaded) = outcome {
+                    self.show_info(reloaded);
+                }
                 self.focus_first_control();
                 let visible = self.settings.keyboard_visible();
                 if let Some(session) = self.session_mut() {

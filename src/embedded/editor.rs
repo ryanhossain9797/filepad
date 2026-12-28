@@ -325,7 +325,7 @@ impl Editor {
     }
 
     pub fn shown(&self) -> bool {
-        self.opening.as_ref().is_none_or(Pending::shown)
+        self.reloading || self.opening.as_ref().is_none_or(Pending::shown)
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -387,7 +387,11 @@ impl Editor {
             Control::Reload => self.reload(),
             Control::Overwrite => {
                 self.conflict = false;
-                self.write(false)
+                match self.write(false) {
+                    Outcome::Stay if self.closing.is_none() => Outcome::Resumed,
+                    Outcome::Stay => Outcome::Asked,
+                    other => other,
+                }
             }
             Control::Save => self.save(),
             Control::Close if self.saving_current() => {
@@ -420,7 +424,7 @@ impl Editor {
         self.opening = Some(Self::reading(
             &self.path, &self.name, &self.disk, &self.wake,
         ));
-        Outcome::Stay
+        Outcome::Asked
     }
 
     fn save(&mut self) -> Outcome {
@@ -473,6 +477,9 @@ impl Editor {
     }
 
     pub fn quit(&mut self) -> Quit {
+        if self.conflict && self.is_dirty() {
+            return Quit::Asked(format!("Reload or overwrite {} before quitting", self.name));
+        }
         if self.saving_current() {
             self.closing = Some(Closing::Quit);
             return Quit::Asked(format!(

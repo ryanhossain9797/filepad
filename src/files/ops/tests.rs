@@ -820,3 +820,31 @@ fn a_moved_source_is_removed_only_when_it_is_provably_what_was_copied(
     let meta = fs::symlink_metadata(tmp.path().join("a")).unwrap();
     assert_eq!(super::kept(identity, &meta, &meta), removed);
 }
+
+#[test]
+fn a_move_across_drives_counts_as_moved_only_once_its_copy_is_complete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (from, to) = (tmp.path().join("from"), tmp.path().join("to"));
+    fs::create_dir(&from).unwrap();
+    write(&from.join("a.txt"), "a");
+    write(&from.join("b.txt"), "b");
+
+    let mut changed = false;
+    let mut stop = |n: u64| {
+        if n > 0 {
+            Err(io::Error::other("stopped"))
+        } else {
+            Ok(())
+        }
+    };
+    assert!(super::move_by_copy(&from, &to, false, &mut stop, &mut changed).is_err());
+    assert!(
+        !changed,
+        "a copy that failed and was cleaned up moved nothing"
+    );
+    assert!(!to.exists());
+
+    super::move_by_copy(&from, &to, false, &mut |_| Ok(()), &mut changed).unwrap();
+    assert!(changed);
+    assert!(!from.exists());
+}
