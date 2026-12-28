@@ -103,10 +103,12 @@ impl Mover {
 
     pub fn moved_any(&self) -> bool {
         self.moves
-            && self
-                .items
-                .iter()
-                .any(|(_, state)| matches!(state, State::Done | State::As(_) | State::Partly(_)))
+            && self.items.iter().any(|(_, state)| {
+                matches!(
+                    state,
+                    State::Done | State::As(_) | State::Partly(_) | State::Interrupted(_)
+                )
+            })
     }
 
     pub fn shown(&self) -> bool {
@@ -288,7 +290,12 @@ fn fraction<'a>((done, total): (u64, u64), states: impl Iterator<Item = &'a Stat
 fn is_finished(state: &State) -> bool {
     matches!(
         state,
-        State::Done | State::As(_) | State::Partly(_) | State::Skipped(_) | State::Failed(_)
+        State::Done
+            | State::As(_)
+            | State::Partly(_)
+            | State::Interrupted(_)
+            | State::Skipped(_)
+            | State::Failed(_)
     )
 }
 

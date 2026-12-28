@@ -1,10 +1,12 @@
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use rstest::rstest;
 
 use super::{Closing, Control, Disk, Draft, Editor, Error, Files, Loaded, MAX_SIZE, Outcome};
 use crate::embedded::Quit;
@@ -161,6 +163,12 @@ fn a_save_in_flight_keeps_later_edits_unsaved() {
     );
     assert!(editor.is_dirty());
     assert!(!editor.title().contains("saving"));
+    release.send(()).unwrap();
+    assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("notes.txt")).unwrap(),
+        "saved and more later"
+    );
 }
 
 #[test]
@@ -333,6 +341,188 @@ fn crlf_files_are_edited_with_lf_and_saved_with_crlf() {
         fs::read_to_string(&path).unwrap(),
         "one\r\ntwo\r\nthree\r\n"
     );
+    editor.text.push_str("four\n");
+    assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
+    fs::write(&path, "one\r\nchanged\r\n").unwrap();
+    editor.text.push_str("five\n");
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "one\r\nchanged\r\n");
+}
+
+#[test]
+fn saving_an_unchanged_file_leaves_what_another_program_wrote() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.txt");
+    fs::write(&path, "original").unwrap();
+    let gate = Arc::new(Gate::default());
+    let mut editor = open_on(&path, gate.clone());
+    assert_eq!(finish(&mut editor), Some(Outcome::Opened));
+    fs::write(&path, "new external contents").unwrap();
+    assert_eq!(
+        editor.run(Control::Save),
+        Outcome::Saved("No changes to save in file".into())
+    );
+    assert_eq!(gate.writes(), 0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new external contents");
+}
+
+fn changed_elsewhere(dir: &Path) -> (Editor, PathBuf) {
+    let path = dir.join("notes.txt");
+    fs::write(&path, "original").unwrap();
+    let mut editor = open(&path);
+    editor.text.push_str(" and mine");
+    fs::write(&path, "theirs").unwrap();
+    (editor, path)
+}
+
+#[test]
+fn a_file_changed_elsewhere_asks_before_saving_and_cancel_keeps_the_draft() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, path) = changed_elsewhere(tmp.path());
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+    assert_eq!(
+        editor.controls(),
+        [Control::Cancel, Control::Reload, Control::Overwrite]
+    );
+    assert!(!editor.typing());
+    assert_eq!(
+        editor.question().as_deref(),
+        Some(
+            "file was changed by another program. Reload it and lose your changes, or overwrite it?"
+        )
+    );
+    assert_eq!(editor.back(), Outcome::Resumed);
+    assert_eq!(editor.text, "original and mine");
+    assert!(editor.is_dirty() && editor.typing());
+    assert_eq!(
+        editor.controls(),
+        [Control::Save, Control::Close, Control::Keyboard]
+    );
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+}
+
+#[test]
+fn overwrite_writes_the_draft_and_later_saves_check_against_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, path) = changed_elsewhere(tmp.path());
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(editor.run(Control::Overwrite), Outcome::Resumed);
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Saved("Saved file".into()))
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original and mine");
+    assert!(!editor.is_dirty());
+    editor.text.push_str(" again");
+    assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "original and mine again"
+    );
+}
+
+#[test]
+fn reload_takes_the_new_contents_and_later_saves_check_against_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, path) = changed_elsewhere(tmp.path());
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(editor.run(Control::Reload), Outcome::Asked);
+    assert!(editor.shown(), "a reload keeps the editor on screen");
+    assert!(!editor.is_dirty());
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Reloaded("Reloaded file".into()))
+    );
+    assert_eq!(editor.text, "theirs");
+    assert!(!editor.is_dirty() && editor.typing());
+    editor.text.push_str(" and mine");
+    assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs and mine");
+}
+
+#[test]
+fn quitting_during_the_conflict_question_asks_for_its_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, path) = changed_elsewhere(tmp.path());
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert!(
+        matches!(editor.quit(), Quit::Asked(why) if why == "Reload or overwrite file before quitting")
+    );
+    assert_eq!(editor.run(Control::Overwrite), Outcome::Resumed);
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Saved("Saved file".into()))
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original and mine");
+}
+
+#[rstest]
+#[case::overwrite(Control::Overwrite, "saved and more later", true)]
+#[case::reload(Control::Reload, "theirs", false)]
+fn a_conflict_found_by_a_save_in_flight_answers_for_the_latest_text(
+    #[case] answer: Control,
+    #[case] on_disk: &str,
+    #[case] writes_again: bool,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.txt");
+    let (mut editor, gate, release) = held_save(tmp.path());
+    assert_eq!(editor.run(Control::Save), Outcome::Stay);
+    editor.text.push_str(" later");
+    fs::write(&path, "theirs").unwrap();
+    release.send(()).unwrap();
+    assert_eq!(finish(&mut editor), Some(Outcome::Asked));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+    if writes_again {
+        release.send(()).unwrap();
+    }
+    editor.run(answer);
+    finish(&mut editor);
+    assert_eq!(fs::read_to_string(&path).unwrap(), on_disk);
+    assert_eq!(editor.text, on_disk);
+    assert!(!editor.is_dirty());
+    assert_eq!(gate.writes(), if writes_again { 2 } else { 1 });
+}
+
+#[rstest]
+#[case::close(Closing::Screen)]
+#[case::quit(Closing::Quit)]
+fn closing_over_a_file_changed_elsewhere_asks_and_cancel_stays(#[case] closing: Closing) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, path) = changed_elsewhere(tmp.path());
+    match closing {
+        Closing::Screen => assert_eq!(editor.run(Control::Close), Outcome::Asked),
+        Closing::Quit => assert!(matches!(editor.quit(), Quit::Asked(_))),
+    }
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(
+        editor.controls(),
+        [Control::Cancel, Control::Reload, Control::Overwrite]
+    );
+    assert_eq!(editor.run(Control::Cancel), Outcome::Resumed);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+    assert_eq!(
+        editor.controls(),
+        [Control::Save, Control::Close, Control::Keyboard]
+    );
+    assert!(editor.is_dirty());
+
+    match closing {
+        Closing::Screen => assert_eq!(editor.run(Control::Close), Outcome::Asked),
+        Closing::Quit => assert!(matches!(editor.quit(), Quit::Asked(_))),
+    }
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    assert_eq!(editor.run(Control::Overwrite), Outcome::Asked);
+    assert_eq!(
+        finish(&mut editor),
+        Some(Outcome::Close {
+            closing,
+            saved: Some("Saved file".into())
+        })
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original and mine");
 }
 
 #[test]
@@ -342,8 +532,9 @@ fn mixed_line_endings_are_kept_as_they_are() {
     fs::write(&path, "one\r\ntwo\nthree").unwrap();
     let mut editor = open(&path);
     assert_eq!(editor.text, "one\r\ntwo\nthree");
+    editor.text.push('!');
     assert_eq!(save(&mut editor), Some(Outcome::Saved("Saved file".into())));
-    assert_eq!(fs::read_to_string(&path).unwrap(), "one\r\ntwo\nthree");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "one\r\ntwo\nthree!");
 }
 
 #[test]

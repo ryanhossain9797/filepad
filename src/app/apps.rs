@@ -324,7 +324,12 @@ impl Filepad {
                 self.screen = Screen::Browser(Overlay::None);
                 self.show_error(why);
             }
-            Handled::Editor(editor::Outcome::Resumed) => {
+            Handled::Editor(
+                outcome @ (editor::Outcome::Resumed | editor::Outcome::Reloaded(_)),
+            ) => {
+                if let editor::Outcome::Reloaded(reloaded) = outcome {
+                    self.show_info(reloaded);
+                }
                 self.focus_first_control();
                 let visible = self.settings.keyboard_visible();
                 if let Some(session) = self.session_mut() {

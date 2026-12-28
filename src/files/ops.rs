@@ -325,6 +325,16 @@ pub fn move_to(
     overwrite: bool,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> io::Result<Moved> {
+    move_tracked(from, to, overwrite, progress, &mut false)
+}
+
+pub fn move_tracked(
+    from: &Path,
+    to: &Path,
+    overwrite: bool,
+    progress: &mut dyn FnMut(u64) -> io::Result<()>,
+    changed: &mut bool,
+) -> io::Result<Moved> {
     if overwrite {
         let source = fs::symlink_metadata(from)?;
         if let Ok(existing) = fs::symlink_metadata(to) {
@@ -337,8 +347,13 @@ pub fn move_to(
                 for entry in fs::read_dir(from)? {
                     let entry = entry?;
                     progress(0)?;
-                    let child =
-                        move_to(&entry.path(), &to.join(entry.file_name()), true, progress)?;
+                    let child = move_tracked(
+                        &entry.path(),
+                        &to.join(entry.file_name()),
+                        true,
+                        progress,
+                        changed,
+                    )?;
                     moved.skipped += child.skipped;
                     moved.left |= child.left;
                 }
@@ -363,9 +378,12 @@ pub fn move_to(
     };
     match renamed {
         Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
-            move_by_copy(from, to, overwrite, progress)
+            move_by_copy(from, to, overwrite, progress, changed)
         }
-        result => result.map(|()| Moved::default()),
+        result => result.map(|()| {
+            *changed |= fs::symlink_metadata(from).is_err();
+            Moved::default()
+        }),
     }
 }
 
@@ -374,9 +392,11 @@ fn move_by_copy(
     to: &Path,
     overwrite: bool,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
+    changed: &mut bool,
 ) -> io::Result<Moved> {
     let mut copied = Vec::new();
     let skipped = copy_checked(from, to, overwrite, progress, Some(&mut copied))?;
+    *changed = true;
     let left = retire(&copied)?;
     Ok(Moved { skipped, left })
 }

@@ -212,6 +212,11 @@ impl Mover {
             State::Done => ("Done".to_owned(), visuals.text_color()),
             State::As(name) => (format!("Done, as {name}"), visuals.text_color()),
             State::Partly(why) => (format!("Done, but {why}"), visuals.warn_fg_color),
+            State::Interrupted(None) => (
+                "Partly moved, then stopped".to_owned(),
+                visuals.warn_fg_color,
+            ),
+            State::Interrupted(Some(why)) => (format!("Partly moved, then failed: {why}"), CORAL),
             State::Locked => ("Needs a password".to_owned(), visuals.warn_fg_color),
             State::Skipped(why) => (format!("Skipped: {why}"), visuals.warn_fg_color),
             State::Failed(why) => (format!("Failed: {why}"), CORAL),

@@ -148,10 +148,11 @@ impl Filepad {
     }
 
     fn run_in_trash(&mut self, action: ItemAction, targets: &[PathBuf]) {
+        let wanted: HashSet<&PathBuf> = targets.iter().collect();
         let items: Vec<_> = self
             .trashed()
             .iter()
-            .filter(|item| targets.contains(&trash::key(item)))
+            .filter(|item| wanted.contains(&trash::key(item)))
             .cloned()
             .collect();
         match action {

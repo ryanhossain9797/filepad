@@ -730,6 +730,7 @@ fn stopping_a_compress_is_a_stop_and_leaves_no_zip() {
 struct StopsAfterChecks {
     checks: std::cell::Cell<usize>,
     after: usize,
+    states: Vec<State>,
 }
 
 impl super::Report for StopsAfterChecks {
@@ -737,7 +738,9 @@ impl super::Report for StopsAfterChecks {
         Ok(())
     }
 
-    fn item(&mut self, _: usize, _: State) {}
+    fn item(&mut self, _: usize, state: State) {
+        self.states.push(state);
+    }
 
     fn password(&mut self, _: usize, _: bool) -> Option<String> {
         None
@@ -762,13 +765,18 @@ fn a_merge_stopped_partway_keeps_what_moved_and_says_it_stopped() {
     let mut report = StopsAfterChecks {
         checks: std::cell::Cell::new(0),
         after: 8,
+        states: Vec::new(),
     };
     let result = Operation::Move {
         pairs: vec![(from.clone(), to.clone())],
         conflict: Conflict::Overwrite,
     }
     .run(&mut report);
-    assert!(matches!(&result, Err(Error::Cancelled(_))), "{result:?}");
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Cancelled moving other after part of it had moved"
+    );
+    assert_eq!(report.states.last(), Some(&State::Interrupted(None)));
     let names = |dir: &Path| -> Vec<String> {
         fs::read_dir(dir)
             .unwrap()
@@ -781,6 +789,74 @@ fn a_merge_stopped_partway_keeps_what_moved_and_says_it_stopped() {
         assert!(!left.contains(&name));
         assert_eq!(read(&to.join(&name)), name.trim_end_matches(".txt"));
     }
+}
+
+#[test]
+fn a_merge_that_fails_after_moving_some_files_says_part_of_it_moved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("source/other");
+    fs::create_dir_all(&from).unwrap();
+    for i in 0..10 {
+        fs::write(from.join(format!("{i}.txt")), i.to_string()).unwrap();
+    }
+    let last = fs::read_dir(&from)
+        .unwrap()
+        .last()
+        .unwrap()
+        .unwrap()
+        .file_name();
+    let to = tmp.path().join("target/other");
+    fs::create_dir_all(to.join(&last)).unwrap();
+    let mut report = StopsAfterChecks {
+        checks: std::cell::Cell::new(0),
+        after: usize::MAX,
+        states: Vec::new(),
+    };
+    let result = Operation::Move {
+        pairs: vec![(from.clone(), to.clone())],
+        conflict: Conflict::Overwrite,
+    }
+    .run(&mut report);
+    let err = result.unwrap_err();
+    assert!(
+        err.to_string()
+            .starts_with("Couldn't move other after part of it had moved: "),
+        "{err}"
+    );
+    assert!(matches!(
+        report.states.last(),
+        Some(State::Interrupted(Some(_)))
+    ));
+    assert_eq!(fs::read_dir(&from).unwrap().count(), 1);
+    assert!(from.join(&last).is_file());
+    assert_eq!(fs::read_dir(&to).unwrap().count(), 10);
+}
+
+#[test]
+fn a_merge_that_fails_before_moving_anything_just_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("source/other");
+    fs::create_dir_all(&from).unwrap();
+    fs::write(from.join("only.txt"), "x").unwrap();
+    let to = tmp.path().join("target/other");
+    fs::create_dir_all(to.join("only.txt")).unwrap();
+    let mut report = StopsAfterChecks {
+        checks: std::cell::Cell::new(0),
+        after: usize::MAX,
+        states: Vec::new(),
+    };
+    let err = Operation::Move {
+        pairs: vec![(from.clone(), to)],
+        conflict: Conflict::Overwrite,
+    }
+    .run(&mut report)
+    .unwrap_err();
+    assert!(
+        err.to_string().starts_with("Couldn't move other: "),
+        "{err}"
+    );
+    assert!(matches!(report.states.last(), Some(State::Failed(_))));
+    assert!(from.join("only.txt").is_file());
 }
 
 struct StopsAfterCalls {

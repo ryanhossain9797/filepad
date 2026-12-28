@@ -29,6 +29,7 @@ pub struct Thumbnails {
     wanted: RefCell<Vec<Key>>,
     sent: Vec<Key>,
     decoded: usize,
+    landed: usize,
 }
 
 impl Thumbnails {
@@ -55,6 +56,7 @@ impl Thumbnails {
             wanted: RefCell::new(Vec::new()),
             sent: Vec::new(),
             decoded: 0,
+            landed: 0,
         }
     }
 
@@ -75,6 +77,16 @@ impl Thumbnails {
         self.decoded
     }
 
+    #[cfg(test)]
+    pub fn waiting(&self) -> usize {
+        self.sent.len()
+    }
+
+    #[cfg(test)]
+    pub fn landed(&self) -> usize {
+        self.landed
+    }
+
     pub fn begin(&mut self, folder: &Path) {
         self.frame += 1;
         if self.folder != folder {
@@ -86,6 +98,7 @@ impl Thumbnails {
             if key.0.parent() != Some(folder) || !self.sent.contains(&key) {
                 continue;
             }
+            self.landed += 1;
             self.ready
                 .retain(|old, _| old.0 != key.0 || old.2 != key.2 || old.1 == key.1);
             let texture = image.map(|image| {

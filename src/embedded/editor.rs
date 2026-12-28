@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,6 +23,8 @@ pub enum Control {
     Keyboard,
     Discard,
     Cancel,
+    Reload,
+    Overwrite,
 }
 
 impl Control {
@@ -33,6 +35,8 @@ impl Control {
             Control::Keyboard => KEYBOARD,
             Control::Discard => (Icon::Clear, "Discard"),
             Control::Cancel => CANCEL,
+            Control::Reload => (Icon::Reveal, "Reload"),
+            Control::Overwrite => (Icon::Save, "Overwrite"),
         }
     }
 }
@@ -48,6 +52,7 @@ pub enum Outcome {
     Stay,
     Opened,
     Saved(String),
+    Reloaded(String),
     Failed(String),
     Busy(String),
     Unopened(String),
@@ -70,6 +75,8 @@ pub enum Error {
     NotText(String),
     #[error("{0} is read-only")]
     ReadOnly(String),
+    #[error("{0} was changed by another program")]
+    Changed(String),
     #[error("Couldn't save {name}: {source}")]
     Save { name: String, source: io::Error },
     #[error(transparent)]
@@ -85,8 +92,24 @@ pub struct Loaded {
 pub struct Draft {
     path: PathBuf,
     name: String,
-    text: String,
-    crlf: bool,
+    contents: Vec<u8>,
+    expected: Option<Vec<u8>>,
+}
+
+fn encode(text: &str, crlf: bool) -> Vec<u8> {
+    if crlf {
+        text.replace('\n', "\r\n").into_bytes()
+    } else {
+        text.as_bytes().to_vec()
+    }
+}
+
+fn unchanged(path: &Path, expected: &[u8]) -> io::Result<bool> {
+    let mut now = Vec::with_capacity(expected.len());
+    fs::File::open(path)?
+        .take(MAX_SIZE + 1)
+        .read_to_end(&mut now)?;
+    Ok(now == expected)
 }
 
 pub trait Disk: Send + Sync {
@@ -136,15 +159,18 @@ pub fn write(draft: &Draft) -> Result<(), Error> {
         return Err(Error::ReadOnly(draft.name.clone()));
     }
     let target = fs::canonicalize(&draft.path)?;
+    if let Some(expected) = &draft.expected
+        && !unchanged(&target, expected).map_err(|source| Error::Save {
+            name: draft.name.clone(),
+            source,
+        })?
+    {
+        return Err(Error::Changed(draft.name.clone()));
+    }
     let permissions = fs::metadata(&target)?.permissions();
-    let contents = if draft.crlf {
-        draft.text.replace('\n', "\r\n")
-    } else {
-        draft.text.clone()
-    };
     ops::replace_via_part(&target, |part| {
         let mut file = OpenOptions::new().write(true).create_new(true).open(part)?;
-        file.write_all(contents.as_bytes())?;
+        file.write_all(&draft.contents)?;
         file.sync_all()?;
         fs::set_permissions(part, permissions)
     })
@@ -170,6 +196,8 @@ pub struct Editor {
     read_only: bool,
     loaded: bool,
     closing: Option<Closing>,
+    conflict: bool,
+    reloading: bool,
     opening: Option<Pending<Result<Loaded, Error>>>,
     saving: Option<Saving>,
     disk: Arc<dyn Disk>,
@@ -191,14 +219,7 @@ impl Editor {
     }
 
     fn open_on(path: &Path, name: String, disk: Arc<dyn Disk>, wake: Wake) -> Self {
-        let (from, called, reader) = (path.to_path_buf(), name.clone(), Arc::clone(&disk));
-        let crashed = format!("Couldn't open {name}: reading it crashed");
-        let opening = Pending::spawn(
-            "editor-open",
-            Arc::clone(&wake),
-            move |_| reader.load(&from, &called),
-            move || Err(Error::Io(io::Error::other(crashed))),
-        );
+        let opening = Self::reading(path, &name, &disk, &wake);
         Self {
             path: path.to_path_buf(),
             name,
@@ -208,6 +229,8 @@ impl Editor {
             read_only: false,
             loaded: false,
             closing: None,
+            conflict: false,
+            reloading: false,
             opening: Some(opening),
             saving: None,
             disk,
@@ -215,6 +238,22 @@ impl Editor {
             top: 0.0,
             cursor_to_start: true,
         }
+    }
+
+    fn reading(
+        path: &Path,
+        name: &str,
+        disk: &Arc<dyn Disk>,
+        wake: &Wake,
+    ) -> Pending<Result<Loaded, Error>> {
+        let (from, called, reader) = (path.to_path_buf(), name.to_owned(), Arc::clone(disk));
+        let crashed = format!("Couldn't open {name}: reading it crashed");
+        Pending::spawn(
+            "editor-open",
+            Arc::clone(wake),
+            move |_| reader.load(&from, &called),
+            move || Err(Error::Io(io::Error::other(crashed))),
+        )
     }
 
     #[cfg(test)]
@@ -234,7 +273,11 @@ impl Editor {
                     self.read_only = loaded.read_only;
                     self.loaded = true;
                     self.cursor_to_start = true;
-                    Some(Outcome::Opened)
+                    if std::mem::take(&mut self.reloading) {
+                        Some(Outcome::Reloaded(format!("Reloaded {}", self.name)))
+                    } else {
+                        Some(Outcome::Opened)
+                    }
                 }
                 Err(why) => Some(Outcome::Unopened(why.to_string())),
             };
@@ -259,6 +302,10 @@ impl Editor {
                     None => Some(Outcome::Saved(saved)),
                 }
             }
+            Err(Error::Changed(_)) => {
+                self.conflict = true;
+                Some(Outcome::Asked)
+            }
             Err(why) => {
                 if matches!(why, Error::ReadOnly(_)) {
                     self.read_only = true;
@@ -278,7 +325,7 @@ impl Editor {
     }
 
     pub fn shown(&self) -> bool {
-        self.opening.as_ref().is_none_or(Pending::shown)
+        self.reloading || self.opening.as_ref().is_none_or(Pending::shown)
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -290,12 +337,14 @@ impl Editor {
     }
 
     pub fn typing(&self) -> bool {
-        self.loaded && self.closing.is_none()
+        self.loaded && self.closing.is_none() && !self.conflict
     }
 
     pub fn controls(&self) -> &'static [Control] {
         if !self.loaded {
             &[Control::Close]
+        } else if self.conflict {
+            &[Control::Cancel, Control::Reload, Control::Overwrite]
         } else if self.closing.is_some() {
             &[Control::Save, Control::Discard, Control::Cancel]
         } else {
@@ -304,6 +353,12 @@ impl Editor {
     }
 
     pub fn question(&self) -> Option<String> {
+        if self.conflict {
+            return Some(format!(
+                "{} was changed by another program. Reload it and lose your changes, or overwrite it?",
+                self.name
+            ));
+        }
         self.closing?;
         Some(if self.saving_current() {
             format!("Saving {}…", self.name)
@@ -324,6 +379,20 @@ impl Editor {
 
     pub fn run(&mut self, control: Control) -> Outcome {
         match control {
+            Control::Cancel if self.conflict => {
+                self.conflict = false;
+                self.closing = None;
+                Outcome::Resumed
+            }
+            Control::Reload => self.reload(),
+            Control::Overwrite => {
+                self.conflict = false;
+                match self.write(false) {
+                    Outcome::Stay if self.closing.is_none() => Outcome::Resumed,
+                    Outcome::Stay => Outcome::Asked,
+                    other => other,
+                }
+            }
             Control::Save => self.save(),
             Control::Close if self.saving_current() => {
                 self.closing = Some(Closing::Screen);
@@ -343,8 +412,23 @@ impl Editor {
         }
     }
 
+    fn reload(&mut self) -> Outcome {
+        if self.saving.is_some() {
+            return self.still_saving();
+        }
+        self.conflict = false;
+        self.closing = None;
+        self.loaded = false;
+        self.reloading = true;
+        self.text.clone_from(&self.saved);
+        self.opening = Some(Self::reading(
+            &self.path, &self.name, &self.disk, &self.wake,
+        ));
+        Outcome::Asked
+    }
+
     fn save(&mut self) -> Outcome {
-        if !self.loaded {
+        if !self.loaded || self.conflict {
             return Outcome::Stay;
         }
         if self.saving.is_some() {
@@ -353,11 +437,21 @@ impl Editor {
             }
             return Outcome::Stay;
         }
+        if !self.is_dirty() {
+            return Outcome::Saved(format!("No changes to save in {}", self.name));
+        }
+        self.write(true)
+    }
+
+    fn write(&mut self, checked: bool) -> Outcome {
+        if self.saving.is_some() {
+            return self.still_saving();
+        }
         let draft = Draft {
             path: self.path.clone(),
             name: self.name.clone(),
-            text: self.text.clone(),
-            crlf: self.crlf,
+            contents: encode(&self.text, self.crlf),
+            expected: checked.then(|| encode(&self.saved, self.crlf)),
         };
         let crashed = format!("Couldn't save {}: saving it crashed", self.name);
         let disk = Arc::clone(&self.disk);
@@ -375,7 +469,7 @@ impl Editor {
     }
 
     pub fn back(&mut self) -> Outcome {
-        self.run(if self.closing.is_some() {
+        self.run(if self.closing.is_some() || self.conflict {
             Control::Cancel
         } else {
             Control::Close
@@ -383,6 +477,9 @@ impl Editor {
     }
 
     pub fn quit(&mut self) -> Quit {
+        if self.conflict && self.is_dirty() {
+            return Quit::Asked(format!("Reload or overwrite {} before quitting", self.name));
+        }
         if self.saving_current() {
             self.closing = Some(Closing::Quit);
             return Quit::Asked(format!(
