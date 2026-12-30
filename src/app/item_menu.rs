@@ -175,17 +175,6 @@ impl ItemMenu {
         }
     }
 
-    pub(super) fn opens(
-        targets: Vec<PathBuf>,
-        facts: Facts,
-        context: Context,
-    ) -> super::working::Then {
-        Box::new(move |app: &mut super::Filepad| {
-            let menu = Self::new(targets, &[Subject::File(facts)], context);
-            app.show_overlay(super::Overlay::Item(menu));
-        })
-    }
-
     pub(super) fn trashed(targets: Vec<PathBuf>) -> Self {
         let choices = [ItemAction::Restore, ItemAction::Delete]
             .into_iter()

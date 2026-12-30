@@ -5,7 +5,8 @@ use egui::Ui;
 
 use super::item_menu::{Context, ItemAction, ItemMenu, Subject};
 use super::staging::{StageAction, StageOp, Staged};
-use super::{Filepad, Focus, Overlay, Screen, entries_at, working};
+use super::working::{self, Done};
+use super::{Filepad, Focus, Overlay, Screen, entries_at};
 use crate::embedded::editor::Editor;
 use crate::embedded::viewer::{self, Viewer};
 use crate::embedded::{EmbeddedApp, NameApp};
@@ -17,6 +18,14 @@ use crate::files::trash;
 use crate::ui::popup::{Header, Outcome, Popup};
 
 impl Filepad {
+    pub(super) fn made_executable(&mut self, name: &str, made: std::io::Result<()>) {
+        match made {
+            Ok(()) => self.show_info(format!("Made {name} executable")),
+            Err(why) => self.show_error(format!("Couldn't make {name} executable: {why}")),
+        }
+        self.reload();
+    }
+
     pub(super) fn popup_targets(&self) -> Vec<PathBuf> {
         let ticked = self
             .browser
@@ -61,8 +70,16 @@ impl Filepad {
                 path,
                 &name,
                 "Reading the file",
-                move || ItemMenu::opens(fallback, named, context),
-                move |_| ItemMenu::opens(targets, Facts::of(&entry, true), context),
+                move || Done::Menu {
+                    targets: fallback,
+                    facts: named,
+                    context,
+                },
+                move |_| Done::Menu {
+                    targets,
+                    facts: Facts::of(&entry, true),
+                    context,
+                },
             );
             return;
         }
@@ -262,20 +279,12 @@ impl Filepad {
                     working::error(crashed),
                     move |stop| {
                         if stop.requested() {
-                            return working::nothing();
+                            return Done::Nothing;
                         }
-                        let made = ops::make_executable(&path);
-                        Box::new(move |app: &mut Filepad| {
-                            match made {
-                                Ok(()) => app.show_info(format!("Made {name} executable")),
-                                Err(why) => {
-                                    app.show_error(format!(
-                                        "Couldn't make {name} executable: {why}"
-                                    ));
-                                }
-                            }
-                            app.reload();
-                        })
+                        Done::MadeExecutable {
+                            made: ops::make_executable(&path),
+                            name,
+                        }
                     },
                 );
             }

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::message::{Answer, Message, Pending};
-use super::working::{self, Then};
+use super::working::{self, Done};
 use super::{Filepad, Overlay, display_name};
 use crate::embedded::terminal::Stayed;
 use crate::files::ops;
@@ -47,18 +47,14 @@ impl Filepad {
         );
     }
 
-    fn ask_to_run(&mut self, program: PathBuf, name: &str) {
+    pub(super) fn ask_to_run(&mut self, program: PathBuf, name: &str) {
         if let Err(why) = self.settings.set_run_warning(false) {
             self.show_error(why);
         }
         self.show_overlay(Overlay::Message(warning(program, name)));
     }
 
-    fn run_script(&mut self, script: PathBuf, name: String) {
-        self.start_terminal(move |app: &mut Filepad| app.type_script(&script, &name));
-    }
-
-    fn type_script(&mut self, script: &Path, name: &str) {
+    pub(super) fn type_script(&mut self, script: &Path, name: &str) {
         let reason = match self.terminal.run(script) {
             Ok(()) => {
                 log::info!("Run: typed a script into the terminal");
@@ -84,7 +80,7 @@ impl Filepad {
         );
     }
 
-    fn launched(&mut self, program: &Path, started: io::Result<()>) {
+    pub(super) fn launched(&mut self, program: &Path, started: io::Result<()>) {
         match started {
             Ok(()) => log::info!("Run: started a program"),
             Err(why) => {
@@ -134,21 +130,22 @@ impl Programs for System {
     }
 }
 
-fn probe(programs: &dyn Programs, program: PathBuf, name: String, ask: bool, stop: &Stop) -> Then {
+fn probe(programs: &dyn Programs, program: PathBuf, name: String, ask: bool, stop: &Stop) -> Done {
     match programs.kind(&program) {
-        Kind::Special => Box::new(move |app: &mut Filepad| {
-            app.show_error(format!("Couldn't run {name}: it isn't a regular file"));
-        }),
-        Kind::Script => Box::new(move |app: &mut Filepad| app.run_script(program, name)),
-        Kind::Program if ask => Box::new(move |app: &mut Filepad| app.ask_to_run(program, &name)),
+        Kind::Special => Done::Error(format!("Couldn't run {name}: it isn't a regular file")),
+        Kind::Script => Done::Script {
+            script: program,
+            name,
+        },
+        Kind::Program if ask => Done::AskToRun { program, name },
         Kind::Program => start(programs, program, stop),
     }
 }
 
-fn start(programs: &dyn Programs, program: PathBuf, stop: &Stop) -> Then {
+fn start(programs: &dyn Programs, program: PathBuf, stop: &Stop) -> Done {
     if stop.requested() {
-        return working::nothing();
+        return Done::Nothing;
     }
     let started = programs.start(&program);
-    Box::new(move |app: &mut Filepad| app.launched(&program, started))
+    Done::Launched { program, started }
 }
