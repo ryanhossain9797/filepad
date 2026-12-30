@@ -2220,9 +2220,16 @@ fn cancelling_the_run_warning_starts_nothing_and_settings_can_bring_it_back() {
     assert!(reloaded.run_warning());
 }
 
-#[test]
-fn a_script_runs_in_the_terminal_without_asking() {
+#[rstest]
+fn a_script_runs_in_the_terminal_without_asking(#[values(false, true)] shell_running: bool) {
     let mut pad = Pad::new(run_folder);
+    if shell_running {
+        pad.go_to_action(Action::Terminal);
+        pad.press(A);
+        pad.presses(&[B, A]);
+        assert!(pad.app().app().is_none());
+        assert!(pad.app().terminal.running());
+    }
     run(&mut pad, "install.sh");
     assert!(!message_open(&pad));
     assert!(matches!(pad.app().app(), Some(EmbeddedApp::Terminal)));
@@ -2599,11 +2606,11 @@ fn work_takes_no_presses_and_b_closes_it_dropping_its_late_result() {
         target.clone(),
         "alpha",
         "Working",
-        || Box::new(|_: &mut Filepad| {}),
+        || crate::app::working::Done::Nothing,
         move |stop| {
             gate.lock().unwrap().recv().unwrap();
             stopped_tx.send(stop.requested()).unwrap();
-            Box::new(|app: &mut Filepad| app.show_info("late"))
+            crate::app::working::Done::Error("late".to_owned())
         },
     );
     let press = |pad: &mut Pad, button| {
@@ -2626,8 +2633,8 @@ fn work_takes_no_presses_and_b_closes_it_dropping_its_late_result() {
         target,
         "alpha",
         "Working",
-        || Box::new(|_: &mut Filepad| {}),
-        |_| Box::new(|app: &mut Filepad| app.show_info("landed")),
+        || crate::app::working::Done::Nothing,
+        |_| crate::app::working::Done::Error("landed".to_owned()),
     );
     pad.settle();
     assert_eq!(pad.notice().as_deref(), Some("landed"));
@@ -2890,4 +2897,62 @@ fn an_update_ending_after_the_frame_was_drawn_asks_for_another() {
         Duration::ZERO,
         "the end landed after the frame was drawn and asked for no other"
     );
+}
+
+#[test]
+fn a_shell_that_fails_to_start_says_why_and_stays_in_the_browser() {
+    let mut pad = Pad::new(folders);
+    pad.harness
+        .state_mut()
+        .apply_done(crate::app::working::Done::Shell {
+            started: Box::new(Err(std::io::Error::other("no pty").into())),
+            then: crate::app::working::AfterShell::Show,
+        });
+    pad.harness.run_steps(2);
+    assert!(pad.app().app().is_none());
+    assert!(!pad.app().terminal.running());
+    assert!(pad.notice().unwrap().contains("no pty"));
+}
+
+#[test]
+fn make_executable_that_fails_says_why() {
+    let mut pad = Pad::new(folders);
+    pad.harness
+        .state_mut()
+        .apply_done(crate::app::working::Done::MadeExecutable {
+            name: "tool.sh".to_owned(),
+            made: Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+        });
+    assert_eq!(
+        pad.notice().as_deref(),
+        Some("Couldn't make tool.sh executable: permission denied")
+    );
+}
+
+#[test]
+fn a_worker_that_crashes_reading_a_file_opens_the_menu_from_its_name() {
+    let mut pad = Pad::new(|home| fs::write(home.join("notes.txt"), "x").unwrap());
+    let entry = pad
+        .app()
+        .browser
+        .entries()
+        .iter()
+        .find(|entry| entry.name == "notes.txt")
+        .unwrap()
+        .clone();
+    let named = crate::files::facts::Facts::from_name(&entry);
+    let targets = vec![entry.path.clone()];
+    pad.harness.state_mut().work(
+        entry.path.clone(),
+        "notes.txt",
+        "Reading the file",
+        move || crate::app::working::Done::Menu {
+            targets,
+            facts: named,
+            context: crate::app::item_menu::Context { steam: false },
+        },
+        |_| panic!("reading crashed"),
+    );
+    pad.settle();
+    assert!(pad.item_popup().is_some());
 }

@@ -3,11 +3,12 @@ use std::path::{Path, PathBuf};
 use egui::{Ui, ViewportCommand};
 
 use super::keyboard::hint;
-use super::{Filepad, Overlay, Screen, Session, display_name, working};
+use super::working::{self, AfterShell, Done};
+use super::{Filepad, Overlay, Screen, Session, display_name};
 use crate::embedded::editor::{self, Closing, Editor};
 use crate::embedded::mover::{self, Mover, Phase};
 use crate::embedded::name::{self, name_field, name_field_id};
-use crate::embedded::terminal::{self, Stayed, Terminal};
+use crate::embedded::terminal::{self, StartError, Started, Stayed, Terminal};
 use crate::embedded::updater;
 use crate::embedded::{self, EmbeddedApp, KeyboardPanel, Purpose, Strip};
 use crate::files::operation::Operation;
@@ -26,14 +27,13 @@ enum Handled {
 
 impl Filepad {
     pub(super) fn open_terminal(&mut self) {
-        self.start_terminal(|_| {});
+        self.start_terminal(AfterShell::Show);
     }
 
-    pub(super) fn start_terminal(&mut self, then: impl FnOnce(&mut Filepad) + Send + 'static) {
+    pub(super) fn start_terminal(&mut self, then: AfterShell) {
         self.leave_select_mode();
         if self.terminal.running() {
-            self.show_terminal();
-            then(self);
+            self.show_terminal_then(then);
             return;
         }
         let dir = self.browser.cwd().to_owned();
@@ -44,18 +44,32 @@ impl Filepad {
             "Terminal",
             "Starting the terminal",
             working::error(crashed),
-            move |_| {
-                let started = launch.start();
-                Box::new(move |app: &mut Filepad| match started {
-                    Ok(started) => {
-                        app.terminal.install(started);
-                        app.show_terminal();
-                        then(app);
-                    }
-                    Err(why) => app.show_error(why),
-                })
+            move |_| Done::Shell {
+                started: Box::new(launch.start()),
+                then,
             },
         );
+    }
+
+    pub(super) fn shell_started(
+        &mut self,
+        started: Box<Result<Started, StartError>>,
+        then: AfterShell,
+    ) {
+        match *started {
+            Ok(started) => {
+                self.terminal.install(started);
+                self.show_terminal_then(then);
+            }
+            Err(why) => self.show_error(why),
+        }
+    }
+
+    fn show_terminal_then(&mut self, then: AfterShell) {
+        self.show_terminal();
+        if let AfterShell::Run { script, name } = then {
+            self.type_script(&script, &name);
+        }
     }
 
     fn show_terminal(&mut self) {
