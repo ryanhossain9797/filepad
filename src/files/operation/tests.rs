@@ -1089,6 +1089,7 @@ fn a_folder_is_never_pasted_inside_itself() {
 struct StopsAfterPolls {
     polls: std::cell::Cell<usize>,
     limit: usize,
+    started: bool,
 }
 
 impl StopsAfterPolls {
@@ -1096,6 +1097,7 @@ impl StopsAfterPolls {
         Self {
             polls: std::cell::Cell::new(0),
             limit,
+            started: false,
         }
     }
 }
@@ -1105,7 +1107,9 @@ impl super::Report for StopsAfterPolls {
         Ok(())
     }
 
-    fn item(&mut self, _: usize, _: State) {}
+    fn item(&mut self, _: usize, state: State) {
+        self.started |= matches!(state, State::Working);
+    }
 
     fn password(&mut self, _: usize, _: bool) -> Option<String> {
         None
@@ -1149,6 +1153,12 @@ fn a_stop_while_counting_sizes_ends_the_count_and_writes_nothing(#[case] copy: b
     assert!(matches!(&result, Err(Error::Cancelled(_))), "{result:?}");
     assert!(report.polls.get() < 20, "{} polls", report.polls.get());
     assert!(!out.exists());
+    if copy {
+        assert!(
+            !report.started,
+            "the copy started before the count was stopped"
+        );
+    }
 }
 
 #[test]

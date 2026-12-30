@@ -113,6 +113,7 @@ impl Lister {
             ) {
                 Ok(worker) => self.worker = worker,
                 Err(err) => {
+                    log::warn!("Couldn't start a folder listing: {:?}", err.kind());
                     let _ = self.send.send(Listed {
                         id,
                         result: Err(err),
