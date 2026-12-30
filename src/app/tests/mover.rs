@@ -518,3 +518,29 @@ fn closing_the_window_in_the_frame_an_operation_ends_sees_it_ended() {
     close_window(&mut pad);
     assert!(!window_commands(&pad).contains(&egui::ViewportCommand::CancelClose));
 }
+
+#[test]
+fn pasting_a_folder_back_through_a_link_to_its_own_folder_keeps_it() {
+    let mut pad = Pad::new(|home| {
+        fs::create_dir_all(home.join("alpha/empty")).unwrap();
+        std::os::unix::fs::symlink("alpha", home.join("beta")).unwrap();
+    });
+    pad.press(A);
+    assert_eq!(pad.selected_name(), "empty");
+    pad.press(Start);
+    pad.pick("Cut");
+    pad.press(A);
+    assert!(pad.app().staged.is_some());
+    pad.presses(&[B, Right, A]);
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
+    pad.go_to_action(Action::Clipboard);
+    pad.press(A);
+    assert!(pad.stage_popup_open());
+    pad.press(A);
+    pad.until("the refusal", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert!(pad.path("alpha/empty").is_dir());
+    assert_eq!(pad.notice().as_deref(), Some("empty already here"));
+    assert!(pad.app().staged.is_some());
+}

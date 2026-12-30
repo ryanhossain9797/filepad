@@ -71,6 +71,6 @@ Run `cargo test --locked --all-features a_change_after_the_folder_is_read_but_be
 
 ## How to verify a change
 
-Test a rule beside its owner. Use temporary folders for real writes and the [app harness](../src/app/tests.rs) for focus, popups and controller sequences. The [UDisks tests](../src/platform/storage/udisks/tests.rs) run a real client against a private test service. Packaged behaviour and hardware checks are covered in [checks and releases](ci.md), [media runtime](media-runtime.md) and the [release checklist](release-checklist.md).
+Test a rule beside its owner. Use temporary folders for real writes and the [app harness](../src/app/tests.rs) for focus, popups and controller sequences. Its scenarios are grouped by feature under [app/tests/](../src/app/tests) (navigation, editing, keyboard, the Name app, launching, updates, the player, the item popup, the Mover, layout, the sidebar, storage, Trash and the viewer), so `cargo test --locked --all-features app::tests::editing` runs one group. The [UDisks tests](../src/platform/storage/udisks/tests.rs) run a real client against a private test service. Packaged behaviour and hardware checks are covered in [checks and releases](ci.md), [media runtime](media-runtime.md) and the [release checklist](release-checklist.md).
 
 Keep design rationale in tracked Markdown. The source-comment restriction still applies, including Rust doc comments; required safety explanations stay. Update this guide when a responsibility or ordering rule changes.

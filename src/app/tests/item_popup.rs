@@ -389,3 +389,287 @@ fn a_press_in_the_frame_a_read_lands_goes_to_the_card_not_the_popup_it_opens() {
     assert!(pad.app().app().is_none());
     assert_eq!(pad.notice(), None);
 }
+
+#[test]
+fn copy_and_paste_through_the_popup_and_the_clipboard_tile() {
+    let mut pad = Pad::new(folders);
+    pad.presses(&[A, Start, Right, A]);
+    assert!(pad.app().staged.is_some());
+    assert!(pad.item_popup().is_none());
+
+    pad.presses(&[B, Right, A]);
+    assert_eq!(pad.app().browser.cwd(), pad.path("beta"));
+    pad.presses(&[Right, Right, Right, A]);
+    assert!(pad.stage_popup_open());
+    pad.press(A);
+    pad.until("the paste job", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert_eq!(
+        fs::read_to_string(pad.path("beta/note.txt")).unwrap(),
+        "hello\n"
+    );
+    assert!(pad.path("alpha/note.txt").exists());
+}
+
+#[test]
+fn delete_asks_first_and_cancel_keeps_the_folder() {
+    let mut pad = Pad::new(folders);
+    pad.press(Start);
+    pad.pick("Delete");
+    pad.press(A);
+    assert!(pad.item_popup().is_some());
+    assert!(
+        pad.harness
+            .query_by_label("A  Confirm    B  Back")
+            .is_some()
+    );
+    pad.press(A);
+    assert!(pad.item_popup().is_some());
+    assert!(
+        pad.harness
+            .query_by_label("A  Select    B  Close")
+            .is_some()
+    );
+    pad.press(B);
+    assert!(pad.item_popup().is_none());
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
+    assert!(pad.path("alpha").exists());
+
+    pad.press(Start);
+    pad.pick("Delete");
+    pad.presses(&[A, Right, A]);
+    pad.until("the delete job", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    pad.settle();
+    assert!(!pad.path("alpha").exists());
+    assert_eq!(pad.notice().as_deref(), Some("Deleted alpha"));
+    assert_eq!(pad.selected_name(), "beta");
+}
+
+#[test]
+fn paste_with_rename_duplicates_a_copy_in_its_own_folder() {
+    let mut pad = Pad::new(folders);
+    pad.presses(&[A, Start, Right, A]);
+    assert!(pad.app().staged.is_some());
+    pad.presses(&[Up, Right, Right, Right, Right, A]);
+    assert!(pad.stage_popup_open());
+    pad.presses(&[Right, Right, A]);
+    pad.until("the paste job", |app| {
+        app.app().is_none() && app.notice.is_some()
+    });
+    assert!(pad.notice().is_some_and(|n| n.contains("as note (2).txt")));
+    assert_eq!(
+        fs::read_to_string(pad.path("alpha/note (2).txt")).unwrap(),
+        "hello\n"
+    );
+}
+
+#[test]
+fn a_on_a_file_opens_the_same_menu_as_start() {
+    let mut pad = Pad::new(one_file("notes.txt"));
+    pad.press(A);
+    let targets = pad.item_menu().unwrap().targets.clone();
+    assert_eq!(targets, [pad.path("notes.txt")]);
+    assert!(pad.app().app().is_none());
+    pad.press(B);
+    pad.press(Start);
+    assert_eq!(pad.item_menu().unwrap().targets, targets);
+    pad.press(B);
+    pad.harness.get_by_label("notes.txt").click();
+    pad.harness.run_steps(3);
+    pad.settle();
+    assert!(pad.item_popup().is_none());
+}
+
+#[test]
+fn incomplete_menu_rows_align_left_and_navigation_follows_the_visible_columns() {
+    let mut pad = Pad::new(one_file("notes.txt"));
+    pad.press(A);
+    pad.harness.run_steps(5);
+    pad.settle();
+    let labels = pad.item_popup().unwrap().labels();
+    let popup_left = pad.harness.get_by_label(labels[0]).rect().left() - 1.0;
+    let rect = |pad: &Pad, label: &str| {
+        pad.harness
+            .get_all_by_label(label)
+            .map(|node| node.rect())
+            .find(|rect| rect.left() >= popup_left)
+            .unwrap()
+    };
+    let first = rect(&pad, labels[0]);
+    let cols = labels
+        .iter()
+        .take_while(|l| (rect(&pad, l).top() - first.top()).abs() < 1.0)
+        .count();
+    assert!(
+        cols >= 3 && !labels.len().is_multiple_of(cols),
+        "{cols} columns"
+    );
+    let last_row = rect(&pad, labels[labels.len() / cols * cols]);
+    assert!((last_row.left() - first.left()).abs() < 1.0);
+    pad.pick("Copy");
+    pad.press(Down);
+    let below = pad.item_popup().unwrap().selected_label();
+    assert!((rect(&pad, below).left() - rect(&pad, "Copy").left()).abs() < 1.0);
+    assert!(rect(&pad, below).top() > rect(&pad, "Copy").top());
+    pad.press(Up);
+    assert_eq!(pad.item_popup().unwrap().selected_label(), "Copy");
+}
+
+#[rstest]
+#[case::at_100_percent(100, 4)]
+#[case::at_120_percent(120, 5)]
+fn the_item_popup_adds_columns_instead_of_scrolling(#[case] zoom: u16, #[case] cols: usize) {
+    let mut pad = Pad::new(move |home| {
+        fs::write(home.join("notes.txt"), "hello").unwrap();
+        let config = home.join(".config/filepad");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("settings.toml"),
+            format!("show_hidden = false\n[displays]\n'Unknown display-1280x800' = {zoom}\n"),
+        )
+        .unwrap();
+    });
+    assert_eq!(pad.app().scale.percent(), zoom);
+    assert_eq!(pad.selected_name(), "notes.txt");
+    pad.press(A);
+    pad.harness.run_steps(5);
+    pad.settle();
+    let screen = pad.harness.ctx.content_rect();
+    let hint = pad.harness.get_by_label("A  Select    B  Close").rect();
+    assert!(screen.contains_rect(hint));
+    for label in pad.item_popup().unwrap().labels() {
+        let nodes: Vec<_> = pad.harness.query_all_by_label(label).collect();
+        assert!(!nodes.is_empty(), "{label} isn't drawn");
+        for node in nodes {
+            let tile = node.rect();
+            assert!(
+                screen.contains_rect(tile),
+                "{label} is off screen: {tile:?}"
+            );
+            assert!(
+                tile.bottom() <= hint.top(),
+                "{label} {tile:?} reaches the hint {hint:?}"
+            );
+        }
+    }
+    let labels = pad.item_popup().unwrap().labels();
+    let top = |label: &str| {
+        pad.harness
+            .query_all_by_label(label)
+            .last()
+            .unwrap()
+            .rect()
+            .top()
+    };
+    let first_row = labels
+        .iter()
+        .take_while(|l| (top(l) - top(labels[0])).abs() < 1.0);
+    assert_eq!(first_row.count(), cols);
+}
+
+#[test]
+fn the_menu_goes_by_name_and_reads_a_file_only_when_its_name_says_nothing() {
+    let mut pad = Pad::new(|home| {
+        let mut zip = zip::ZipWriter::new(fs::File::create(home.join("backup")).unwrap());
+        zip.start_file("notes/a.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zip, b"hello").unwrap();
+        zip.finish().unwrap();
+        fs::write(home.join("photo.png"), "not a picture").unwrap();
+    });
+    assert_eq!(pad.selected_name(), "backup");
+    pad.press(Start);
+    let enabled = pad.item_popup().unwrap().enabled_labels();
+    assert!(enabled.contains(&"Extract"), "{enabled:?}");
+    assert!(!enabled.contains(&"Edit"), "{enabled:?}");
+    pad.presses(&[B, Right, Start]);
+    assert_eq!(pad.selected_name(), "photo.png");
+    let enabled = pad.item_popup().unwrap().enabled_labels();
+    assert!(enabled.contains(&"View"), "{enabled:?}");
+    assert!(!enabled.contains(&"Edit"), "{enabled:?}");
+}
+
+#[test]
+fn work_takes_no_presses_and_b_closes_it_dropping_its_late_result() {
+    let mut pad = Pad::new(folders);
+    let wakes = pad.count_wakes();
+    let start = pad.app().grid_sel;
+    let target = pad.path("alpha");
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let (stopped_tx, stopped) = mpsc::channel();
+    pad.harness.state_mut().work(
+        target.clone(),
+        "alpha",
+        "Working",
+        || crate::app::working::Done::Nothing,
+        move |stop| {
+            gate.lock().unwrap().recv().unwrap();
+            stopped_tx.send(stop.requested()).unwrap();
+            crate::app::working::Done::Error("late".to_owned())
+        },
+    );
+    let press = |pad: &mut Pad, button| {
+        for pressed in [true, false] {
+            pad.buttons.send(PadEvent { button, pressed }).unwrap();
+            pad.harness.run_steps(2);
+        }
+    };
+    press(&mut pad, A);
+    press(&mut pad, Right);
+    assert!(matches!(
+        pad.app().screen,
+        Screen::Browser(Overlay::Working(_))
+    ));
+    assert_eq!(pad.app().grid_sel, start);
+    press(&mut pad, B);
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
+    assert_eq!(pad.app().browser.cwd(), pad.home.path());
+    pad.harness.state_mut().work(
+        target,
+        "alpha",
+        "Working",
+        || crate::app::working::Done::Nothing,
+        |_| crate::app::working::Done::Error("landed".to_owned()),
+    );
+    pad.settle();
+    assert_eq!(pad.notice().as_deref(), Some("landed"));
+    release.send(()).unwrap();
+    assert!(stopped.recv_timeout(Duration::from_secs(10)).unwrap());
+    pad.until("the abandoned job to deliver", |_| {
+        wakes.load(std::sync::atomic::Ordering::SeqCst) >= 2
+    });
+    assert_eq!(pad.notice().as_deref(), Some("landed"));
+}
+
+#[test]
+fn a_worker_that_crashes_reading_a_file_opens_the_menu_from_its_name() {
+    let mut pad = Pad::new(|home| fs::write(home.join("notes.txt"), "x").unwrap());
+    let entry = pad
+        .app()
+        .browser
+        .entries()
+        .iter()
+        .find(|entry| entry.name == "notes.txt")
+        .unwrap()
+        .clone();
+    let named = crate::files::facts::Facts::from_name(&entry);
+    let targets = vec![entry.path.clone()];
+    pad.harness.state_mut().work(
+        entry.path.clone(),
+        "notes.txt",
+        "Reading the file",
+        move || crate::app::working::Done::Menu {
+            targets,
+            facts: named,
+            context: crate::app::item_menu::Context { steam: false },
+        },
+        |_| panic!("reading crashed"),
+    );
+    pad.settle();
+    assert_eq!(pad.item_menu().unwrap().targets, [pad.path("notes.txt")]);
+    assert!(pad.item_popup().unwrap().enabled_labels().contains(&"Edit"));
+}
