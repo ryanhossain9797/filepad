@@ -848,3 +848,22 @@ fn a_move_across_drives_counts_as_moved_only_once_its_copy_is_complete() {
     assert!(changed);
     assert!(!from.exists());
 }
+
+#[test]
+fn counting_a_folder_size_stops_at_the_next_entry_once_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("many");
+    fs::create_dir(&dir).unwrap();
+    for i in 0..256 {
+        fs::write(dir.join(format!("{i}.txt")), "x").unwrap();
+    }
+    let polls = std::cell::Cell::new(0);
+    let stopped = || {
+        polls.set(polls.get() + 1);
+        polls.get() > 3
+    };
+    let err = super::size_of(&dir, &stopped).unwrap_err();
+    assert!(super::is_cancelled(&err));
+    assert_eq!(polls.get(), 4);
+    assert_eq!(super::size_of(&dir, &|| false).unwrap(), 256);
+}

@@ -1085,3 +1085,122 @@ fn a_folder_is_never_pasted_inside_itself() {
     assert_eq!(err.to_string(), "Can't paste photos inside itself");
     assert_eq!(fs::read_dir(&photos).unwrap().count(), 0);
 }
+
+struct StopsAfterPolls {
+    polls: std::cell::Cell<usize>,
+    limit: usize,
+}
+
+impl StopsAfterPolls {
+    fn new(limit: usize) -> Self {
+        Self {
+            polls: std::cell::Cell::new(0),
+            limit,
+        }
+    }
+}
+
+impl super::Report for StopsAfterPolls {
+    fn bytes(&mut self, _: u64, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn item(&mut self, _: usize, _: State) {}
+
+    fn password(&mut self, _: usize, _: bool) -> Option<String> {
+        None
+    }
+
+    fn stopped(&self) -> bool {
+        self.polls.set(self.polls.get() + 1);
+        self.polls.get() > self.limit
+    }
+}
+
+fn wide_tree(root: &Path) -> PathBuf {
+    let dir = root.join("many");
+    fs::create_dir(&dir).unwrap();
+    for i in 0..256 {
+        fs::write(dir.join(format!("{i}.txt")), "x").unwrap();
+    }
+    dir
+}
+
+#[rstest::rstest]
+#[case::copy(true)]
+#[case::compress(false)]
+fn a_stop_while_counting_sizes_ends_the_count_and_writes_nothing(#[case] copy: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = wide_tree(tmp.path());
+    let out = tmp.path().join("out");
+    let operation = if copy {
+        Operation::Copy {
+            pairs: vec![(dir.clone(), out.clone())],
+            conflict: Conflict::Fail,
+        }
+    } else {
+        Operation::Compress {
+            items: vec![dir.clone()],
+            to: out.clone(),
+        }
+    };
+    let mut report = StopsAfterPolls::new(5);
+    let result = operation.run(&mut report);
+    assert!(matches!(&result, Err(Error::Cancelled(_))), "{result:?}");
+    assert!(report.polls.get() < 20, "{} polls", report.polls.get());
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_stop_between_archives_ends_the_count_before_extracting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let note = tmp.path().join("note.txt");
+    fs::write(&note, "x").unwrap();
+    let archives = (0..3)
+        .map(|i| {
+            let zip = tmp.path().join(format!("{i}.zip"));
+            Operation::Compress {
+                items: vec![note.clone()],
+                to: zip.clone(),
+            }
+            .run(&mut StopsAfterPolls::new(usize::MAX))
+            .unwrap();
+            zip
+        })
+        .collect::<Vec<_>>();
+    let into = tmp.path().join("into");
+    fs::create_dir(&into).unwrap();
+    let mut report = StopsAfterPolls::new(1);
+    let result = Operation::Extract {
+        archives,
+        into: into.clone(),
+        conflict: Conflict::Fail,
+    }
+    .run(&mut report);
+    assert!(matches!(&result, Err(Error::Cancelled(_))), "{result:?}");
+    assert_eq!(report.polls.get(), 2);
+    assert_eq!(fs::read_dir(&into).unwrap().count(), 0);
+}
+
+#[test]
+fn a_size_that_cannot_be_read_still_counts_as_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("file");
+    fs::write(&file, "four").unwrap();
+    let missing = tmp.path().join("missing");
+    let total = super::sum_sizes(
+        [&missing, &file].into_iter(),
+        &StopsAfterPolls::new(usize::MAX),
+    );
+    assert_eq!(total.unwrap(), 4);
+}
+
+#[test]
+fn a_stop_during_a_deferred_count_reads_as_a_stop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = wide_tree(tmp.path());
+    let report = StopsAfterPolls::new(3);
+    let err = super::sum_sizes([&dir].into_iter(), &report).unwrap_err();
+    assert!(crate::files::ops::is_cancelled(&err));
+    assert_eq!(report.polls.get(), 4);
+}

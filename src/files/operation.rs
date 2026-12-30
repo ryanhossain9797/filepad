@@ -284,7 +284,10 @@ impl Operation {
             } => extract_all(archives, into, *conflict, report),
             Operation::Compress { items, to } => {
                 report.item(0, State::Working);
-                let total = items.iter().map(|i| ops::size_of(i).unwrap_or(0)).sum();
+                let Ok(total) = sum_sizes(items.iter(), report) else {
+                    report.item(0, State::Waiting);
+                    return Err(cancelled());
+                };
                 let mut done = 0;
                 let result = archive::compress(items, to, &mut |n| {
                     done += n;
@@ -405,9 +408,29 @@ fn partly_note(partly: bool) -> &'static str {
 
 fn go_on(report: &dyn Report) -> Result<(), Error> {
     if report.stopped() {
-        return Err(Error::Cancelled(String::new()));
+        return Err(cancelled());
     }
     Ok(())
+}
+
+fn cancelled() -> Error {
+    Error::Cancelled(String::new())
+}
+
+fn sizes(pairs: &[(PathBuf, PathBuf)], report: &dyn Report) -> io::Result<u64> {
+    sum_sizes(pairs.iter().map(|(from, _)| from), report)
+}
+
+fn sum_sizes<'a>(
+    mut paths: impl Iterator<Item = &'a PathBuf>,
+    report: &dyn Report,
+) -> io::Result<u64> {
+    paths.try_fold(0, |total, path| {
+        match ops::size_of(path, &|| report.stopped()) {
+            Err(err) if ops::is_cancelled(&err) => Err(err),
+            size => Ok(total + size.unwrap_or(0)),
+        }
+    })
 }
 
 fn transfer(
@@ -417,13 +440,11 @@ fn transfer(
     subject: &str,
     report: &mut dyn Report,
 ) -> Result<String, Error> {
-    let sizes = |rest: &[(PathBuf, PathBuf)]| -> u64 {
-        rest.iter()
-            .map(|(from, _)| ops::size_of(from).unwrap_or(0))
-            .sum()
-    };
     check(pairs, conflict, copy, subject, report)?;
-    let mut total = copy.then(|| sizes(pairs));
+    let mut total = copy
+        .then(|| sizes(pairs, report))
+        .transpose()
+        .map_err(|_| cancelled())?;
     let (mut done, mut skipped, mut left, mut renamed) = (0, 0, false, Vec::new());
     let mut special = 0;
     for (i, (from, wanted)) in pairs.iter().enumerate() {
@@ -440,7 +461,10 @@ fn transfer(
                         Ok(())
                     };
                 }
-                let total = *total.get_or_insert_with(|| done + sizes(&pairs[i..]));
+                let total = match total {
+                    Some(total) => total,
+                    None => *total.insert(done + sizes(&pairs[i..], &*report)?),
+                };
                 done += n;
                 report.bytes(done, total)
             };
@@ -652,7 +676,11 @@ fn extract_all(
     conflict: Conflict,
     report: &mut dyn Report,
 ) -> Result<String, Error> {
-    let total: u64 = archives.iter().map(|a| archive::size_of(a, None)).sum();
+    let mut total = 0;
+    for path in archives {
+        go_on(report)?;
+        total += archive::size_of(path, None);
+    }
     let mut done = 0;
     let mut extract = |path: &Path, password: Option<&str>, report: &mut dyn Report| {
         archive::extract(path, into, conflict, password, &mut |n| {

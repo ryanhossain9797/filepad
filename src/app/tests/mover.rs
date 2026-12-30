@@ -474,10 +474,15 @@ fn logic_only(pad: &mut Pad) {
     });
 }
 
-#[test]
-fn a_press_in_the_frame_an_operation_fails_goes_to_cancel_not_close() {
+#[rstest::rstest]
+fn a_press_in_the_frame_an_operation_fails_goes_to_cancel_not_close(
+    #[values(false, true)] same_time: bool,
+) {
     let mut pad = Pad::new(slow_tar);
     fails_unseen(&mut pad);
+    if same_time {
+        same_input_time(&mut pad);
+    }
     send(&mut pad, A, true);
     send(&mut pad, A, false);
     let mover = mover(&pad).expect("the press closed the Mover before its failure was shown");

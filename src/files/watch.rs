@@ -18,6 +18,7 @@ pub struct Watch {
     changed: Arc<AtomicBool>,
 }
 
+#[derive(Default)]
 pub struct Changed(Arc<AtomicBool>);
 
 impl Changed {
@@ -29,12 +30,9 @@ impl Changed {
 impl Watch {
     pub fn new(wake: Wake) -> Self {
         let (tx, rx) = mpsc::channel();
-        let watcher = Watcher::new(move || {
-            let _ = tx.send(());
-        });
         let changed = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&changed);
-        thread::Builder::new()
+        let settling = thread::Builder::new()
             .name("folder-watch".into())
             .spawn(move || {
                 while rx.recv().is_ok() {
@@ -43,8 +41,12 @@ impl Watch {
                     flag.store(true, Ordering::Relaxed);
                     wake();
                 }
+            });
+        let watcher = settling.ok().and_then(|_| {
+            Watcher::new(move || {
+                let _ = tx.send(());
             })
-            .expect("failed to spawn folder watcher");
+        });
         Self {
             watcher,
             folder: None,

@@ -31,6 +31,15 @@ enum Request {
 
 type List = Arc<dyn Fn(&Path) -> io::Result<Vec<Entry>> + Send + Sync>;
 
+type Spawn = fn(Box<dyn FnOnce() + Send>) -> io::Result<()>;
+
+fn spawn_thread(work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+    thread::Builder::new()
+        .name("folder-listing".into())
+        .spawn(work)
+        .map(drop)
+}
+
 struct Worker {
     requests: Sender<(u64, Request)>,
     busy: Arc<AtomicBool>,
@@ -44,6 +53,7 @@ pub struct Lister {
     send: Sender<Listed>,
     listed: Receiver<Listed>,
     latest: u64,
+    spawn: Spawn,
 }
 
 impl Lister {
@@ -62,15 +72,25 @@ impl Lister {
         wake: Wake,
         list: impl Fn(&Path) -> io::Result<Vec<Entry>> + Send + Sync + 'static,
     ) -> Self {
+        Self::spawning(wake, list, spawn_thread)
+    }
+
+    fn spawning(
+        wake: Wake,
+        list: impl Fn(&Path) -> io::Result<Vec<Entry>> + Send + Sync + 'static,
+        spawn: Spawn,
+    ) -> Self {
         let list: List = Arc::new(list);
         let (send, listed) = mpsc::channel();
         Self {
-            worker: worker(&wake, Arc::clone(&list), send.clone()),
+            worker: worker(&wake, Arc::clone(&list), send.clone(), spawn)
+                .unwrap_or_else(|_| Worker::unstarted()),
             list,
             wake,
             send,
             listed,
             latest: 0,
+            spawn,
         }
     }
 
@@ -85,7 +105,23 @@ impl Lister {
     fn send_request(&mut self, id: u64, request: Request) {
         self.latest = id;
         if self.worker.busy.load(Ordering::Acquire) {
-            self.worker = worker(&self.wake, Arc::clone(&self.list), self.send.clone());
+            match worker(
+                &self.wake,
+                Arc::clone(&self.list),
+                self.send.clone(),
+                self.spawn,
+            ) {
+                Ok(worker) => self.worker = worker,
+                Err(err) => {
+                    let _ = self.send.send(Listed {
+                        id,
+                        result: Err(err),
+                        gone: None,
+                    });
+                    (self.wake)();
+                    return;
+                }
+            }
         }
         self.worker.busy.store(true, Ordering::Release);
         let _ = self.worker.requests.send((id, request));
@@ -103,55 +139,62 @@ impl Lister {
     }
 }
 
-fn worker(wake: &Wake, list: List, send: Sender<Listed>) -> Worker {
+impl Worker {
+    fn unstarted() -> Self {
+        Self {
+            requests: mpsc::channel().0,
+            busy: Arc::new(AtomicBool::new(true)),
+            changed: Changed::default(),
+        }
+    }
+}
+
+fn worker(wake: &Wake, list: List, send: Sender<Listed>, spawn: Spawn) -> io::Result<Worker> {
     let (requests, queue) = mpsc::channel::<(u64, Request)>();
     let mut watch = Watch::new(Arc::clone(wake));
     let changed = watch.changed();
     let busy = Arc::new(AtomicBool::new(false));
     let done = Arc::clone(&busy);
     let wake = Arc::clone(wake);
-    thread::Builder::new()
-        .name("folder-listing".into())
-        .spawn(move || {
-            while let Ok((id, request)) = queue.recv() {
-                let mut gone = None;
-                let result = match request {
-                    Request::Folder(dir) => {
-                        watch.follow(&dir);
-                        let listed = list(&dir).map(|entries| Folder {
-                            entries,
-                            resolved: std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone()),
-                            trashed: Vec::new(),
-                        });
-                        if listed.is_err() {
-                            gone = nearest(&dir);
-                        }
-                        listed
+    spawn(Box::new(move || {
+        while let Ok((id, request)) = queue.recv() {
+            let mut gone = None;
+            let result = match request {
+                Request::Folder(dir) => {
+                    watch.follow(&dir);
+                    let listed = list(&dir).map(|entries| Folder {
+                        entries,
+                        resolved: std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone()),
+                        trashed: Vec::new(),
+                    });
+                    if listed.is_err() {
+                        gone = nearest(&dir);
                     }
-                    Request::Trash => {
-                        watch.follow(&trash::home().join("info"));
-                        trash::list()
-                            .map(|(entries, trashed)| Folder {
-                                entries,
-                                resolved: trash::home(),
-                                trashed,
-                            })
-                            .map_err(io::Error::other)
-                    }
-                };
-                done.store(false, Ordering::Release);
-                if send.send(Listed { id, result, gone }).is_err() {
-                    return;
+                    listed
                 }
-                wake();
+                Request::Trash => {
+                    watch.follow(&trash::home().join("info"));
+                    trash::list()
+                        .map(|(entries, trashed)| Folder {
+                            entries,
+                            resolved: trash::home(),
+                            trashed,
+                        })
+                        .map_err(io::Error::other)
+                }
+            };
+            done.store(false, Ordering::Release);
+            if send.send(Listed { id, result, gone }).is_err() {
+                return;
             }
-        })
-        .expect("failed to spawn folder lister");
-    Worker {
+            wake();
+        }
+    }))?;
+    Ok(Worker {
         requests,
         busy,
         changed,
-    }
+    })
 }
 
 fn nearest(dir: &Path) -> Option<PathBuf> {
