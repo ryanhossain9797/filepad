@@ -2902,13 +2902,19 @@ fn an_update_ending_after_the_frame_was_drawn_asks_for_another() {
 #[test]
 fn a_shell_that_fails_to_start_says_why_and_stays_in_the_browser() {
     let mut pad = Pad::new(folders);
-    pad.harness
-        .state_mut()
-        .apply_done(crate::app::working::Done::Shell {
+    let dir = pad.home.path().to_path_buf();
+    pad.harness.state_mut().work(
+        dir,
+        "Terminal",
+        "Starting the terminal",
+        || crate::app::working::Done::Nothing,
+        |_| crate::app::working::Done::Shell {
             started: Box::new(Err(std::io::Error::other("no pty").into())),
             then: crate::app::working::AfterShell::Show,
-        });
-    pad.harness.run_steps(2);
+        },
+    );
+    pad.settle();
+    assert!(matches!(pad.app().screen, Screen::Browser(Overlay::None)));
     assert!(pad.app().app().is_none());
     assert!(!pad.app().terminal.running());
     assert!(pad.notice().unwrap().contains("no pty"));
@@ -2923,6 +2929,10 @@ fn make_executable_that_fails_says_why() {
             name: "tool.sh".to_owned(),
             made: Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
         });
+    assert!(
+        pad.app().browser.pending().is_some(),
+        "a failure still refreshes the folder"
+    );
     assert_eq!(
         pad.notice().as_deref(),
         Some("Couldn't make tool.sh executable: permission denied")
@@ -2954,5 +2964,6 @@ fn a_worker_that_crashes_reading_a_file_opens_the_menu_from_its_name() {
         |_| panic!("reading crashed"),
     );
     pad.settle();
-    assert!(pad.item_popup().is_some());
+    assert_eq!(pad.item_menu().unwrap().targets, [pad.path("notes.txt")]);
+    assert!(pad.item_popup().unwrap().enabled_labels().contains(&"Edit"));
 }
