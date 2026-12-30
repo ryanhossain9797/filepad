@@ -215,3 +215,16 @@ fn a_stuck_listing_never_holds_up_the_next_and_its_late_result_is_dropped() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn a_listing_thread_that_cannot_start_reports_an_error_rather_than_panicking() {
+    let mut lister = Lister::spawning(
+        std::sync::Arc::new(|| {}),
+        crate::files::entries::load_dir,
+        |_| Err(std::io::Error::other("no threads left")),
+    );
+    lister.request(3, std::env::temp_dir());
+    let listed = wait(&lister);
+    assert_eq!(listed.id, 3);
+    assert_eq!(listed.result.err().unwrap().to_string(), "no threads left");
+}

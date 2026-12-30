@@ -6,6 +6,7 @@ mod item_menu;
 mod keyboard;
 mod message;
 mod popups;
+mod root_pass;
 mod run;
 mod sidebar;
 pub mod staging;
@@ -138,7 +139,6 @@ pub struct Filepad {
     settings: Settings,
     egui_ctx: egui::Context,
     wake: Wake,
-    input_time: Option<f64>,
     disk: std::sync::Arc<dyn crate::embedded::editor::Disk>,
     programs: std::sync::Arc<dyn self::run::Programs>,
     video: Video,
@@ -199,6 +199,7 @@ impl Filepad {
     ) -> Self {
         cc.egui_ctx
             .options_mut(|options| options.zoom_with_keyboard = false);
+        root_pass::watch(&cc.egui_ctx);
         cc.egui_ctx.all_styles_mut(|style| {
             for (text_style, size) in [
                 (egui::TextStyle::Heading, 26.0),
@@ -249,7 +250,6 @@ impl Filepad {
             settings,
             egui_ctx: cc.egui_ctx.clone(),
             wake: crate::embedded::wake(&cc.egui_ctx),
-            input_time: None,
             disk: std::sync::Arc::new(crate::embedded::editor::Files),
             programs: std::sync::Arc::new(self::run::System),
             video: Video::new(cc),
@@ -640,8 +640,8 @@ impl eframe::App for Filepad {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.scale
             .apply(ctx, &self.settings, frame.winit_window().map(AsRef::as_ref));
-        let (time, closing) = ctx.input(|i| (i.time, i.viewport().close_requested()));
-        if self.input_time.replace(time) == Some(time) || closing {
+        let drawing = root_pass::take(ctx);
+        if !drawing || ctx.input(|i| i.viewport().close_requested()) {
             self.poll_operations();
         }
         self.poll_listing(ctx);

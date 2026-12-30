@@ -277,12 +277,17 @@ pub fn make_executable(path: &Path) -> io::Result<()> {
     }
 }
 
-pub fn size_of(path: &Path) -> io::Result<u64> {
+pub fn size_of(path: &Path, stopped: &dyn Fn() -> bool) -> io::Result<u64> {
+    if stopped() {
+        return Err(io::Error::other(Cancelled));
+    }
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_dir() {
         return Ok(if meta.is_file() { meta.len() } else { 0 });
     }
-    fs::read_dir(path)?.try_fold(0, |total, entry| Ok(total + size_of(&entry?.path())?))
+    fs::read_dir(path)?.try_fold(0, |total, entry| {
+        Ok(total + size_of(&entry?.path(), stopped)?)
+    })
 }
 
 pub fn copy(

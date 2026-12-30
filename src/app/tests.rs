@@ -1117,6 +1117,11 @@ fn playback_failure_also_leaves_fullscreen() {
     assert!(window_commands(&pad).contains(&egui::ViewportCommand::Fullscreen(false)));
 }
 
+fn same_input_time(pad: &mut Pad) {
+    let time = pad.harness.ctx.input(|i| i.time);
+    pad.harness.input_mut().time = Some(time);
+}
+
 fn send(pad: &mut Pad, button: PadButton, pressed: bool) {
     pad.buttons.send(PadEvent { button, pressed }).unwrap();
     pad.harness.step();
@@ -2772,7 +2777,10 @@ fn closing_runs_card_before_the_check_finishes_never_starts_the_program(
 #[rstest]
 #[case::installed(true)]
 #[case::failed(false)]
-fn a_press_in_the_frame_an_update_ends_goes_to_cancel_not_what_replaces_it(#[case] installs: bool) {
+fn a_press_in_the_frame_an_update_ends_goes_to_cancel_not_what_replaces_it(
+    #[case] installs: bool,
+    #[values(false, true)] same_time: bool,
+) {
     let mut pad = Pad::new(folders);
     pad.harness.state_mut().update =
         crate::update::Update::with(crate::update::Checked::Newer(crate::update::Release {
@@ -2816,6 +2824,9 @@ fn a_press_in_the_frame_an_update_ends_goes_to_cancel_not_what_replaces_it(#[cas
     while delivered.load(std::sync::atomic::Ordering::SeqCst) == 0 {
         assert!(Instant::now() < deadline, "the update never finished");
         std::thread::sleep(Duration::from_millis(5));
+    }
+    if same_time {
+        same_input_time(&mut pad);
     }
     send(&mut pad, A, true);
     send(&mut pad, A, false);
