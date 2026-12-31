@@ -42,13 +42,13 @@ pub enum Control {
 impl Control {
     pub fn button(self) -> Button {
         match self {
-            Control::Update => (Icon::Extract, "Update"),
-            Control::SkipVersion => (Icon::Clear, "Skip this version"),
-            Control::Unskip => (Icon::Check, "Stop skipping"),
+            Control::Update => Button::new(Icon::Extract, "Update"),
+            Control::SkipVersion => Button::new(Icon::Clear, "Skip this version"),
+            Control::Unskip => Button::new(Icon::Check, "Stop skipping"),
             Control::Close => CLOSE,
             Control::Cancel => CANCEL,
-            Control::Restart => (Icon::Rotate, "Restart"),
-            Control::Later => (Icon::Back, "Later"),
+            Control::Restart => Button::new(Icon::Rotate, "Restart"),
+            Control::Later => Button::new(Icon::Back, "Later"),
         }
     }
 }

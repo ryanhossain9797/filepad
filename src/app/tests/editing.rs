@@ -71,6 +71,34 @@ fn conflict(pad: &mut Pad, theirs: &[u8]) -> std::path::PathBuf {
 }
 
 #[test]
+fn the_conflict_question_shows_as_a_warning_with_overwrite_in_red() {
+    let mut pad = Pad::new(folders);
+    conflict(&mut pad, b"theirs\n");
+    pad.harness.run_steps(2);
+    let color = |wanted: &str| {
+        pad.harness
+            .output()
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == wanted => {
+                    Some(text.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{wanted} wasn't drawn"))
+    };
+    assert_eq!(color("Reload"), crate::ui::widgets::WARN);
+    assert_eq!(color("Overwrite"), crate::ui::widgets::DANGER_LABEL);
+    assert_eq!(
+        color(
+            "note.txt was changed by another program. Reload it and lose your changes, or overwrite it?"
+        ),
+        crate::ui::widgets::WARN
+    );
+}
+
+#[test]
 fn reload_lands_on_save_and_a_second_press_saves_rather_than_closes() {
     let mut pad = Pad::new(folders);
     let note = conflict(&mut pad, b"theirs\n");

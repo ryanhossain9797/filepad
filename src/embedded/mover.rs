@@ -26,12 +26,12 @@ impl Control {
     pub fn button(self) -> Button {
         match self {
             Control::Cancel => CANCEL,
-            Control::KeepGoing => (Icon::Check, "Keep going"),
-            Control::Stop => (Icon::Clear, "Stop"),
-            Control::Extract => (Icon::Extract, "Extract"),
-            Control::Reveal => (Icon::Reveal, "Show"),
-            Control::Conceal => (Icon::Conceal, "Hide"),
-            Control::Skip => (Icon::Back, "Skip"),
+            Control::KeepGoing => Button::new(Icon::Check, "Keep going"),
+            Control::Stop => Button::new(Icon::Clear, "Stop"),
+            Control::Extract => Button::new(Icon::Extract, "Extract"),
+            Control::Reveal => Button::new(Icon::Reveal, "Show"),
+            Control::Conceal => Button::new(Icon::Conceal, "Hide"),
+            Control::Skip => Button::new(Icon::Back, "Skip"),
             Control::Keyboard => KEYBOARD,
             Control::Close => CLOSE,
         }

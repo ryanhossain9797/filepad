@@ -24,8 +24,8 @@ pub const BACK: Control = Control::Hide;
 impl Control {
     pub fn button(self) -> Button {
         match self {
-            Control::Hide => (Icon::Back, "Hide"),
-            Control::Exit => (Icon::Clear, "Exit"),
+            Control::Hide => Button::new(Icon::Back, "Hide"),
+            Control::Exit => Button::new(Icon::Clear, "Exit"),
             Control::Keyboard => KEYBOARD,
         }
     }

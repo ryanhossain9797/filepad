@@ -31,6 +31,27 @@ pub const CORAL: Color32 = Color32::from_rgb(0xE5, 0x73, 0x73);
 const HIDDEN_OPACITY: f32 = 0.45;
 const CHECK_SIZE: f32 = 22.0;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ink {
+    Plain,
+    Warn,
+    Danger,
+}
+
+pub const WARN: Color32 = Color32::from_rgb(0xFF, 0xD2, 0x00);
+pub const ON_INK: Color32 = Color32::from_gray(16);
+pub const DANGER_LABEL: Color32 = Color32::from_rgb(0xFF, 0x6E, 0x6E);
+
+impl Ink {
+    pub fn color(self, visuals: &egui::Visuals, plain: Color32) -> Color32 {
+        match self {
+            Ink::Plain => plain,
+            Ink::Warn => WARN,
+            Ink::Danger => visuals.error_fg_color,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Highlight {
     None,
@@ -447,15 +468,25 @@ pub fn card(ui: &Ui) -> egui::Frame {
         .outer_margin(6)
 }
 
-pub fn bar_button(ui: &mut Ui, (icon, label): (Icon, &str), highlighted: bool) -> egui::Response {
+pub fn bar_button(
+    ui: &mut Ui,
+    (icon, label): (Icon, &str),
+    highlighted: bool,
+    ink: Ink,
+) -> egui::Response {
     const HEIGHT: f32 = 36.0;
     const ICON: f32 = 20.0;
     const PAD: f32 = 12.0;
     let visuals = ui.visuals().clone();
-    let color = if highlighted {
-        visuals.selection.stroke.color
-    } else {
-        visuals.text_color()
+    let frame = visuals.selection.stroke.color;
+    let (fill, color) = match (highlighted, ink) {
+        (true, Ink::Plain) => (visuals.selection.bg_fill, frame),
+        (true, _) => (ink.color(&visuals, frame), ON_INK),
+        (false, Ink::Danger) => (visuals.widgets.inactive.weak_bg_fill, DANGER_LABEL),
+        (false, _) => (
+            visuals.widgets.inactive.weak_bg_fill,
+            ink.color(&visuals, visuals.text_color()),
+        ),
     };
     let galley = ui
         .painter()
@@ -464,17 +495,12 @@ pub fn bar_button(ui: &mut Ui, (icon, label): (Icon, &str), highlighted: bool) -
     let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let painter = ui.painter();
-    let fill = if highlighted {
-        visuals.selection.bg_fill
-    } else {
-        visuals.widgets.inactive.weak_bg_fill
-    };
     painter.rect_filled(rect, CornerRadius::same(18), fill);
     if highlighted {
         painter.rect_stroke(
             rect,
             CornerRadius::same(18),
-            Stroke::new(2.0, color),
+            Stroke::new(2.0, frame),
             StrokeKind::Inside,
         );
     }
@@ -555,14 +581,6 @@ pub fn option_tile(
     response
 }
 
-pub fn notice_color(ui: &Ui, is_error: bool) -> Color32 {
-    if is_error {
-        ui.visuals().error_fg_color
-    } else {
-        ui.visuals().strong_text_color()
-    }
-}
-
 pub fn player_button(
     ui: &Ui,
     rect: Rect,
@@ -626,3 +644,6 @@ pub fn player_button(
     }
     response.on_hover_text(label)
 }
+
+#[cfg(test)]
+mod tests;

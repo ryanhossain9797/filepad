@@ -27,11 +27,11 @@ pub enum Control {
 impl Control {
     pub fn button(self) -> Button {
         match self {
-            Control::Previous => (Icon::Previous, "Previous"),
-            Control::Next => (Icon::Next, "Next"),
-            Control::Fit => (Icon::ZoomOut, "Fit"),
-            Control::Actual => (Icon::ZoomReset, "100%"),
-            Control::Rotate => (Icon::Rotate, "Rotate"),
+            Control::Previous => Button::new(Icon::Previous, "Previous"),
+            Control::Next => Button::new(Icon::Next, "Next"),
+            Control::Fit => Button::new(Icon::ZoomOut, "Fit"),
+            Control::Actual => Button::new(Icon::ZoomReset, "100%"),
+            Control::Rotate => Button::new(Icon::Rotate, "Rotate"),
             Control::Close => CLOSE,
         }
     }

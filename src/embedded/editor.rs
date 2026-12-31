@@ -11,7 +11,7 @@ use crate::files::ops;
 use crate::platform::clipboard::Clipboard;
 use crate::platform::fs as native;
 use crate::ui::keyboard::Meta;
-use crate::ui::widgets::Icon;
+use crate::ui::widgets::{Icon, Ink};
 use crate::worker::{Job, Pending, SHOW_AFTER, Wake};
 
 const MAX_SIZE: u64 = 1024 * 1024;
@@ -30,13 +30,13 @@ pub enum Control {
 impl Control {
     pub fn button(self) -> Button {
         match self {
-            Control::Save => (Icon::Save, "Save"),
+            Control::Save => Button::new(Icon::Save, "Save"),
             Control::Close => CLOSE,
             Control::Keyboard => KEYBOARD,
-            Control::Discard => (Icon::Clear, "Discard"),
+            Control::Discard => Button::new(Icon::Clear, "Discard"),
             Control::Cancel => CANCEL,
-            Control::Reload => (Icon::Reveal, "Reload"),
-            Control::Overwrite => (Icon::Save, "Overwrite"),
+            Control::Reload => Button::new(Icon::Reveal, "Reload").warn(),
+            Control::Overwrite => Button::new(Icon::Save, "Overwrite").danger(),
         }
     }
 }
@@ -350,6 +350,10 @@ impl Editor {
         } else {
             &[Control::Save, Control::Close, Control::Keyboard]
         }
+    }
+
+    pub fn question_ink(&self) -> Ink {
+        if self.conflict { Ink::Warn } else { Ink::Plain }
     }
 
     pub fn question(&self) -> Option<String> {

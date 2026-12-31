@@ -150,6 +150,16 @@ struct Notice {
     is_error: bool,
 }
 
+impl Notice {
+    fn ink(&self) -> crate::ui::widgets::Ink {
+        if self.is_error {
+            crate::ui::widgets::Ink::Danger
+        } else {
+            crate::ui::widgets::Ink::Plain
+        }
+    }
+}
+
 impl Filepad {
     fn show_info(&mut self, text: impl Into<String>) {
         self.notice = Some(Notice {
