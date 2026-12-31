@@ -41,7 +41,7 @@ fn closing_over_a_file_changed_elsewhere_asks_with_cancel_first() {
     });
     assert_eq!(pad.app().session().unwrap().control, 0);
     pad.press(A);
-    assert!(editor(&pad).typing());
+    assert!(open_editor(&pad).typing());
     assert_eq!(fs::read_to_string(&note).unwrap(), "theirs\n");
 
     pad.presses(&[B, A]);
@@ -81,7 +81,7 @@ fn reload_lands_on_save_and_a_second_press_saves_rather_than_closes() {
     );
     assert_eq!(pad.notice().as_deref(), Some("Reloaded note.txt"));
     assert_eq!(pad.app().session().unwrap().control, 0);
-    assert!(!editor(&pad).is_dirty());
+    assert!(!open_editor(&pad).is_dirty());
     pad.press(A);
     assert!(
         pad.app().app().is_some(),
@@ -117,7 +117,7 @@ fn undo(pad: &mut Pad) {
     pad.settle();
 }
 
-fn editor(pad: &Pad) -> &crate::embedded::editor::Editor {
+fn open_editor(pad: &Pad) -> &crate::embedded::editor::Editor {
     match pad.app().app() {
         Some(EmbeddedApp::Editor(editor)) => editor,
         _ => panic!("the editor isn't open"),
@@ -136,9 +136,12 @@ fn undo_in_a_newly_opened_file_never_brings_back_the_last_files_text() {
     pad.harness.event(egui::Event::Text("more ".into()));
     pad.harness.run_steps(2);
     pad.settle();
-    assert!(editor(&pad).is_dirty());
+    assert!(open_editor(&pad).is_dirty());
     undo(&mut pad);
-    assert!(!editor(&pad).is_dirty(), "undo didn't restore the file");
+    assert!(
+        !open_editor(&pad).is_dirty(),
+        "undo didn't restore the file"
+    );
     pad.harness.event(egui::Event::Text("more ".into()));
     pad.harness.run_steps(2);
     pad.settle();
@@ -151,10 +154,10 @@ fn undo_in_a_newly_opened_file_never_brings_back_the_last_files_text() {
     pad.presses(&[Right, Start]);
     pad.pick("Edit");
     pad.press(A);
-    assert_eq!(editor(&pad).path, pad.path("alpha/other.txt"));
+    assert_eq!(open_editor(&pad).path, pad.path("alpha/other.txt"));
     undo(&mut pad);
-    assert_eq!(editor(&pad).path, pad.path("alpha/other.txt"));
-    assert!(!editor(&pad).is_dirty());
+    assert_eq!(open_editor(&pad).path, pad.path("alpha/other.txt"));
+    assert!(!open_editor(&pad).is_dirty());
 }
 
 #[test]
@@ -226,7 +229,7 @@ fn quitting_during_a_save_waits_for_it_then_quits() {
     send(&mut pad, A, true);
     send(&mut pad, A, false);
     assert_eq!(
-        self::editor(&pad).question().as_deref(),
+        self::open_editor(&pad).question().as_deref(),
         Some("Saving note.txt…")
     );
     close_window(&mut pad);
@@ -311,12 +314,12 @@ fn a_slow_open_offers_only_close_and_closing_drops_the_late_load() {
     pad.pick("Edit");
     send(&mut pad, A, true);
     send(&mut pad, A, false);
-    assert!(editor(&pad).opening());
+    assert!(open_editor(&pad).opening());
     assert_eq!(
-        editor(&pad).controls(),
+        open_editor(&pad).controls(),
         [crate::embedded::editor::Control::Close]
     );
-    assert_eq!(editor(&pad).title(), "Edit · note.txt · opening");
+    assert_eq!(open_editor(&pad).title(), "Edit · note.txt · opening");
     pad.until(
         "the opening screen",
         |app| matches!(app.app(), Some(EmbeddedApp::Editor(editor)) if editor.shown()),
