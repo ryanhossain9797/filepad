@@ -98,11 +98,12 @@ fn work_in_progress_refuses_a_quit_and_holds_off_suspend() {
 
 #[test]
 fn the_strip_draws_each_button_and_its_notice_in_their_own_ink() {
-    use crate::ui::widgets::{Icon, Ink};
+    use super::Button;
+    use crate::ui::widgets::{Icon, Ink, ON_INK, WARN};
     let controls = [
-        (super::CANCEL, Ink::Plain),
-        ((Icon::Reveal, "Reload"), Ink::Warn),
-        ((Icon::Save, "Overwrite"), Ink::Danger),
+        super::CANCEL,
+        Button::new(Icon::Reveal, "Reload").warn(),
+        Button::new(Icon::Save, "Overwrite").danger(),
     ];
     let mut harness = egui_kittest::Harness::builder()
         .with_size([1280.0, 800.0])
@@ -131,7 +132,11 @@ fn the_strip_draws_each_button_and_its_notice_in_their_own_ink() {
             .unwrap_or_else(|| panic!("{wanted} wasn't drawn"))
     };
     assert_eq!(color("Cancel"), visuals.text_color());
-    assert_eq!(color("Reload"), visuals.warn_fg_color);
-    assert_eq!(color("Overwrite"), visuals.error_fg_color);
-    assert_eq!(color("changed elsewhere"), visuals.warn_fg_color);
+    assert_eq!(color("Reload"), WARN);
+    assert_eq!(color("Overwrite"), ON_INK);
+    assert_eq!(color("changed elsewhere"), WARN);
+    let red_pill = harness.output().shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == visuals.error_fg_color)
+    });
+    assert!(red_pill, "the focused Overwrite isn't a red pill");
 }

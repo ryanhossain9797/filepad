@@ -30,21 +30,13 @@ pub enum Control {
 impl Control {
     pub fn button(self) -> Button {
         match self {
-            Control::Save => (Icon::Save, "Save"),
+            Control::Save => Button::new(Icon::Save, "Save"),
             Control::Close => CLOSE,
             Control::Keyboard => KEYBOARD,
-            Control::Discard => (Icon::Clear, "Discard"),
+            Control::Discard => Button::new(Icon::Clear, "Discard"),
             Control::Cancel => CANCEL,
-            Control::Reload => (Icon::Reveal, "Reload"),
-            Control::Overwrite => (Icon::Save, "Overwrite"),
-        }
-    }
-
-    pub fn ink(self) -> Ink {
-        match self {
-            Control::Reload => Ink::Warn,
-            Control::Overwrite => Ink::Danger,
-            _ => Ink::Plain,
+            Control::Reload => Button::new(Icon::Reveal, "Reload").warn(),
+            Control::Overwrite => Button::new(Icon::Save, "Overwrite").danger(),
         }
     }
 }

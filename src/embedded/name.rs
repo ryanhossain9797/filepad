@@ -22,9 +22,9 @@ pub const BACK: Control = Control::Cancel;
 impl Control {
     pub fn button(self) -> Button {
         match self {
-            Control::Rename => (Icon::Check, "Rename"),
-            Control::Create => (Icon::Check, "Create"),
-            Control::Compress => (Icon::Compress, "Compress"),
+            Control::Rename => Button::new(Icon::Check, "Rename"),
+            Control::Create => Button::new(Icon::Check, "Create"),
+            Control::Compress => Button::new(Icon::Compress, "Compress"),
             Control::Cancel => CANCEL,
             Control::Keyboard => KEYBOARD,
         }

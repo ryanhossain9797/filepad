@@ -19,11 +19,40 @@ use crate::ui::keyboard::{self, Keyboard, Meta, Press};
 use crate::ui::widgets::{self, Icon, Ink, Marquee};
 use crate::worker::Wake;
 
-pub type Button = (Icon, &'static str);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Button {
+    pub icon: Icon,
+    pub label: &'static str,
+    pub ink: Ink,
+}
 
-pub const CANCEL: Button = (Icon::Back, "Cancel");
-pub const CLOSE: Button = (Icon::Back, "Close");
-pub const KEYBOARD: Button = (Icon::Keyboard, "Keyboard");
+impl Button {
+    pub const fn new(icon: Icon, label: &'static str) -> Self {
+        Self {
+            icon,
+            label,
+            ink: Ink::Plain,
+        }
+    }
+
+    pub const fn warn(self) -> Self {
+        Self {
+            ink: Ink::Warn,
+            ..self
+        }
+    }
+
+    pub const fn danger(self) -> Self {
+        Self {
+            ink: Ink::Danger,
+            ..self
+        }
+    }
+}
+
+pub const CANCEL: Button = Button::new(Icon::Back, "Cancel");
+pub const CLOSE: Button = Button::new(Icon::Back, "Close");
+pub const KEYBOARD: Button = Button::new(Icon::Keyboard, "Keyboard");
 
 pub fn wake(ctx: &egui::Context) -> Wake {
     let ctx = ctx.clone();
@@ -47,21 +76,14 @@ pub enum Quit {
 }
 
 impl EmbeddedApp {
-    pub fn buttons(&self) -> Vec<(Button, Ink)> {
-        fn of<C: Copy>(controls: &[C], button: fn(C) -> Button) -> Vec<(Button, Ink)> {
-            controls
-                .iter()
-                .map(|&control| (button(control), Ink::Plain))
-                .collect()
+    pub fn buttons(&self) -> Vec<Button> {
+        fn of<C: Copy>(controls: &[C], button: fn(C) -> Button) -> Vec<Button> {
+            controls.iter().map(|&control| button(control)).collect()
         }
         match self {
             EmbeddedApp::Name(name) => of(name.controls(), name::Control::button),
             EmbeddedApp::Terminal => of(terminal::CONTROLS, terminal::Control::button),
-            EmbeddedApp::Editor(editor) => editor
-                .controls()
-                .iter()
-                .map(|&control| (control.button(), control.ink()))
-                .collect(),
+            EmbeddedApp::Editor(editor) => of(editor.controls(), editor::Control::button),
             EmbeddedApp::Player(_) => Vec::new(),
             EmbeddedApp::Mover(mover) => of(mover.controls(), mover::Control::button),
             EmbeddedApp::Viewer(viewer) => of(viewer.controls(), viewer::Control::button),
@@ -129,7 +151,7 @@ pub struct KeyboardPanel<'a> {
 
 #[derive(Clone, Copy)]
 pub struct Strip<'a> {
-    pub controls: &'a [(Button, Ink)],
+    pub controls: &'a [Button],
     pub selected: Option<usize>,
     pub hint: &'a str,
     pub notice: Option<(&'a str, Ink)>,
@@ -187,8 +209,9 @@ pub fn frame(
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                for (i, &(button, ink)) in controls.iter().enumerate() {
-                    if widgets::bar_button(ui, button, selected == Some(i), ink).clicked() {
+                for (i, button) in controls.iter().enumerate() {
+                    let look = (button.icon, button.label);
+                    if widgets::bar_button(ui, look, selected == Some(i), button.ink).clicked() {
                         output.control = Some(i);
                     }
                 }

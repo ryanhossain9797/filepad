@@ -89,13 +89,13 @@ fn the_conflict_question_shows_as_a_warning_with_overwrite_in_red() {
             })
             .unwrap_or_else(|| panic!("{wanted} wasn't drawn"))
     };
-    assert_eq!(color("Reload"), visuals.warn_fg_color);
+    assert_eq!(color("Reload"), crate::ui::widgets::WARN);
     assert_eq!(color("Overwrite"), visuals.error_fg_color);
     assert_eq!(
         color(
             "note.txt was changed by another program. Reload it and lose your changes, or overwrite it?"
         ),
-        visuals.warn_fg_color
+        crate::ui::widgets::WARN
     );
 }
 

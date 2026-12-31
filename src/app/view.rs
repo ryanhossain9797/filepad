@@ -66,7 +66,9 @@ impl Filepad {
 
     pub(super) fn status_lines(&self, ui: &mut Ui, detail: &str, fade: Color32) {
         if let Some(notice) = &self.notice {
-            let color = widgets::notice_color(ui, notice.is_error);
+            let color = notice
+                .ink()
+                .color(ui.visuals(), ui.visuals().strong_text_color());
             ui.add(Marquee::new(&notice.text, widgets::body(ui), color, fade).salt("notice"));
         } else {
             let weak = ui.visuals().weak_text_color();

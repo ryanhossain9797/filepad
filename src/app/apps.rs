@@ -480,7 +480,7 @@ impl Filepad {
             return true;
         }
         let controls = viewer.controls();
-        let buttons: Vec<_> = controls.iter().map(|c| (c.button(), Ink::Plain)).collect();
+        let buttons: Vec<_> = controls.iter().map(|c| c.button()).collect();
         let title = viewer.title();
         let strip = Strip {
             controls: &buttons,
@@ -520,10 +520,6 @@ impl Filepad {
         let buttons = app.buttons();
         let (title, hint, question) =
             chrome(app, &self.terminal, self.browser.cwd(), shown, keys_focused);
-        let question_ink = match app {
-            EmbeddedApp::Editor(editor) => editor.question_ink(),
-            _ => Ink::Plain,
-        };
         let strip = Strip {
             controls: &buttons,
             selected: (!keys_focused).then_some(session.control),
@@ -532,7 +528,7 @@ impl Filepad {
                 .notice
                 .as_ref()
                 .map(|n| (n.text.as_str(), n.ink()))
-                .or(question.as_deref().map(|q| (q, question_ink))),
+                .or(question.as_ref().map(|(q, ink)| (q.as_str(), *ink))),
         };
         let panel = shown.then_some(KeyboardPanel {
             keyboard: &mut self.keyboard,
@@ -578,13 +574,14 @@ fn chrome(
     cwd: &Path,
     shown: bool,
     keys_focused: bool,
-) -> (String, &'static str, Option<String>) {
+) -> (String, &'static str, Option<(String, Ink)>) {
     let hint = |hidden| hint(shown, keys_focused, hidden);
+    let plain = |text: Option<String>| text.map(|text| (text, Ink::Plain));
     match app {
         EmbeddedApp::Name(name) => (
             name.title(),
             hint("A  Select    B  Cancel    Start  Keyboard"),
-            name.note(),
+            plain(name.note()),
         ),
         EmbeddedApp::Terminal => (
             format!(
@@ -600,7 +597,7 @@ fn chrome(
         EmbeddedApp::Editor(editor) if !editor.typing() => (
             editor.title(),
             "A  Select    B  Back to editing",
-            editor.question(),
+            editor.question().map(|text| (text, editor.question_ink())),
         ),
         EmbeddedApp::Editor(editor) => (
             editor.title(),
@@ -618,7 +615,7 @@ fn chrome(
                 Phase::Stopping => "",
                 Phase::Ended(_) => "A  Close    B  Close",
             };
-            (mover.title.clone(), hint, mover.question())
+            (mover.title.clone(), hint, plain(mover.question()))
         }
     }
 }

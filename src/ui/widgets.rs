@@ -38,11 +38,14 @@ pub enum Ink {
     Danger,
 }
 
+pub const WARN: Color32 = Color32::from_rgb(0xFF, 0xD2, 0x00);
+pub const ON_INK: Color32 = Color32::from_gray(16);
+
 impl Ink {
     pub fn color(self, visuals: &egui::Visuals, plain: Color32) -> Color32 {
         match self {
             Ink::Plain => plain,
-            Ink::Warn => visuals.warn_fg_color,
+            Ink::Warn => WARN,
             Ink::Danger => visuals.error_fg_color,
         }
     }
@@ -475,14 +478,14 @@ pub fn bar_button(
     const PAD: f32 = 12.0;
     let visuals = ui.visuals().clone();
     let frame = visuals.selection.stroke.color;
-    let color = ink.color(
-        &visuals,
-        if highlighted {
-            frame
-        } else {
-            visuals.text_color()
-        },
-    );
+    let (fill, color) = match (highlighted, ink) {
+        (true, Ink::Plain) => (visuals.selection.bg_fill, frame),
+        (true, _) => (ink.color(&visuals, frame), ON_INK),
+        (false, _) => (
+            visuals.widgets.inactive.weak_bg_fill,
+            ink.color(&visuals, visuals.text_color()),
+        ),
+    };
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), FontId::proportional(16.0), color);
@@ -490,11 +493,6 @@ pub fn bar_button(
     let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let painter = ui.painter();
-    let fill = if highlighted {
-        visuals.selection.bg_fill
-    } else {
-        visuals.widgets.inactive.weak_bg_fill
-    };
     painter.rect_filled(rect, CornerRadius::same(18), fill);
     if highlighted {
         painter.rect_stroke(
@@ -581,14 +579,6 @@ pub fn option_tile(
     response
 }
 
-pub fn notice_color(ui: &Ui, is_error: bool) -> Color32 {
-    if is_error {
-        ui.visuals().error_fg_color
-    } else {
-        ui.visuals().strong_text_color()
-    }
-}
-
 pub fn player_button(
     ui: &Ui,
     rect: Rect,
@@ -652,3 +642,6 @@ pub fn player_button(
     }
     response.on_hover_text(label)
 }
+
+#[cfg(test)]
+mod tests;
