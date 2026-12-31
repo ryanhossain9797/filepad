@@ -1,6 +1,6 @@
 use egui::{Color32, Visuals};
 
-use super::{Ink, ON_INK, WARN};
+use super::{DANGER_LABEL, Ink, ON_INK, WARN};
 
 fn luminance(color: Color32) -> f32 {
     let channel = |c: u8| {
@@ -28,5 +28,6 @@ fn a_warning_or_danger_button_stays_readable_focused_and_unfocused() {
         assert!(contrast(ON_INK, fill) >= 4.5, "{ink:?} focused");
     }
     assert!(contrast(WARN, button) >= 4.5, "Warn unfocused");
+    assert!(contrast(DANGER_LABEL, button) >= 4.5, "Danger unfocused");
     assert!(contrast(WARN, visuals.panel_fill) >= 4.5, "Warn message");
 }

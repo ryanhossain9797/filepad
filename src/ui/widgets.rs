@@ -40,6 +40,7 @@ pub enum Ink {
 
 pub const WARN: Color32 = Color32::from_rgb(0xFF, 0xD2, 0x00);
 pub const ON_INK: Color32 = Color32::from_gray(16);
+pub const DANGER_LABEL: Color32 = Color32::from_rgb(0xFF, 0x6E, 0x6E);
 
 impl Ink {
     pub fn color(self, visuals: &egui::Visuals, plain: Color32) -> Color32 {
@@ -481,6 +482,7 @@ pub fn bar_button(
     let (fill, color) = match (highlighted, ink) {
         (true, Ink::Plain) => (visuals.selection.bg_fill, frame),
         (true, _) => (ink.color(&visuals, frame), ON_INK),
+        (false, Ink::Danger) => (visuals.widgets.inactive.weak_bg_fill, DANGER_LABEL),
         (false, _) => (
             visuals.widgets.inactive.weak_bg_fill,
             ink.color(&visuals, visuals.text_color()),
