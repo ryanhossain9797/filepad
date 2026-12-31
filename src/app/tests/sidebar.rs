@@ -388,3 +388,73 @@ fn a_drive_costs_exactly_one_folder_row() {
         assert_eq!(shown_folders(&pad), without - 1, "at {height} px");
     }
 }
+
+#[test]
+fn the_sidebar_wraps_around() {
+    let mut pad = Pad::new(folders);
+    pad.go_to_sidebar_row(1);
+    assert_eq!(pad.app().sidebar_sel, pad.app().sidebar_rows() - 1);
+    pad.press(Down);
+    assert_eq!(pad.app().sidebar_sel, 0);
+}
+
+#[test]
+fn sidebar_follows_selection_after_resizing_at_200_percent_and_allows_mouse_scrolling() {
+    let mut pad = Pad::new(|home| {
+        folders(home);
+        let config = home.join(".config/filepad");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("settings.toml"),
+            "show_hidden = false\n[displays]\n'Unknown display-1280x800' = 200\n",
+        )
+        .unwrap();
+    });
+    pad.go_to_sidebar_row(1);
+    pad.harness.run_steps(30);
+    pad.settle();
+    let visible = |pad: &Pad| {
+        pad.harness
+            .ctx
+            .content_rect()
+            .contains_rect(pad.harness.get_by_label("Exit").rect())
+    };
+    assert!(visible(&pad));
+    pad.harness.set_size(egui::vec2(320.0, 200.0));
+    pad.harness.run_steps(30);
+    pad.settle();
+    assert!(visible(&pad), "resizing hid the selected Exit row");
+    assert_eq!(pad.app().focus, Focus::Sidebar);
+    assert_eq!(
+        pad.app().sidebar_row(pad.app().sidebar_sel),
+        crate::app::sidebar::SidebarRow::Exit
+    );
+    pad.harness.get_by_label("Exit").hover();
+    pad.harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 800.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    pad.harness.run_steps(30);
+    pad.settle();
+    assert!(
+        !visible(&pad),
+        "mouse scrolling was pulled back to the selection"
+    );
+    pad.presses(&[Up, Down]);
+    pad.harness.run_steps(30);
+    pad.settle();
+    assert!(
+        visible(&pad),
+        "controller navigation did not restore the selection"
+    );
+    pad.harness.set_size(egui::vec2(640.0, 400.0));
+    pad.harness.run_steps(30);
+    pad.settle();
+    assert!(
+        visible(&pad),
+        "enlarging the window hid the selected Exit row"
+    );
+}
