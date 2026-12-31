@@ -15,6 +15,7 @@ use crate::files::operation::Operation;
 use crate::files::ops;
 use crate::input::Input;
 use crate::ui::keyboard::Meta;
+use crate::ui::widgets::Ink;
 use crate::worker;
 
 enum Handled {
@@ -479,7 +480,7 @@ impl Filepad {
             return true;
         }
         let controls = viewer.controls();
-        let buttons: Vec<_> = controls.iter().map(|c| c.button()).collect();
+        let buttons: Vec<_> = controls.iter().map(|c| (c.button(), Ink::Plain)).collect();
         let title = viewer.title();
         let strip = Strip {
             controls: &buttons,
@@ -488,8 +489,8 @@ impl Filepad {
             notice: self
                 .notice
                 .as_ref()
-                .map(|n| (n.text.as_str(), n.is_error))
-                .or(viewer.edge.map(|edge| (edge, false))),
+                .map(|n| (n.text.as_str(), n.ink()))
+                .or(viewer.edge.map(|edge| (edge, Ink::Plain))),
         };
         let output = embedded::frame(ui, &title, strip, None, |ui| viewer.show(ui, now));
         if let Some(i) = output.control {
@@ -519,6 +520,10 @@ impl Filepad {
         let buttons = app.buttons();
         let (title, hint, question) =
             chrome(app, &self.terminal, self.browser.cwd(), shown, keys_focused);
+        let question_ink = match app {
+            EmbeddedApp::Editor(editor) => editor.question_ink(),
+            _ => Ink::Plain,
+        };
         let strip = Strip {
             controls: &buttons,
             selected: (!keys_focused).then_some(session.control),
@@ -526,8 +531,8 @@ impl Filepad {
             notice: self
                 .notice
                 .as_ref()
-                .map(|n| (n.text.as_str(), n.is_error))
-                .or(question.as_deref().map(|q| (q, false))),
+                .map(|n| (n.text.as_str(), n.ink()))
+                .or(question.as_deref().map(|q| (q, question_ink))),
         };
         let panel = shown.then_some(KeyboardPanel {
             keyboard: &mut self.keyboard,

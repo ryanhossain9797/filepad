@@ -763,3 +763,18 @@ fn closing_or_quitting_after_undoing_back_to_the_saved_text_waits_for_the_save()
     );
     assert!(editor.is_dirty());
 }
+
+#[test]
+fn the_conflict_marks_reload_as_a_warning_and_overwrite_as_a_danger() {
+    use crate::ui::widgets::Ink;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut editor, _) = changed_elsewhere(tmp.path());
+    assert_eq!(editor.question_ink(), Ink::Plain);
+    assert_eq!(save(&mut editor), Some(Outcome::Asked));
+    let inks: Vec<Ink> = editor.controls().iter().map(|c| c.ink()).collect();
+    assert_eq!(inks, [Ink::Plain, Ink::Warn, Ink::Danger]);
+    assert_eq!(editor.question_ink(), Ink::Warn);
+    assert_eq!(editor.back(), Outcome::Resumed);
+    assert_eq!(editor.question_ink(), Ink::Plain);
+    assert_eq!(Control::Discard.ink(), Ink::Plain);
+}

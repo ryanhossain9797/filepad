@@ -95,3 +95,43 @@ fn work_in_progress_refuses_a_quit_and_holds_off_suspend() {
     assert!(matches!(offer.quit(), Quit::Allowed));
     assert!(matches!(EmbeddedApp::Terminal.quit(), Quit::Allowed));
 }
+
+#[test]
+fn the_strip_draws_each_button_and_its_notice_in_their_own_ink() {
+    use crate::ui::widgets::{Icon, Ink};
+    let controls = [
+        (super::CANCEL, Ink::Plain),
+        ((Icon::Reveal, "Reload"), Ink::Warn),
+        ((Icon::Save, "Overwrite"), Ink::Danger),
+    ];
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size([1280.0, 800.0])
+        .build_ui(|ui| {
+            let strip = super::Strip {
+                controls: &controls,
+                selected: Some(2),
+                hint: "",
+                notice: Some(("changed elsewhere", Ink::Warn)),
+            };
+            super::frame(ui, "Edit", strip, None, |_| {});
+        });
+    harness.run();
+    let visuals = harness.ctx.global_style().visuals.clone();
+    let color = |wanted: &str| {
+        harness
+            .output()
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == wanted => {
+                    Some(text.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{wanted} wasn't drawn"))
+    };
+    assert_eq!(color("Cancel"), visuals.text_color());
+    assert_eq!(color("Reload"), visuals.warn_fg_color);
+    assert_eq!(color("Overwrite"), visuals.error_fg_color);
+    assert_eq!(color("changed elsewhere"), visuals.warn_fg_color);
+}

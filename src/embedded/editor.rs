@@ -11,7 +11,7 @@ use crate::files::ops;
 use crate::platform::clipboard::Clipboard;
 use crate::platform::fs as native;
 use crate::ui::keyboard::Meta;
-use crate::ui::widgets::Icon;
+use crate::ui::widgets::{Icon, Ink};
 use crate::worker::{Job, Pending, SHOW_AFTER, Wake};
 
 const MAX_SIZE: u64 = 1024 * 1024;
@@ -37,6 +37,14 @@ impl Control {
             Control::Cancel => CANCEL,
             Control::Reload => (Icon::Reveal, "Reload"),
             Control::Overwrite => (Icon::Save, "Overwrite"),
+        }
+    }
+
+    pub fn ink(self) -> Ink {
+        match self {
+            Control::Reload => Ink::Warn,
+            Control::Overwrite => Ink::Danger,
+            _ => Ink::Plain,
         }
     }
 }
@@ -350,6 +358,10 @@ impl Editor {
         } else {
             &[Control::Save, Control::Close, Control::Keyboard]
         }
+    }
+
+    pub fn question_ink(&self) -> Ink {
+        if self.conflict { Ink::Warn } else { Ink::Plain }
     }
 
     pub fn question(&self) -> Option<String> {

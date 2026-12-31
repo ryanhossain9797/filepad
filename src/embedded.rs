@@ -16,7 +16,7 @@ use self::player::Player;
 use self::updater::Updater;
 use self::viewer::Viewer;
 use crate::ui::keyboard::{self, Keyboard, Meta, Press};
-use crate::ui::widgets::{self, Icon, Marquee};
+use crate::ui::widgets::{self, Icon, Ink, Marquee};
 use crate::worker::Wake;
 
 pub type Button = (Icon, &'static str);
@@ -47,14 +47,21 @@ pub enum Quit {
 }
 
 impl EmbeddedApp {
-    pub fn buttons(&self) -> Vec<Button> {
-        fn of<C: Copy>(controls: &[C], button: fn(C) -> Button) -> Vec<Button> {
-            controls.iter().map(|&control| button(control)).collect()
+    pub fn buttons(&self) -> Vec<(Button, Ink)> {
+        fn of<C: Copy>(controls: &[C], button: fn(C) -> Button) -> Vec<(Button, Ink)> {
+            controls
+                .iter()
+                .map(|&control| (button(control), Ink::Plain))
+                .collect()
         }
         match self {
             EmbeddedApp::Name(name) => of(name.controls(), name::Control::button),
             EmbeddedApp::Terminal => of(terminal::CONTROLS, terminal::Control::button),
-            EmbeddedApp::Editor(editor) => of(editor.controls(), editor::Control::button),
+            EmbeddedApp::Editor(editor) => editor
+                .controls()
+                .iter()
+                .map(|&control| (control.button(), control.ink()))
+                .collect(),
             EmbeddedApp::Player(_) => Vec::new(),
             EmbeddedApp::Mover(mover) => of(mover.controls(), mover::Control::button),
             EmbeddedApp::Viewer(viewer) => of(viewer.controls(), viewer::Control::button),
@@ -122,10 +129,10 @@ pub struct KeyboardPanel<'a> {
 
 #[derive(Clone, Copy)]
 pub struct Strip<'a> {
-    pub controls: &'a [Button],
+    pub controls: &'a [(Button, Ink)],
     pub selected: Option<usize>,
     pub hint: &'a str,
-    pub notice: Option<(&'a str, bool)>,
+    pub notice: Option<(&'a str, Ink)>,
 }
 
 #[derive(Default)]
@@ -180,8 +187,8 @@ pub fn frame(
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                for (i, &button) in controls.iter().enumerate() {
-                    if widgets::bar_button(ui, button, selected == Some(i)).clicked() {
+                for (i, &(button, ink)) in controls.iter().enumerate() {
+                    if widgets::bar_button(ui, button, selected == Some(i), ink).clicked() {
                         output.control = Some(i);
                     }
                 }
@@ -189,8 +196,8 @@ pub fn frame(
                 let fade = widgets::card_fill(ui.visuals());
                 let weak = ui.visuals().weak_text_color();
                 match notice {
-                    Some((text, is_error)) => {
-                        let color = widgets::notice_color(ui, is_error);
+                    Some((text, ink)) => {
+                        let color = ink.color(ui.visuals(), ui.visuals().strong_text_color());
                         ui.add(Marquee::new(text, widgets::body(ui), color, fade).salt("notice"));
                     }
                     None => {

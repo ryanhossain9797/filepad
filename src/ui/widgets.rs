@@ -31,6 +31,23 @@ pub const CORAL: Color32 = Color32::from_rgb(0xE5, 0x73, 0x73);
 const HIDDEN_OPACITY: f32 = 0.45;
 const CHECK_SIZE: f32 = 22.0;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ink {
+    Plain,
+    Warn,
+    Danger,
+}
+
+impl Ink {
+    pub fn color(self, visuals: &egui::Visuals, plain: Color32) -> Color32 {
+        match self {
+            Ink::Plain => plain,
+            Ink::Warn => visuals.warn_fg_color,
+            Ink::Danger => visuals.error_fg_color,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Highlight {
     None,
@@ -447,16 +464,25 @@ pub fn card(ui: &Ui) -> egui::Frame {
         .outer_margin(6)
 }
 
-pub fn bar_button(ui: &mut Ui, (icon, label): (Icon, &str), highlighted: bool) -> egui::Response {
+pub fn bar_button(
+    ui: &mut Ui,
+    (icon, label): (Icon, &str),
+    highlighted: bool,
+    ink: Ink,
+) -> egui::Response {
     const HEIGHT: f32 = 36.0;
     const ICON: f32 = 20.0;
     const PAD: f32 = 12.0;
     let visuals = ui.visuals().clone();
-    let color = if highlighted {
-        visuals.selection.stroke.color
-    } else {
-        visuals.text_color()
-    };
+    let frame = visuals.selection.stroke.color;
+    let color = ink.color(
+        &visuals,
+        if highlighted {
+            frame
+        } else {
+            visuals.text_color()
+        },
+    );
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), FontId::proportional(16.0), color);
@@ -474,7 +500,7 @@ pub fn bar_button(ui: &mut Ui, (icon, label): (Icon, &str), highlighted: bool) -
         painter.rect_stroke(
             rect,
             CornerRadius::same(18),
-            Stroke::new(2.0, color),
+            Stroke::new(2.0, frame),
             StrokeKind::Inside,
         );
     }
